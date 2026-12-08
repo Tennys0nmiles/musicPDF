@@ -37,4 +37,9 @@ with tempfile.TemporaryDirectory() as tmp:
     }
     for name, ok in checks.items():
         print(("ok    " if ok else "FAIL  ") + name)
+    if not all(checks.values()):
+        import re
+        print("texts as read:", re.findall(r"<(?:words|credit-words)[^>]*>([^<]*)<", r.xml.decode("utf-8")))
+        print("texts written:", re.findall(r"<(?:words|credit-words)[^>]*>([^<]*)<", out_xml))
+        print("harmonies read:", re.findall(r"<root-step>(\w)</root-step>", r.xml.decode("utf-8")))
     sys.exit(0 if all(checks.values()) else 1)
