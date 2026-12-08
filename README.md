@@ -63,6 +63,9 @@ make more tracks at other speeds, with a player.
 
 Tested on Ubuntu 24.04 (Python 3.10 or newer). Needs `python3` (with venv), `curl`,
 `unzip` and `pdftoppm` (`sudo apt install python3-venv curl unzip poppler-utils`).
+A desktop install has the libraries MuseScore uses; on a server, `setup.sh` lists
+any that are missing (on Ubuntu 24.04: `sudo apt install libegl1 libopengl0 libgl1
+libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64`).
 
 ```
 git clone https://github.com/Tennys0nmiles/musicPDF.git

@@ -127,6 +127,11 @@ def _run(*args: str) -> subprocess.CompletedProcess:
                               **tools.TEXT, **tools.NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError("MuseScore did not finish within 5 minutes") from None
+    except subprocess.CalledProcessError as e:
+        tail = "\n".join((e.stderr or "").strip().splitlines()[-5:])
+        raise RuntimeError(f"MuseScore failed (exit code {e.returncode})" + (f":\n{tail}" if tail else "")) from None
+    except FileNotFoundError:
+        raise RuntimeError(f"MuseScore not found at {MUSESCORE}: run setup first") from None
 
 
 def musescore(xml: Path, semitones: int, out: Path, key: int | None = None) -> tuple[bytes, bytes]:

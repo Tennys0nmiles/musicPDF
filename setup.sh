@@ -69,6 +69,13 @@ if [ ! -x .venv/bin/python ]; then
 fi
 .venv/bin/pip install -q -r requirements.txt
 
+# MuseScore's own libraries are bundled; a few come from the system (present on desktops).
+missing=$(ldd vendor/musescore/bin/mscore4portable 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+if [ -n "$missing" ]; then
+  echo "warning: MuseScore needs system libraries that are missing: $missing"
+  echo "  on Ubuntu 24.04: sudo apt install libegl1 libopengl0 libgl1 libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64"
+fi
+
 # App launcher: "musicPDF" in the applications menu (opens the page in the browser).
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$apps"

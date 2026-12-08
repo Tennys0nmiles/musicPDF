@@ -1,5 +1,5 @@
 """Run Audiveris on cleaned page images and read back its geometry (.omr book)."""
-import re, shutil, subprocess, unicodedata, zipfile
+import os, re, shutil, subprocess, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -129,6 +129,8 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     # at each indented system (common on scale and exercise sheets) and exports each alone.
     proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
                              "-output", str(workdir), "--", str(tif)],
+                            # Its text OCR (titles, lyrics) reads the bundled English model.
+                            env=dict(os.environ, TESSDATA_PREFIX=str(tools.TESSDATA / "tessdata")),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **tools.TEXT, **tools.NO_WINDOW)
     done: dict[int, int] = {}  # page -> steps finished
     for line in proc.stdout:

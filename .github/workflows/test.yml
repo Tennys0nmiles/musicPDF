@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get install -y python3-venv curl unzip poppler-utils
+      # A server image lacks the desktop libraries MuseScore uses (OpenGL, EGL, sound, fonts).
+      - run: sudo apt-get install -y python3-venv curl unzip poppler-utils libegl1 libopengl0 libgl1 libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
