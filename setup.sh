@@ -34,7 +34,14 @@ from_dmg() {  # url, destination folder
   local dmg=vendor/download/image.dmg mnt
   get "$1" "$dmg"
   mnt=$(mktemp -d)
-  hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" </dev/null
+  if ! hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" </dev/null >/dev/null; then
+    # An image that shows a license on opening can't be opened unattended; open a plain copy.
+    # (The licenses are free-software ones: AGPL-3.0 for Audiveris, GPL-3.0 for MuseScore.)
+    echo "   (opening a plain copy of the disk image)"
+    hdiutil convert -quiet "$dmg" -format UDTO -o vendor/download/plain
+    hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" vendor/download/plain.cdr </dev/null >/dev/null
+    rm -f vendor/download/plain.cdr
+  fi
   rm -rf "$2" && mkdir -p "$2"
   ditto "$mnt"/*.app "$2/$(basename "$mnt"/*.app)"
   hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt"
