@@ -1,0 +1,47 @@
+# Install from scratch the way a user would (setup.bat / setup.sh) and run tests/smoke.py.
+name: install-and-run
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: setup.bat
+        shell: cmd
+        run: setup.bat
+      - name: Smoke test
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\smoke.py
+      - name: Shortcuts and app mode
+        shell: pwsh
+        run: |
+          $desk = [Environment]::GetFolderPath("Desktop")
+          if (-not (Test-Path "$desk\musicPDF.lnk")) { throw "no Desktop shortcut" }
+          $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$desk\musicPDF.lnk")
+          "shortcut: $($lnk.TargetPath) $($lnk.Arguments)"
+          Start-Process $lnk.TargetPath -ArgumentList $lnk.Arguments -WorkingDirectory $lnk.WorkingDirectory
+          Start-Sleep 8
+          $url = (Get-Content musicpdf.log -TotalCount 1)
+          "app at $url"
+          (Invoke-WebRequest "$url/ping" -UseBasicParsing).Content
+          if ((Invoke-WebRequest $url -UseBasicParsing).Content -notmatch "musicPDF") { throw "page not served" }
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content musicpdf.log -ErrorAction SilentlyContinue
+          Get-ChildItem vendor -Depth 1 -ErrorAction SilentlyContinue | Select-Object FullName
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y python3-venv curl unzip poppler-utils
+      - run: ./setup.sh
+      - run: .venv/bin/python tests/smoke.py
