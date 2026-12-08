@@ -3,9 +3,9 @@
 Put in a sheet-music PDF (or photos of the pages) and choose what to make from it:
 
 - **Transpose**: a newly engraved PDF in another key (with chord symbols and
-  lyrics), plus a MuseScore file you can edit. Pick the key, or a number of
-  semitones.
-- **Practice tracks**: plain-piano MP3s of the whole piece or just its main line
+  lyrics), plus a MusicXML file you can edit in any notation app. Pick the key,
+  or a number of semitones.
+- **Practice tracks**: plain-piano recordings (WAV) of the whole piece or just its main line
   (the vocal or solo part), at any speed.
 - or **both**: the tracks are then in the new key.
 
@@ -16,9 +16,9 @@ It runs on Windows, macOS and Linux, and from a phone through your computer
 (see [On your phone](#on-your-phone)).
 
 ```
-./musicpdf.py song.pdf --key Am --direction down    # -> song_-7.pdf, song_-7.mscz
+./musicpdf.py song.pdf --key Am --direction down    # -> song_-7.pdf, song_-7.musicxml
 ./musicpdf.py song.pdf --semitones 3                # -> song_+3.pdf
-./musicpdf.py song.pdf --track both --speed 80      # -> song_full_80pct.mp3, song_main_80pct.mp3
+./musicpdf.py song.pdf --track both --speed 80      # -> song_full_80pct.wav, song_main_80pct.wav
 ./musicpdf.py song.pdf --key Bb --track main        # transposed PDF + its main-line track
 ./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_audit.html, the before/after check
 ./musicpdf.py page.jpg --key F                      # a photo of one page works too
@@ -82,10 +82,7 @@ make more tracks at other speeds, with a player.
 ### Linux (x86_64)
 
 Tested on Ubuntu 24.04 (Python 3.10 or newer). Needs `python3` (with venv), `curl`,
-`unzip` and `pdftoppm` (`sudo apt install python3-venv curl unzip poppler-utils`).
-A desktop install has the libraries MuseScore uses; on a server, `setup.sh` lists
-any that are missing (on Ubuntu 24.04: `sudo apt install libegl1 libopengl0 libgl1
-libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64`).
+and `unzip` (`sudo apt install python3-venv curl unzip`).
 
 ```
 git clone https://github.com/Tennys0nmiles/musicPDF.git
@@ -133,7 +130,6 @@ shortcuts) and make a Python environment:
 | Tool | Used for | License |
 | --- | --- | --- |
 | [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
-| [MuseScore Studio](https://musescore.org) 4.7 | transposing and engraving | GPL-3.0 |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5 (JavaCPP build) | reading chord names | Apache-2.0 |
 | [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
 
@@ -177,13 +173,23 @@ and Ubuntu machines, installing from scratch with the setup scripts.
      copyright lines or footers);
    - no time signature (common on scale sheets): bars are left at their written
      length, neither repaired nor flagged, and a "3" fingering is not a triplet.
-5. **Transpose and engrave** with MuseScore (`engrave.py`), picking the key
-   signature with the fewest sharps/flats; key names in the text are renamed
-   (`keynames.py`). Where each line is one hand or one instrument with the others
-   silent (hands-separately exercises), empty staves are hidden.
-6. **Practice tracks** (`audio.py`): a playback copy of the score with every part
-   on piano and no chord-symbol playback (optionally only the main line) is
-   transposed the same way and rendered to MP3 with MuseScore's built-in sounds.
+5. **Transpose** (`transpose.py`, our own): every note moves by the interval,
+   spelled in the new key (G major → A major moves each note one letter and two
+   semitones, so F♯ becomes G♯); key signatures move around the circle of fifths,
+   picking the one with the fewest sharps/flats; chord symbols (root and bass)
+   move with them, and key names in the text are renamed (`keynames.py`).
+6. **Engrave** (`engraver/`, our own): the score is laid out and drawn as a PDF
+   with music symbols designed here and the standard PDF fonts, so nothing is
+   embedded or borrowed. Notes are spaced by duration, lines break where the
+   original's did, and the pages keep the original's proportions; chord symbols,
+   lyrics (with hyphens and extenders), dynamics, slurs, ties, beams, tuplets,
+   8va lines, repeats and endings are drawn. Where each line is one hand or one
+   instrument with the others silent (hands-separately exercises), empty staves
+   are hidden.
+7. **Practice tracks** (`audio.py`, `synth.py`, our own): a playback copy of the
+   score (every part, or only the main line) is transposed the same way and played
+   on a synthesized piano: repeats and first/second endings, tempo marks, ties,
+   grace notes, fermatas and dynamics are followed.
 
 ## Checking the result
 
@@ -212,9 +218,9 @@ Optical music recognition is not perfect, so check the output against the
 original. Bars the reader was unsure of are **printed in red** and listed when
 the run finishes: their rhythm doesn't add up, Audiveris itself had low
 confidence in their noteheads, or it split one line into more voices than a
-staff holds. Fix those in the `.mscz` file (open it in
-MuseScore), or use `--keep DIR` to get the repaired, untransposed
-`score.musicxml` to edit.
+staff holds. Fix those in the `.musicxml` file (it opens in any notation app,
+e.g. MuseScore, Dorico or Finale), or use `--keep DIR` to get the repaired,
+untransposed `score.musicxml` to edit.
 
 Known weak spot: small cue-size notes far above the staff on many ledger lines
 (e.g. a brass line written into the vocal staff) — Audiveris misreads them; they

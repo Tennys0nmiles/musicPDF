@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download the tools musicPDF drives (about 400 MB of downloads, 800 MB unpacked)
+# Download the tools musicPDF drives (about 250 MB of downloads, 250 MB unpacked)
 # into ./vendor and make a Python venv. Linux x86_64 (tested on Ubuntu 24.04) and
 # macOS (Apple silicon or Intel; on a Mac, double-click setup.command instead).
 # Safe to re-run: finished steps are skipped. Needs no admin rights.
@@ -7,7 +7,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 AUDIVERIS=https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0
-MUSESCORE=https://github.com/musescore/MuseScore/releases/download/v4.7.5/MuseScore-Studio-4.7.5.260831071
 MAVEN=https://repo1.maven.org/maven2/org/bytedeco
 UV=https://github.com/astral-sh/uv/releases/download/0.13.13
 TESSDATA_URL=https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
@@ -36,7 +35,7 @@ from_dmg() {  # url, destination folder
   mnt=$(mktemp -d)
   if ! hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" </dev/null >/dev/null; then
     # An image that shows a license on opening can't be opened unattended; open a plain copy.
-    # (The licenses are free-software ones: AGPL-3.0 for Audiveris, GPL-3.0 for MuseScore.)
+    # (Audiveris's license is a free-software one, AGPL-3.0.)
     echo "   (opening a plain copy of the disk image)"
     hdiutil convert -quiet "$dmg" -format UDTO -o vendor/download/plain
     hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" vendor/download/plain.cdr </dev/null >/dev/null
@@ -75,19 +74,6 @@ if [ ! -x "$AUDIVERIS_BIN" ]; then
   fi
   # Audiveris ships with an 8 GB Java heap; 2 GB is plenty for a song and leaves room on 16 GB machines.
   edit 's/^java-options=-Xmx.*/java-options=-Xmx2G/' "$AUDIVERIS_CFG"
-fi
-
-if [ "$OS" = Darwin ]; then
-  if ! ls vendor/musescore/*.app/Contents/MacOS/mscore >/dev/null 2>&1; then
-    echo "== MuseScore (transposing and engraving)"
-    from_dmg "$MUSESCORE.dmg" vendor/musescore
-  fi
-elif [ ! -x vendor/musescore/AppRun ]; then
-  echo "== MuseScore (transposing and engraving)"
-  get "$MUSESCORE-x86_64.AppImage" vendor/download/musescore.AppImage
-  chmod +x vendor/download/musescore.AppImage
-  rm -rf vendor/musescore
-  (cd vendor/download && ./musescore.AppImage --appimage-extract >/dev/null && mv squashfs-root ../musescore)
 fi
 
 if [ ! -x vendor/tesseract/tesseract ]; then
@@ -163,12 +149,6 @@ EOF
 </dict></plist>
 EOF
 else
-  # MuseScore's own libraries are bundled; a few come from the system (present on desktops).
-  missing=$(ldd vendor/musescore/bin/mscore4portable 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
-  if [ -n "$missing" ]; then
-    echo "warning: MuseScore needs system libraries that are missing: $missing"
-    echo "  on Ubuntu 24.04: sudo apt install libegl1 libopengl0 libgl1 libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64"
-  fi
   # App launcher: "musicPDF" in the applications menu (opens the page in the browser).
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   mkdir -p "$apps"

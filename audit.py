@@ -7,7 +7,7 @@ Two questions, answered separately:
   key signature of the score as read must reappear in the transposed score, in the
   same place, moved by exactly the chosen number of semitones.
 """
-import base64, html, io, json, re, shutil, subprocess
+import base64, html, io, re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass, field
@@ -127,14 +127,11 @@ class Check:
 
 
 def diatonic_steps(src_key: int, dst_key: int, semitones: int) -> int:
-    """Letter names the transposition moves by (G major -> A major: +1, i.e. a second)."""
-    if abs(semitones) == 12:
-        return 7 if semitones > 0 else -7
+    """Letter names the transposition moves by (G major -> A major: +1, a second): the
+    tonic's move, in the octave that fits the number of semitones."""
     tonic = lambda f: STEPS.index(engrave.MAJOR[f][0])
-    d = (tonic(dst_key) - tonic(src_key)) % 7
-    if semitones < 0 and d:
-        d -= 7
-    return d
+    base = (tonic(dst_key) - tonic(src_key)) % 7
+    return min((base + 7 * k for k in range(-3, 3)), key=lambda d: (abs(d - semitones * 7 / 12), d * semitones < 0))
 
 
 def check(before: bytes, after: bytes, semitones: int, src_key: int, dst_key: int,
@@ -202,24 +199,14 @@ def _font(size: int):
             return ImageFont.load_default()
 
 
-def engraved_pages(scores: dict[str, Path], out: Path, exports: bool = False
-                   ) -> dict[str, tuple[list[Image.Image], list[tuple]]]:
-    """Page pictures and bar boxes (page, x, y, w, h in pixels) of MuseScore scores, all in
-    one MuseScore run (`exports`: also NAME.musicxml, the score as MuseScore holds it)."""
-    job = [{"in": str(path), "out": [str(out / f"{name}.png"), str(out / f"{name}.mpos")] +
-            ([str(out / f"{name}.musicxml")] if exports else [])} for name, path in scores.items()]
-    (out / "audit-job.json").write_text(json.dumps(job), encoding="utf-8")
-    engrave._run("-r", str(DPI), "-S", str(engrave.STYLE), "-j", str(out / "audit-job.json"))
-    result = {}
-    for name in scores:
-        pages = [Image.open(p).convert("RGB") for p in
-                 sorted(out.glob(f"{name}-*.png"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))]
-        boxes = []
-        for e in ET.parse(out / f"{name}.mpos").getroot().iter("element"):
-            # positions are in twelfths of a pixel at the export resolution
-            boxes.append((int(e.get("page")), *(float(e.get(k)) / 12 for k in ("x", "y", "sx", "sy"))))
-        result[name] = (pages, boxes)
-    return result
+def engraved_pages(eng) -> tuple[list[Image.Image], list[tuple]]:
+    """Page pictures and bar boxes (page, x, y, w, h in pixels) of an engraving."""
+    import pypdfium2 as pdfium
+    k = DPI / 72
+    doc = pdfium.PdfDocument(eng.pdf)
+    pages = [doc[i].render(scale=k).to_pil().convert("RGB") for i in range(len(doc))]
+    doc.close()
+    return pages, [(page, x * k, y * k, w * k, h * k) for page, x, y, w, h in eng.bars]
 
 
 def _systems(boxes: list[tuple]) -> list[list[int]]:
@@ -305,32 +292,29 @@ def _png(im: Image.Image) -> str:
 
 # ------------------------------------------------------------------ the page
 
-def build(work: Path, xml: Path, transposed_mscz: bytes | None, book=None, flagged=(),
+def build(work: Path, xml: Path, transposed=None, book=None, flagged=(),
           semitones: int = 0, src_key: int = 0, dst_key: int = 0, title: str = "") -> str:
     """The audit page (self-contained HTML). `work` holds the run's files (page-*.png from
-    reading the PDF); `xml` is the score as read; `book` the reader's geometry (None when
-    the input was MusicXML: then there is no original page to show)."""
-    out = work / "audit"
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    scores = {"read": xml}
-    if transposed_mscz is not None:
-        (out / "transposed.mscz").write_bytes(transposed_mscz)
-        scores["transposed"] = out / "transposed.mscz"
-    pics = engraved_pages(scores, out, exports=True)
-    engraved = (out / "read.musicxml").read_bytes()
-    # 1. Did everything read make it into the engraved score? (MuseScore drops what it
-    #    can't place, such as a fifth voice on a staff.)
-    lost = check(xml.read_bytes(), engraved, 0, src_key, src_key, notes_only=True)
-    # 2. Was the engraved score transposed exactly?
+    reading the PDF); `xml` is the score as read; `transposed` the engraved transposition
+    (engrave.Engraved) if there is one; `book` the reader's geometry (None when the input
+    was MusicXML: then there is no original page to show)."""
+    read_xml = xml.read_bytes()
+    as_read = engrave.engrave(xml).engraving
+    pics = {"read": engraved_pages(as_read)}
+    # 1. Was everything read drawn? (the engraver reports notes it could not place)
+    lost = dict(as_read.missing)
+    if transposed is not None:
+        lost.update(transposed.engraving.missing)
+    # 2. Was the score transposed exactly?
     result = None
-    if transposed_mscz is not None:
-        result = check(engraved, (out / "transposed.musicxml").read_bytes(), semitones, src_key, dst_key)
+    if transposed is not None:
+        pics["transposed"] = engraved_pages(transposed.engraving)
+        result = check(read_xml, transposed.xml, semitones, src_key, dst_key)
 
     flagged0 = {b - 1 for b in flagged}
     status = {}
     for i in range(len(pics["read"][1])):
-        status[i] = UNSURE if i in flagged0 or i in lost.wrong else GOOD
+        status[i] = UNSURE if i in flagged0 or i in lost else GOOD
         if result and i in result.wrong:
             status[i] = BAD
 
@@ -350,10 +334,9 @@ def build(work: Path, xml: Path, transposed_mscz: bytes | None, book=None, flagg
         for i in bar_ids:
             if result and i in result.wrong:
                 notes.append(f"<li class=bad>Bar {i + 1}: {html.escape('; '.join(result.wrong[i]))}</li>")
-            if i in lost.wrong:
-                notes.append(f"<li class=unsure>Bar {i + 1}: not all of what was read fits in the engraved score "
-                             f"(MuseScore holds at most 4 voices per staff): "
-                             f"{html.escape('; '.join(lost.wrong[i][:6]))}</li>")
+            if i in lost:
+                notes.append(f"<li class=unsure>Bar {i + 1}: {lost[i]} note{'' if lost[i] == 1 else 's'} as read "
+                             f"could not be placed in the engraved score.</li>")
             if i in flagged0:
                 notes.append(f"<li class=unsure>Bar {i + 1}: the reader was unsure of this bar "
                              f"(rhythm doesn't add up, or faint notes): compare it with the original.</li>")
@@ -374,9 +357,9 @@ def build(work: Path, xml: Path, transposed_mscz: bytes | None, book=None, flagg
             k = sum(len(v) for v in result.respelled.values())
             head.append(f"<p class=muted>{k} note{'' if k == 1 else 's'} spelled enharmonically "
                         f"(same pitch, other name; listed under their lines).</p>")
-    if lost.wrong:
+    if lost:
         head.append(f"<p class=unsure><b>Engraving:</b> some notes as read could not be placed in bar"
-                    f"{'s' if len(lost.wrong) > 1 else ''} {', '.join(str(b + 1) for b in sorted(lost.wrong))}.</p>")
+                    f"{'s' if len(lost) > 1 else ''} {', '.join(str(b + 1) for b in sorted(lost))}.</p>")
     if flagged0:
         head.append(f"<p class=unsure><b>Reading:</b> unsure of bar{'s' if len(flagged0) > 1 else ''} "
                     f"{', '.join(str(b + 1) for b in sorted(flagged0))} (orange). Compare those with the original first.</p>")

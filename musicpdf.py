@@ -2,8 +2,8 @@
 """musicPDF: read a sheet-music PDF, then transpose it and/or make practice tracks.
 
 PDF -> erase guitar chord diagrams -> Audiveris (OMR) -> chord-symbol OCR ->
-MusicXML repairs -> MuseScore: transposed PDF (+ editable .mscz) and/or plain-piano
-practice tracks (MP3) of the whole piece or just its main line.
+MusicXML repairs -> our transposer and engraver: transposed PDF (+ MusicXML to edit) and/or plain-piano
+practice tracks (WAV, our own piano) of the whole piece or just its main line.
 
 Bars the reader was unsure of (rhythm that doesn't add up, or notes Audiveris itself
 had low confidence in) are printed in red and listed.
@@ -35,7 +35,7 @@ for _stream in (sys.stdout, sys.stderr):  # key names have ♯ and ♭; Windows 
 sys.path.insert(0, str(HERE))
 import audio, chords, fixup, omr, photos  # noqa: E402
 import audit as audit_page  # noqa: E402
-from engrave import KEYS, first_key, key_name, musescore, parse_key, semitones_between, target_key  # noqa: E402
+from engrave import KEYS, engrave, first_key, key_name, parse_key, semitones_between  # noqa: E402
 
 
 @dataclass
@@ -54,14 +54,14 @@ class Options:
 @dataclass
 class Result:
     pdf: bytes                     # the score: transposed if asked, else as read
-    mscz: bytes
+    musicxml: bytes                # the same score as MusicXML, to edit in any notation app
     flagged: list[int] = field(default_factory=list)  # bar numbers to check by eye
     chords: int = 0
     xml: bytes = b""               # the repaired score before transposing (for more tracks)
     semitones: int = 0
     from_key: int = 0
     to_key: int = 0
-    tracks: dict[str, bytes] = field(default_factory=dict)  # "full"/"main" -> MP3
+    tracks: dict[str, bytes] = field(default_factory=dict)  # "full"/"main" -> WAV
     audit: str = ""                # before/after page (HTML), if asked for
 
 
@@ -111,17 +111,16 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None, a
             semitones = semitones_between(src_key, opts.key, opts.direction)
         else:
             semitones = opts.semitones or 0
-        stage("engrave")(0, "Transposing and engraving (MuseScore)" if opts.transpose else "Engraving (MuseScore)")
-        pdf, mscz = musescore(xml, semitones, tmp, to_key)
-        result = Result(pdf, mscz, flagged, n, xml.read_bytes(), semitones, src_key,
-                        to_key if to_key is not None else target_key(src_key, semitones))
+        stage("engrave")(0, "Transposing and engraving" if opts.transpose else "Engraving")
+        out = engrave(xml, semitones, to_key)
+        result = Result(out.pdf, out.xml, flagged, n, xml.read_bytes(), semitones, src_key, out.to_key)
         if audit:
             stage("engrave")(0.9, "Making the before/after check")
-            result.audit = audit_page.build(tmp, xml, mscz if opts.transpose else None, book, flagged,
+            result.audit = audit_page.build(tmp, xml, out if opts.transpose else None, book, flagged,
                                             semitones, src_key, result.to_key, src.stem)
         for i, mode in enumerate(opts.tracks):
             stage("tracks")(i / len(opts.tracks), f"Making the {'whole-piece' if mode == 'full' else 'main-line'} track")
-            result.tracks[mode] = audio.render(result.xml, semitones, mode, "mp3", opts.speed, to_key)
+            result.tracks[mode] = audio.render(result.xml, semitones, mode, "wav", opts.speed, to_key)
     if progress:
         progress(1.0, "Done")
     return result
@@ -180,7 +179,7 @@ audio{width:100%;margin:.3rem 0}
 <div id=out></div>
 <p class=note>The music is read from the page, so check the result (<i>Check it</i> shows each line of
 the original next to what was read). Bars the reader was unsure of are printed in <span class=warn>red</span>;
-fix them in the MuseScore file if needed. Photos work best taken straight on, the page flat and evenly lit.</p>
+fix them in the MusicXML file if needed (it opens in any notation app). Photos work best taken straight on, the page flat and evenly lit.</p>
 <fieldset id=phone hidden><legend>Use it from your phone</legend>
  <p class=note>Your phone opens this page over your Wi-Fi; this computer does the work, so musicPDF must be
  open here. Only devices with the link (it holds a secret key) get in.</p>
@@ -214,8 +213,8 @@ fetch('/phone').then(r => r.json()).then(showPhone).catch(() => {});
 $('phoneon').onclick = () => phone(true); $('phonestop').onclick = () => phone(false);
 const label = (mode, speed) => (mode === 'full' ? 'Whole piece' : 'Main line') + (speed != 100 ? ' at ' + speed + '%%' : '');
 function player(job, key) {
-  const [mode, speed] = key.split('-'), url = '/' + job + '/audio/' + key + '.mp3';
-  return '<p>' + label(mode, speed) + ' &middot; <a href="' + url + '?download=1">download MP3</a></p><audio controls preload=none src="' + url + '"></audio>';
+  const [mode, speed] = key.split('-'), url = '/' + job + '/audio/' + key + '.wav';
+  return '<p>' + label(mode, speed) + ' &middot; <a href="' + url + '?download=1">download</a></p><audio controls preload=none src="' + url + '"></audio>';
 }
 $('f').onsubmit = async e => {
   e.preventDefault();
@@ -242,10 +241,10 @@ $('f').onsubmit = async e => {
     if (s.transposed) {
       const n = s.semitones;
       html += '<p>' + esc(s.from_key) + ' &rarr; <b>' + esc(s.to_key) + '</b> (' + (n > 0 ? '+' : n < 0 ? '&minus;' : '') + Math.abs(n) + ' semitone' + (Math.abs(n) === 1 ? '' : 's') + ')</p>' +
-        '<p><a href="/' + job + '/pdf" target=_blank>Open transposed PDF</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a>' +
+        '<p><a href="/' + job + '/pdf" target=_blank>Open transposed PDF</a> &middot; <a href="/' + job + '/musicxml">MusicXML file</a>' +
         ' &middot; <a href="/' + job + '/audit" target=_blank>Check it: before/after</a></p>';
     } else {
-      html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a>' +
+      html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/musicxml">MusicXML file</a>' +
         ' &middot; <a href="/' + job + '/audit" target=_blank>check the reading</a></p>';
     }
     html += '<div class=tracks><b>Practice tracks</b> <span class=note>(plain piano' + (s.transposed ? ', in the new key' : '') + ')</span><div id=players>' +
@@ -289,7 +288,7 @@ def serve(port: int, app: bool = False):
             with one_at_a_time:
                 job["audio"][key] = {"state": "working"}
                 r = job["result"]
-                data = audio.render(r.xml, r.semitones, mode, "mp3", speed, r.to_key if job["opts"].transpose else None)
+                data = audio.render(r.xml, r.semitones, mode, "wav", speed, r.to_key if job["opts"].transpose else None)
             job["audio"][key] = {"state": "ready", "data": data}
         except Exception as e:
             job["audio"][key] = {"state": "error", "error": str(e) or type(e).__name__}
@@ -415,16 +414,16 @@ def serve(port: int, app: bool = False):
                     "audio": {k: {"state": a["state"], "error": a.get("error")} for k, a in j["audio"].items()}}
                 self._send(json.dumps(status).encode(), "application/json")
             elif (len(path) == 3 and path[0] in jobs and path[1] == "audio"
-                  and jobs[path[0]]["audio"].get(path[2].removesuffix(".mp3"), {}).get("state") == "ready"):
-                key = path[2].removesuffix(".mp3")
+                  and jobs[path[0]]["audio"].get(path[2].removesuffix(".wav"), {}).get("state") == "ready"):
+                key = path[2].removesuffix(".wav")
                 disp = "attachment" if "download=1" in query else "inline"
-                self._send(jobs[path[0]]["audio"][key]["data"], "audio/mpeg",
-                           [("Content-Disposition", f'{disp}; filename="{jobs[path[0]]["name"]}_{key}.mp3"')])
+                self._send(jobs[path[0]]["audio"][key]["data"], "audio/wav",
+                           [("Content-Disposition", f'{disp}; filename="{jobs[path[0]]["name"]}_{key}.wav"')])
             elif len(path) == 2 and path[0] in jobs and path[1] == "audit" and jobs[path[0]].get("result"):
                 self._send(jobs[path[0]]["result"].audit.encode(), "text/html; charset=utf-8")
-            elif len(path) == 2 and path[0] in jobs and path[1] in ("pdf", "mscz") and jobs[path[0]].get("result"):
+            elif len(path) == 2 and path[0] in jobs and path[1] in ("pdf", "musicxml") and jobs[path[0]].get("result"):
                 j = jobs[path[0]]
-                ctype = "application/pdf" if path[1] == "pdf" else "application/octet-stream"
+                ctype = "application/pdf" if path[1] == "pdf" else "application/vnd.recordare.musicxml+xml"
                 disp = "inline" if path[1] == "pdf" else "attachment"
                 self._send(getattr(j["result"], path[1]), ctype,
                            [("Content-Disposition", f'{disp}; filename="{j["name"]}.{path[1]}"')])
@@ -558,7 +557,7 @@ if __name__ == "__main__":
     ap.add_argument("--direction", choices=("closest", "up", "down"), default="closest",
                     help="with --key: move up, down, or whichever is closer (default)")
     ap.add_argument("--track", choices=("full", "main", "both"),
-                    help="practice tracks (plain piano MP3): the whole piece, the main line, or both")
+                    help="practice tracks (plain piano, WAV): the whole piece, the main line, or both")
     ap.add_argument("--speed", type=float, default=100, metavar="PCT", help="practice track speed in percent (default 100)")
     ap.add_argument("-o", "--output", type=Path, metavar="PDF", help="output name (default: next to the input)")
     ap.add_argument("--audit", action="store_true",
@@ -590,10 +589,10 @@ if __name__ == "__main__":
     base.parent.mkdir(parents=True, exist_ok=True)
     if opts.transpose:
         base.write_bytes(r.pdf)
-        base.with_suffix(".mscz").write_bytes(r.mscz)
-        print(f"{base}  (+ {base.with_suffix('.mscz').name}" + (f", {r.chords} chord symbols)" if r.chords else ")"))
+        base.with_suffix(".musicxml").write_bytes(r.musicxml)
+        print(f"{base}  (+ {base.with_suffix('.musicxml').name}" + (f", {r.chords} chord symbols)" if r.chords else ")"))
     for mode, data in r.tracks.items():
-        track = base.with_name(f"{base.stem}_{mode}{'' if a.speed == 100 else f'_{a.speed:g}pct'}.mp3")
+        track = base.with_name(f"{base.stem}_{mode}{'' if a.speed == 100 else f'_{a.speed:g}pct'}.wav")
         track.write_bytes(data)
         print(track)
     if r.audit:

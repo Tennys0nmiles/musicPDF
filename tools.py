@@ -17,16 +17,12 @@ def _exe(folder: Path, pattern: str) -> Path:
 
 if WINDOWS:
     AUDIVERIS = _exe(VENDOR / "audiveris", "Audiveris*.exe")
-    MUSESCORE = _exe(VENDOR / "musescore/bin", "MuseScore*.exe")
     TESSERACT = VENDOR / "tesseract/tesseract.exe"
 elif MAC:
     AUDIVERIS = VENDOR / "audiveris/Audiveris.app/Contents/MacOS/Audiveris"
-    MUSESCORE = next(iter(sorted(VENDOR.glob("musescore/*.app/Contents/MacOS/mscore"))),
-                     VENDOR / "musescore/MuseScore.app/Contents/MacOS/mscore")
     TESSERACT = VENDOR / "tesseract/tesseract"
 else:
     AUDIVERIS = VENDOR / "audiveris/opt/audiveris/bin/Audiveris"
-    MUSESCORE = VENDOR / "musescore/AppRun"
     TESSERACT = VENDOR / "tesseract/tesseract"
 TESSDATA = VENDOR / "tesseract"
 

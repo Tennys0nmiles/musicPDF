@@ -1,7 +1,7 @@
 # musicPDF setup for Windows (10/11, 64-bit). Run setup.bat (double-click), or:
 #   powershell -ExecutionPolicy Bypass -File setup.ps1
-# Downloads the programs musicPDF drives into .\vendor (about 450 MB of downloads,
-# 1.2 GB unpacked; nothing is installed system-wide, no admin rights needed), makes a
+# Downloads the programs musicPDF drives into .\vendor (about 300 MB of downloads,
+# 500 MB unpacked; nothing is installed system-wide, no admin rights needed), makes a
 # Python environment, and adds a "musicPDF" shortcut to the Desktop and Start menu.
 # Safe to re-run: finished steps are skipped.
 $ErrorActionPreference = "Stop"
@@ -15,7 +15,6 @@ $Dl = Join-Path $Vendor "download"
 New-Item -ItemType Directory -Force $Dl | Out-Null
 
 $AudiverisUrl = "https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0-windowsConsole-x86_64.msi"
-$MuseScoreUrl = "https://github.com/musescore/MuseScore/releases/download/v4.7.5/MuseScore-Studio-4.7.5.260831071-x86_64.msi"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip"
 $Maven = "https://repo1.maven.org/maven2/org/bytedeco"
 $TesseractJar = "$Maven/tesseract/5.5.2-1.5.13/tesseract-5.5.2-1.5.13-windows-x86_64.jar"
@@ -67,20 +66,6 @@ if (-not (Get-ChildItem $Audiveris -Filter "Audiveris*.exe" -ErrorAction Silentl
     Get-ChildItem $Audiveris -Recurse -Filter "*.cfg" | ForEach-Object {
         (Get-Content $_.FullName) -replace '^java-options=-Xmx.*', 'java-options=-Xmx2G' | Set-Content $_.FullName
     }
-}
-
-$MuseScore = Join-Path $Vendor "musescore"
-if (-not (Get-ChildItem (Join-Path $MuseScore "bin") -Filter "MuseScore*.exe" -ErrorAction SilentlyContinue)) {
-    Write-Host "== MuseScore (transposing and engraving)"
-    $msi = Join-Path $Dl "musescore.msi"
-    Get-File $MuseScoreUrl $msi
-    $x = Join-Path $Dl "musescore-msi"
-    Expand-Msi $msi $x
-    $exe = Get-ChildItem $x -Recurse -Filter "MuseScore*.exe" | Where-Object { $_.Directory.Name -eq "bin" } |
-        Select-Object -First 1
-    if (-not $exe) { throw "MuseScore's program not found in the installer" }
-    if (Test-Path $MuseScore) { Remove-Item -Recurse -Force $MuseScore }
-    Move-Item $exe.Directory.Parent.FullName $MuseScore
 }
 
 $Tesseract = Join-Path $Vendor "tesseract"

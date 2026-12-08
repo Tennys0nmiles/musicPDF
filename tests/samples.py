@@ -7,7 +7,7 @@ Each PDF is transposed by its number of semitones (+2 if none is given); OUT get
 transposed PDFs, an audit page per sheet and index.html.
 
 --roundtrip SCORE.musicxml ... measures the reading itself: each score is engraved to a
-PDF with MuseScore, read back, and compared bar by bar with what it was made from.
+PDF with our engraver, read back, and compared bar by bar with what it was made from.
 """
 import argparse, html, shutil, sys, tempfile, time
 from pathlib import Path
@@ -40,13 +40,12 @@ def roundtrip(score: Path, out: Path) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         pdf = tmp / f"{score.stem}.pdf"
-        engrave._run("-S", str(engrave.STYLE), "-o", str(pdf), str(score))
+        truth = score.read_bytes()
+        pdf.write_bytes(engrave.engrave_xml(truth).pdf)
         shutil.copy(pdf, out / f"{score.stem}_engraved.pdf")
         r = process(pdf, Options(semitones=0), keep=tmp / "work")
-        truth = (tmp / "truth.musicxml")
-        engrave._run("-o", str(truth), str(score))  # MuseScore's own export, as the reader's goes through it too
-        c = audit.check(truth.read_bytes(), r.xml, 0, 0, 0)
-        n = audit.check(truth.read_bytes(), r.xml, 0, 0, 0, notes_only=True)
+        c = audit.check(truth, r.xml, 0, 0, 0)
+        n = audit.check(truth, r.xml, 0, 0, 0, notes_only=True)
     right, notes_right = c.bars - len(c.wrong), n.bars - len(n.wrong)
     print(f"{score.name}: notes right in {notes_right}/{n.bars} bars; with chord symbols and keys "
           f"{right}/{c.bars}", flush=True)

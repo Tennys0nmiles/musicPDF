@@ -1,17 +1,18 @@
-"""Practice tracks: play the transposed score back as plain piano (MP3).
+"""Practice tracks: play the transposed score back as plain piano (WAV), on our own
+synthesizer (synth.py).
 
   full  every part (voice and accompaniment), all on piano
   main  only the main line: the solo part above the accompaniment (a song's
         vocal line, a violin over piano); for a single-part score, the top
         notes of the upper staff
 
-Chord symbols are dropped first, or MuseScore would play them as extra chords.
+Chord symbols are dropped first: they are not played.
 """
-import copy, tempfile
+import copy
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
-import engrave
+import engrave, synth, transpose
+from engraver import model
 
 MODES = ("full", "main")
 STEPS = "CDEFGAB"
@@ -21,7 +22,7 @@ def _set_piano(score: ET.Element):
     for sp in score.iter("score-part"):
         name = sp.find("part-name")
         if name is not None:
-            name.text = "Piano"  # MuseScore picks the sound from the instrument it recognizes
+            name.text = "Piano"
         for si in sp.findall("score-instrument"):
             for c in list(si):
                 si.remove(c)
@@ -137,18 +138,23 @@ def playback_score(xml: bytes, mode: str, speed: float = 100) -> bytes:
     return ET.tostring(score, encoding="UTF-8", xml_declaration=True)
 
 
-def render(xml: bytes, semitones: int, mode: str, fmt: str = "mp3", speed: float = 100,
+def render(xml: bytes, semitones: int, mode: str, fmt: str = "wav", speed: float = 100,
            key: int | None = None) -> bytes:
     """Transpose the playback copy like the PDF (into key signature `key` if given) and
-    render it with MuseScore."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        src = tmp / "playback.musicxml"
-        src.write_bytes(playback_score(xml, mode, speed))
-        if semitones or key is not None:
-            _, mscz = engrave.musescore(src, semitones, tmp, key)
-            src = tmp / "playback.mscz"
-            src.write_bytes(mscz)
-        out = tmp / f"track.{fmt}"
-        engrave.export(src, out)
-        return out.read_bytes()
+    play it on our piano (synth.py): a WAV file."""
+    root = ET.fromstring(playback_score(xml, mode, speed))
+    if semitones or key is not None:
+        src = _first_key(root)
+        dst = key if key is not None else (src if abs(semitones) == 12 else engrave.target_key(src, semitones))
+        root = transpose.transpose(root, semitones, src, dst)
+    return synth.wav(synth.render(model.read(root)))
+
+
+def _first_key(root: ET.Element) -> int:
+    part = root.find("part")
+    for el in part.iter() if part is not None else ():
+        if el.tag == "key" and el.find("fifths") is not None:
+            return int(el.findtext("fifths"))
+        if el.tag == "note":
+            break
+    return 0

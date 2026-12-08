@@ -1,20 +1,12 @@
-"""MuseScore: transpose a MusicXML score and engrave it (PDF, .mscz) or play it (MP3)."""
-import base64, json, os, re, subprocess
+"""Keys, and engraving: transpose a MusicXML score and draw it as a PDF (our own code, in
+transpose.py and engraver/)."""
+import re
+from dataclasses import dataclass
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import keynames, tools
-
-HERE = Path(__file__).resolve().parent
-MUSESCORE = tools.MUSESCORE
-STYLE = HERE / "style.mss"
-# On Linux MuseScore picks its Qt platform from MU_QT_QPA_PLATFORM (it overrides
-# QT_QPA_PLATFORM); without it, it needs a display and fails headless or over ssh.
-# (Linux only: Windows and macOS builds draw off-screen without it, and the macOS build has
-# no "offscreen" plugin.)
-ENV = dict(os.environ) if tools.WINDOWS or tools.MAC else dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                                                               MU_QT_QPA_PLATFORM="offscreen")
-
+import transpose
+from engraver import layout, model
 
 # Key signatures by number of sharps (+) or flats (-), with their major and minor keys.
 MAJOR = {-7: "C♭", -6: "G♭", -5: "D♭", -4: "A♭", -3: "E♭", -2: "B♭", -1: "F", 0: "C",
@@ -79,25 +71,6 @@ def first_key(xml: Path) -> int:
     return 0
 
 
-def _relabel(xml: Path, delta: int, out: Path) -> Path:
-    """Copy of the score with key names in its text ("G Major", "Key of Bb") moved by
-    `delta` fifths; MuseScore transposes the notes but not the words."""
-    if not delta:
-        return xml
-    tree = ET.parse(xml)
-    changed = False
-    for el in tree.getroot().iter():
-        if el.tag in ("words", "credit-words", "work-title", "movement-title") and el.text:
-            new = keynames.transpose_text(el.text, delta)
-            changed |= new != el.text
-            el.text = new
-    if not changed:
-        return xml
-    copy = out / "engrave.musicxml"
-    tree.write(copy, encoding="UTF-8", xml_declaration=True)
-    return copy
-
-
 def _hands_separately(xml: Path) -> bool:
     """True when, in at least half of the systems, some part has nothing but rests: one
     line per hand or instrument, the others silent (scale books, exercise sheets)."""
@@ -112,69 +85,29 @@ def _hands_separately(xml: Path) -> bool:
     return sparse >= max(len(systems) / 2, 1)
 
 
-def _style(xml: Path, out: Path) -> Path:
-    """The house style, plus hidden empty staves for hands-separately layouts."""
-    if not _hands_separately(xml):
-        return STYLE
-    style = out / "style.mss"
-    style.write_text(STYLE.read_text(encoding="utf-8").replace("</Style>", "    <hideEmptyStaves>1</hideEmptyStaves>\n"
-                     "    <dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>\n  </Style>"), encoding="utf-8")
-    return style
+@dataclass
+class Engraved:
+    pdf: bytes
+    xml: bytes                       # the score engraved (transposed if asked): MusicXML
+    to_key: int
+    engraving: layout.Engraving      # bar positions, notes it could not draw
 
 
-def _run(*args: str) -> subprocess.CompletedProcess:
-    """Run MuseScore; a stuck run (it once stalled for two minutes) becomes an error."""
-    try:
-        return subprocess.run([str(MUSESCORE), *args], env=ENV, check=True, capture_output=True, timeout=300,
-                              **tools.TEXT, **tools.NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("MuseScore did not finish within 5 minutes") from None
-    except subprocess.CalledProcessError as e:
-        tail = "\n".join(((e.stderr or "") + (e.stdout or "")).strip().splitlines()[-8:])
-        raise RuntimeError(f"MuseScore failed (exit code {e.returncode})" + (f":\n{tail}" if tail else "")) from None
-    except FileNotFoundError:
-        raise RuntimeError(f"MuseScore not found at {MUSESCORE}: run setup first") from None
-
-
-def musescore(xml: Path, semitones: int, out: Path, key: int | None = None) -> tuple[bytes, bytes]:
+def engrave(xml: Path, semitones: int = 0, key: int | None = None) -> Engraved:
     """Transpose `xml` by `semitones` (into key signature `key` if given, which fixes the
-    spelling, e.g. G-flat vs F-sharp major) and return (pdf, mscz)."""
+    spelling, e.g. G-flat vs F-sharp major) and engrave it: our own transposer and
+    engraver, no other program."""
     src = first_key(xml)
-    style = str(_style(xml, out))
-    if key is not None and key != src:
-        xml = _relabel(xml, key - src, out)
-        opts = {"mode": "to_key", "targetKey": key,
-                "direction": "up" if semitones > 0 else "down" if semitones < 0 else "closest"}
-        opts.update(transposeKeySignatures=True, transposeChordNames=True, useDoubleSharpsFlats=False)
-        return _transpose(xml, opts, style, out)
-    if semitones == 0:
-        pdf, mscz = out / "out.pdf", out / "out.mscz"
-        for target in (pdf, mscz):
-            _run("-S", style, "-o", str(target), str(xml))
-        return pdf.read_bytes(), mscz.read_bytes()
-    if abs(semitones) == 12:
-        opts = {"mode": "by_interval", "transposeInterval": 25}  # perfect octave
-    else:
-        opts = {"mode": "to_key", "targetKey": target_key(src, semitones)}
-        xml = _relabel(xml, opts["targetKey"] - src, out)
-    opts.update(direction="up" if semitones > 0 else "down", transposeKeySignatures=True,
-                transposeChordNames=True, useDoubleSharpsFlats=False)
-    return _transpose(xml, opts, style, out)
+    root = ET.parse(xml).getroot()
+    if key is None:
+        key = src if abs(semitones) == 12 else target_key(src, semitones)
+    if semitones or key != src:
+        root = transpose.transpose(root, semitones, src, key)
+    data = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+    eng = layout.engrave(model.read(root), hide_empty=_hands_separately(xml))
+    return Engraved(eng.pdf, data, key, eng)
 
 
-def _transpose(xml: Path, opts: dict, style: str, out: Path) -> tuple[bytes, bytes]:
-    """MuseScore's --score-transpose; its result (PDF and .mscz, base64) goes to a JSON file
-    (MuseScore on Windows is a GUI program, so its stdout is not reliable)."""
-    result = out / "transposed.json"
-    _run("-S", style, "-o", str(result), str(xml), "--score-transpose", json.dumps(opts))
-    data = json.loads(result.read_text(encoding="utf-8"))
-    return base64.b64decode(data["pdf"]), base64.b64decode(data["mscz"])
-
-
-def export(score: Path, target: Path):
-    """Convert with MuseScore; the format follows target's extension (.mp3, .mid, .pdf...).
-    Audio uses the bundled basic sounds, so no download or account is needed."""
-    args = ["-o", str(target), str(score)]
-    if target.suffix.lower() in (".mp3", ".wav", ".ogg", ".flac"):
-        args = ["--sound-profile", "MuseScore Basic", *args]
-    _run(*args)
+def engrave_xml(xml: bytes, hide_empty: bool = False) -> layout.Engraving:
+    """Engrave a score as it is."""
+    return layout.engrave(model.read(xml), hide_empty=hide_empty)
