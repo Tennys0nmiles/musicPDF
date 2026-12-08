@@ -69,6 +69,20 @@ if [ ! -x .venv/bin/python ]; then
 fi
 .venv/bin/pip install -q -r requirements.txt
 
+# App launcher: "musicPDF" in the applications menu (opens the page in the browser).
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$apps"
+cat > "$apps/musicpdf.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=musicPDF
+Comment=Transpose sheet-music PDFs and make practice tracks
+Exec="$PWD/.venv/bin/python" "$PWD/musicpdf.py" --app
+Icon=$PWD/icon.png
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+EOF
+
 rm -rf vendor/download
 [ -e /usr/share/dict/words ] || echo "note: no /usr/share/dict/words; lyric spell-check will be skipped (sudo apt install wamerican)"
-echo "Done. Try: ./musicpdf.py your-score.pdf --key Am --track both    or    ./musicpdf.py --serve"
+echo "Done. Open \"musicPDF\" from your applications menu, or: ./musicpdf.py your-score.pdf --key Am --track both"

@@ -17,9 +17,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import tools
 from omr import Book, LyricItem
 
-TESS = Path(__file__).resolve().parent / "vendor/tesseract"
 DICTIONARIES = ["/usr/share/dict/words", "/usr/share/dict/american-english", "/usr/share/dict/british-english"]
 
 
@@ -125,10 +125,7 @@ def ocr_box(book: Book, sheet: int, box: tuple[int, int, int, int], psm: int = 7
         f = Path(tmp) / "w.png"
         img = Image.fromarray(crop)
         img.resize((img.width * 2, img.height * 2)).save(f)
-        env = dict(os.environ, LD_LIBRARY_PATH=str(TESS), TESSDATA_PREFIX=str(TESS / "tessdata_best"),
-                   OMP_THREAD_LIMIT="1")
-        out = subprocess.run([str(TESS / "tesseract"), str(f), "-", "--psm", str(psm)],
-                             capture_output=True, text=True, env=env).stdout
+        out = tools.tesseract(f, "tessdata_best", psm)
     return unicodedata.normalize("NFKC", out.strip())
 
 
@@ -143,10 +140,7 @@ def _ocr_line(book: Book, sheet: int, box: tuple[int, int, int, int]) -> list[tu
         f = Path(tmp) / "line.png"
         img = Image.fromarray(crop)
         img.resize((img.width * 2, img.height * 2)).save(f)
-        env = dict(os.environ, LD_LIBRARY_PATH=str(TESS), TESSDATA_PREFIX=str(TESS / "tessdata_best"),
-                   OMP_THREAD_LIMIT="1")
-        out = subprocess.run([str(TESS / "tesseract"), str(f), "-", "--psm", "7", "-c", "tessedit_create_tsv=1"],
-                             capture_output=True, text=True, env=env).stdout
+        out = tools.tesseract(f, "tessdata_best", 7, "tessedit_create_tsv=1")
     words = []
     for row in out.splitlines()[1:]:
         c = row.split("\t")

@@ -3,14 +3,15 @@ import base64, json, os, re, subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import keynames
+import keynames, tools
 
 HERE = Path(__file__).resolve().parent
-MUSESCORE = HERE / "vendor/musescore/AppRun"
+MUSESCORE = tools.MUSESCORE
 STYLE = HERE / "style.mss"
-# MuseScore picks its Qt platform from MU_QT_QPA_PLATFORM (it overrides QT_QPA_PLATFORM);
-# without it, it needs a display and fails on a headless machine or over ssh.
-ENV = dict(os.environ, QT_QPA_PLATFORM="offscreen", MU_QT_QPA_PLATFORM="offscreen")
+# On Linux MuseScore picks its Qt platform from MU_QT_QPA_PLATFORM (it overrides
+# QT_QPA_PLATFORM); without it, it needs a display and fails headless or over ssh.
+ENV = dict(os.environ) if tools.WINDOWS else dict(os.environ, QT_QPA_PLATFORM="offscreen",
+                                                  MU_QT_QPA_PLATFORM="offscreen")
 
 
 # Key signatures by number of sharps (+) or flats (-), with their major and minor keys.
@@ -114,16 +115,16 @@ def _style(xml: Path, out: Path) -> Path:
     if not _hands_separately(xml):
         return STYLE
     style = out / "style.mss"
-    style.write_text(STYLE.read_text().replace("</Style>", "    <hideEmptyStaves>1</hideEmptyStaves>\n"
-                     "    <dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>\n  </Style>"))
+    style.write_text(STYLE.read_text(encoding="utf-8").replace("</Style>", "    <hideEmptyStaves>1</hideEmptyStaves>\n"
+                     "    <dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>\n  </Style>"), encoding="utf-8")
     return style
 
 
 def _run(*args: str) -> subprocess.CompletedProcess:
     """Run MuseScore; a stuck run (it once stalled for two minutes) becomes an error."""
     try:
-        return subprocess.run([str(MUSESCORE), *args], env=ENV, check=True, capture_output=True, text=True,
-                              timeout=300)
+        return subprocess.run([str(MUSESCORE), *args], env=ENV, check=True, capture_output=True, timeout=300,
+                              **tools.TEXT, **tools.NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError("MuseScore did not finish within 5 minutes") from None
 
@@ -138,9 +139,7 @@ def musescore(xml: Path, semitones: int, out: Path, key: int | None = None) -> t
         opts = {"mode": "to_key", "targetKey": key,
                 "direction": "up" if semitones > 0 else "down" if semitones < 0 else "closest"}
         opts.update(transposeKeySignatures=True, transposeChordNames=True, useDoubleSharpsFlats=False)
-        proc = _run("-S", style, str(xml), "--score-transpose", json.dumps(opts))
-        data = json.loads(proc.stdout[proc.stdout.index("{"):])
-        return base64.b64decode(data["pdf"]), base64.b64decode(data["mscz"])
+        return _transpose(xml, opts, style, out)
     if semitones == 0:
         pdf, mscz = out / "out.pdf", out / "out.mscz"
         for target in (pdf, mscz):
@@ -153,8 +152,15 @@ def musescore(xml: Path, semitones: int, out: Path, key: int | None = None) -> t
         xml = _relabel(xml, opts["targetKey"] - src, out)
     opts.update(direction="up" if semitones > 0 else "down", transposeKeySignatures=True,
                 transposeChordNames=True, useDoubleSharpsFlats=False)
-    proc = _run("-S", style, str(xml), "--score-transpose", json.dumps(opts))
-    data = json.loads(proc.stdout[proc.stdout.index("{"):])
+    return _transpose(xml, opts, style, out)
+
+
+def _transpose(xml: Path, opts: dict, style: str, out: Path) -> tuple[bytes, bytes]:
+    """MuseScore's --score-transpose; its result (PDF and .mscz, base64) goes to a JSON file
+    (MuseScore on Windows is a GUI program, so its stdout is not reliable)."""
+    result = out / "transposed.json"
+    _run("-S", style, "-o", str(result), str(xml), "--score-transpose", json.dumps(opts))
+    data = json.loads(result.read_text(encoding="utf-8"))
     return base64.b64decode(data["pdf"]), base64.b64decode(data["mscz"])
 
 

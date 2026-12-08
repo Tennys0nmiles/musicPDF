@@ -15,9 +15,9 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import tools
 from omr import Book, System
 
-TESS = Path(__file__).resolve().parent / "vendor/tesseract"
 
 
 @dataclass
@@ -59,10 +59,7 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> str | None:
         f = Path(tmp) / "l.png"
         img = Image.fromarray(np.pad(crop, 8, constant_values=255))
         img.resize((img.width * 3, img.height * 3)).save(f)
-        env = dict(os.environ, LD_LIBRARY_PATH=str(TESS), TESSDATA_PREFIX=str(TESS / "tessdata_best"),
-                   OMP_THREAD_LIMIT="1")
-        return subprocess.run([str(TESS / "tesseract"), str(f), "-", "--psm", "7"],
-                              capture_output=True, text=True, env=env).stdout.strip()
+        return tools.tesseract(f, "tessdata_best", 7).strip()
 
 
 def find(book: Book) -> list[Ottava]:

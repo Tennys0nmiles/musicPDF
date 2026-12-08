@@ -1,5 +1,5 @@
 """Run Audiveris on cleaned page images and read back its geometry (.omr book)."""
-import re, subprocess, unicodedata, zipfile
+import re, shutil, subprocess, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -9,10 +9,10 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import tools
 from clean import erase_fretboards
 
-HERE = Path(__file__).resolve().parent
-AUDIVERIS = HERE / "vendor/audiveris/opt/audiveris/bin/Audiveris"
+AUDIVERIS = tools.AUDIVERIS
 DPI = 300
 SWITCHES = "org.audiveris.omr.sheet.ProcessingSwitches"
 STEPS = 20  # Audiveris logs 20 steps per page (LOAD ... PAGE)
@@ -88,10 +88,21 @@ class Book:
 
 
 def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
-    r = subprocess.run(["pdftoppm", "-r", str(DPI), "-gray", "-png", str(pdf), str(workdir / "page")],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError("couldn't open that file as a PDF")
+    """Page images at DPI, gray. Poppler's pdftoppm where installed (Linux), else PDFium."""
+    if shutil.which("pdftoppm"):
+        r = subprocess.run(["pdftoppm", "-r", str(DPI), "-gray", "-png", str(pdf), str(workdir / "page")],
+                           capture_output=True, **tools.TEXT, **tools.NO_WINDOW)
+        if r.returncode:
+            raise RuntimeError("couldn't open that file as a PDF")
+    else:
+        import pypdfium2
+        try:
+            doc = pypdfium2.PdfDocument(str(pdf))
+        except pypdfium2.PdfiumError:
+            raise RuntimeError("couldn't open that file as a PDF") from None
+        for i, page in enumerate(doc, 1):
+            page.render(scale=DPI / 72, grayscale=True).to_pil().convert("L").save(workdir / f"page-{i:03d}.png")
+        doc.close()
     return [np.array(Image.open(p).convert("L")) for p in sorted(workdir.glob("page-*.png"))]
 
 
@@ -118,7 +129,7 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     # at each indented system (common on scale and exercise sheets) and exports each alone.
     proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
                              "-output", str(workdir), "--", str(tif)],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **tools.TEXT, **tools.NO_WINDOW)
     done: dict[int, int] = {}  # page -> steps finished
     for line in proc.stdout:
         m = STEP_LINE.search(line)

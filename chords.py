@@ -15,11 +15,9 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-import keynames
+import keynames, tools
 from omr import Book, System
 
-HERE = Path(__file__).resolve().parent
-TESS = HERE / "vendor/tesseract"
 WHITELIST = "ABCDEFGNmajdisugb#/0123456789()+."
 
 QUALITY = r"(?P<q>maj|m|min|dim|o|aug|\+|sus)?"
@@ -149,11 +147,7 @@ def _normalize(mask: np.ndarray, boxes: list[tuple[int, int, int, int]]) -> tupl
 # ------------------------------------------------------------------------- OCR
 
 def _tesseract(png: Path, model: str = "tessdata", *config: str) -> str:
-    env = dict(os.environ, LD_LIBRARY_PATH=str(TESS), TESSDATA_PREFIX=str(TESS / model), OMP_THREAD_LIMIT="1")
-    args = [str(TESS / "tesseract"), str(png), "-", "--psm", "7"]
-    for c in config:
-        args += ["-c", c]
-    return subprocess.run(args, capture_output=True, text=True, env=env).stdout.strip()
+    return tools.tesseract(png, model, 7, *config).strip()
 
 
 # Each variant drops different characters (sharps, flats, superscripts); combined they agree.

@@ -13,16 +13,24 @@ had low confidence in) are printed in red and listed.
   ./musicpdf.py song.pdf --track both --speed 80      # practice tracks in the original key
   ./musicpdf.py song.pdf --key Am --track main        # both: transposed PDF + its track
   ./musicpdf.py --serve                               # web page at http://localhost:8771
+  ./musicpdf.py --app                                 # the web page as an app: opens the browser,
+                                                      # quits once the page has been closed
 """
-import argparse, json, os, secrets, shutil, sys, tempfile, threading
+import argparse, json, os, secrets, shutil, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VENV_PY = HERE / ".venv/bin/python"
+VENV_PY = HERE / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
 if VENV_PY.exists() and Path(sys.prefix).resolve() != (HERE / ".venv").resolve():
-    os.execv(VENV_PY, [str(VENV_PY), *sys.argv])  # run inside the project venv made by setup.sh
+    # Run inside the project venv made by setup.sh / setup.ps1.
+    if os.name == "nt":  # no real exec on Windows
+        sys.exit(subprocess.call([str(VENV_PY), *sys.argv]))
+    os.execv(VENV_PY, [str(VENV_PY), *sys.argv])
+for _stream in (sys.stdout, sys.stderr):  # key names have ♯ and ♭; Windows pipes default to cp1252
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(HERE))
 import audio, chords, fixup, omr  # noqa: E402
 from engrave import KEYS, first_key, key_name, musescore, parse_key, semitones_between, target_key  # noqa: E402
@@ -165,6 +173,7 @@ function sync() {
   $('bykey').classList.toggle('off', !byKey); $('bysemi').classList.toggle('off', byKey);
 }
 document.querySelectorAll('#f input').forEach(i => i.addEventListener('change', sync)); sync();
+setInterval(() => fetch('/ping').catch(() => {}), 10000);  // the app quits a while after the page is closed
 const label = (mode, speed) => (mode === 'full' ? 'Whole piece' : 'Main line') + (speed != 100 ? ' at ' + speed + '%%' : '');
 function player(job, key) {
   const [mode, speed] = key.split('-'), url = '/' + job + '/audio/' + key + '.mp3';
@@ -225,7 +234,9 @@ async function track(job, mode) {
 </script>""".replace("%%", "%").replace("__KEYS__", KEY_OPTIONS)
 
 
-def serve(port: int):
+def serve(port: int, app: bool = False):
+    """The web page. `app`: on a free port, open it in the browser, and quit once no page
+    has been open for a few minutes and nothing is running (the desktop launcher)."""
     from email.parser import BytesParser
     from email.policy import HTTP
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -259,6 +270,8 @@ def serve(port: int):
             shutil.rmtree(src.parent, ignore_errors=True)
             job["done"] = True
 
+    seen = [time.monotonic()]  # last request from a page
+
     class H(BaseHTTPRequestHandler):
         def _send(self, body: bytes, ctype: str, extra=()):
             self.send_response(200)
@@ -269,7 +282,11 @@ def serve(port: int):
             self.wfile.write(body)
 
         def do_GET(self):
+            seen[0] = time.monotonic()
             path = self.path.split("?")[0].strip("/").split("/")
+            if path == ["ping"]:
+                self._send(b"ok", "text/plain")
+                return
             query = self.path.partition("?")[2]
             if len(path) == 2 and path[0] == "status" and path[1] in jobs:
                 j = jobs[path[1]]
@@ -297,6 +314,7 @@ def serve(port: int):
                 self._send(PAGE.encode(), "text/html")
 
         def do_POST(self):
+            seen[0] = time.monotonic()
             body = self.rfile.read(int(self.headers["Content-Length"]))
             msg = BytesParser(policy=HTTP).parsebytes(
                 b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
@@ -329,11 +347,30 @@ def serve(port: int):
             self._send(json.dumps({"job": token}).encode(), "application/json")
 
         def log_message(self, fmt, *args):
-            if not self.path.startswith("/status/"):  # the page polls every second
+            if not self.path.startswith(("/status/", "/ping")):  # the page polls these
                 super().log_message(fmt, *args)
 
-    print(f"http://localhost:{port}")
-    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", 0 if app else port), H)
+    url = f"http://{'127.0.0.1' if app else 'localhost'}:{server.server_address[1]}"
+    print(url, flush=True)
+    if app:
+        import webbrowser
+        webbrowser.open(url)
+
+        def quit_when_idle():
+            # Background tabs may only ping once a minute, so allow a few minutes.
+            while True:
+                time.sleep(15)
+                busy = any(not j["done"] or any(a["state"] in ("queued", "working") for a in j["audio"].values())
+                           for j in jobs.values())
+                if not busy and time.monotonic() - seen[0] > APP_IDLE:
+                    print("No page open; quitting.", flush=True)
+                    os._exit(0)
+        threading.Thread(target=quit_when_idle, daemon=True).start()
+    server.serve_forever()
+
+
+APP_IDLE = 180  # seconds without a page before the app quits
 
 
 def text_bar(f: float, msg: str):
@@ -361,10 +398,15 @@ if __name__ == "__main__":
     ap.add_argument("-o", "--output", type=Path, metavar="PDF", help="output name (default: next to the input)")
     ap.add_argument("--keep", type=Path, metavar="DIR", help="keep intermediate files (incl. score.musicxml) in DIR")
     ap.add_argument("--serve", action="store_true", help="run the web page instead")
+    ap.add_argument("--app", action="store_true", help="the web page as an app: open the browser, quit when it is closed")
     ap.add_argument("--port", type=int, default=8771)
     a = ap.parse_args()
-    if a.serve:
-        serve(a.port)
+    if a.app:
+        # Started from a desktop shortcut there is no console (pythonw): log to a file.
+        log = open(HERE / "musicpdf.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
+    if a.serve or a.app:
+        serve(a.port, app=a.app)
         sys.exit()
     if not a.input:
         ap.error("give a sheet-music PDF (or --serve)")

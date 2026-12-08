@@ -15,7 +15,11 @@ Put in a sheet-music PDF and choose what to make from it:
 ./musicpdf.py song.pdf --track both --speed 80      # -> song_full_80pct.mp3, song_main_80pct.mp3
 ./musicpdf.py song.pdf --key Bb --track main        # transposed PDF + its main-line track
 ./musicpdf.py --serve                               # web page at http://localhost:8771
+./musicpdf.py --app                                 # the same page, opened in your browser
 ```
+
+On Windows use `.venv\Scripts\python.exe musicpdf.py ...`, or just the musicPDF
+shortcut.
 
 ## Transposing
 
@@ -46,10 +50,19 @@ make more tracks at other speeds, with a player.
 
 ## Setup
 
-Linux x86_64 (tested on Ubuntu 24.04; Python 3.10 or newer). Needs `python3`
-(with venv), `curl`, `unzip` and `pdftoppm`
-(`sudo apt install python3-venv curl unzip poppler-utils`). No display is needed:
-it runs over ssh or on a server too.
+### Windows 10 / 11
+
+1. On the GitHub page, click **Code → Download ZIP**, and unzip it somewhere it can
+   stay (e.g. `Documents\musicPDF`).
+2. Double-click **`setup.bat`**. If Windows warns "Windows protected your PC", click
+   *More info → Run anyway*. It downloads about 450 MB and takes a few minutes; no
+   admin rights are needed and nothing is installed system-wide.
+3. Open **musicPDF** from the new Desktop or Start-menu shortcut.
+
+### Linux (x86_64)
+
+Tested on Ubuntu 24.04 (Python 3.10 or newer). Needs `python3` (with venv), `curl`,
+`unzip` and `pdftoppm` (`sudo apt install python3-venv curl unzip poppler-utils`).
 
 ```
 git clone https://github.com/Tennys0nmiles/musicPDF.git
@@ -57,15 +70,32 @@ cd musicPDF
 ./setup.sh
 ```
 
-`setup.sh` downloads the programs this tool drives into `vendor/` (about 400 MB
-of downloads, 800 MB unpacked; nothing is installed system-wide) and makes a
-Python venv:
+Then open **musicPDF** from the applications menu, or use the command line above. No
+display is needed for the command line: it runs over ssh or on a server too.
+
+### The app
+
+The musicPDF shortcut opens the page in your web browser (it runs on your own
+computer; nothing is uploaded anywhere). It quits by itself a few minutes after
+the page is closed. The same from a terminal: `./musicpdf.py --app`. A log of the
+last session is kept in `musicpdf.log`.
+
+### What setup installs
+
+The setup scripts download the programs this tool drives into `vendor/` (nothing
+is installed system-wide; delete the folder to remove everything, plus the
+shortcuts) and make a Python environment:
 
 | Tool | Used for | License |
 | --- | --- | --- |
 | [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
 | [MuseScore Studio](https://musescore.org) 4.7 | transposing and engraving | GPL-3.0 |
-| [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5 (from Audiveris) | reading chord names | Apache-2.0 |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5 (JavaCPP build) | reading chord names | Apache-2.0 |
+| [uv](https://github.com/astral-sh/uv) (Windows only) | fetching Python | MIT/Apache-2.0 |
+
+To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
+`.venv\Scripts\python.exe tests\smoke.py`) engraves a small test sheet, reads it
+back, transposes it and makes a practice track.
 
 ## How it works
 
@@ -124,6 +154,7 @@ are flagged red. Clean printed scores work best; phone photos and handwriting
 won't.
 
 The lyric spell-check uses the system word list (`/usr/share/dict/words`; on
-Ubuntu `sudo apt install wamerican`); without one that step is skipped.
+Ubuntu `sudo apt install wamerican`); without one (and on Windows) that step is
+skipped.
 
 A full run takes roughly 20 seconds per page.

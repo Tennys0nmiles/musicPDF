@@ -10,3 +10,5 @@ samples/
 *.mscz
 *.mxl
 *.musicxml
+musicpdf.log
+!tests/scales.musicxml
