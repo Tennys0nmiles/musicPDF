@@ -190,10 +190,11 @@ def brace(height: float) -> Glyph:
     """The curly bracket joining a piano's two staves; height in staff spaces. Origin at
     its middle point (the tip on the left); it reaches about 1.1 spaces to the right."""
     h = height / 2
-    upper = brush([(1.05, -h, 0.05), (0.62, -0.95 * h, 0.28), (0.45, -0.8 * h, 0.48), (0.48, -0.5 * h, 0.56),
-                   (0.38, -0.22 * h, 0.42), (0.12, -0.05 * h, 0.16), (0.0, 0.0, 0.05)], 12)
+    # thick beside each staff (the outer 4 spaces), tapering to the point in the middle
+    upper = brush([(1.25, -h, 0.08), (0.8, -h + 0.5, 0.4), (0.6, -h + 1.6, 0.78), (0.58, -h + 3.6, 0.9),
+                   (0.52, -0.42 * h, 0.75), (0.32, -0.15 * h, 0.5), (0.0, 0.0, 0.26), (0.0, 0.03 * h, 0.24)], 12)
     lower = [(x, -y) for x, y in upper]
-    return Glyph([upper, lower], width=1.2)
+    return Glyph([upper, lower], width=1.4)
 
 
 def augmentation_dot() -> Glyph:

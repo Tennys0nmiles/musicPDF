@@ -46,6 +46,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _drop_text_dynamics(score)
     _drop_symbols_in_text(score, book)
     _reread_directions(score, book)
+    _drop_symbols_in_text(score, book)     # again: a re-read text may have grown over one
     _add_tempo(score, book)
     _repeat_counts(score)
     used = _fix_glued_accidentals(score, book)
@@ -753,6 +754,9 @@ def _drop_symbols_in_text(score: ET.Element, book: Book):
                 break
 
 
+MODE_FIRST = re.compile(r"(?:major|minor|harmonic|melodic|natural)\b", re.I)
+
+
 def _reread_directions(score: ET.Element, book: Book):
     """Read text directions ("Play 3 times ad lib.") again with the accurate OCR model:
     Audiveris' reading loses words when it mistakes some for symbols."""
@@ -768,6 +772,15 @@ def _reread_directions(score: ET.Element, book: Book):
                 if best is None or difflib.SequenceMatcher(None, best.text, old).ratio() < 0.6:
                     continue
                 new = lyrics.ocr_box(book, best.sheet, best.box)
+                x, y, bw, bh = best.box
+                if MODE_FIRST.match(old) and not keynames.is_label(new):
+                    # "Major" whose key letter was lost (often taken for a dynamic f):
+                    # look a little further left for it.
+                    wider = lyrics.ocr_box(book, best.sheet, (max(x - 2 * bh, 0), y, bw + 2 * bh, bh))
+                    if keynames.is_label(wider) and wider.lower().endswith(old.lower()):
+                        w.text = best.text = wider
+                        best.box = (max(x - 2 * bh, 0), y, bw + 2 * bh, bh)
+                        continue
                 if (len(new.split()) >= len(old.split())
                         and difflib.SequenceMatcher(None, new.lower(), old.lower()).ratio() >= 0.6
                         and (keynames.is_label(new) or not keynames.is_label(old))):

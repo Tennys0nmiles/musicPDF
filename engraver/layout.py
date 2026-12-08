@@ -464,11 +464,20 @@ class Engraver:
                     y = above
                 else:
                     same_part = self.staves[prev].part == self.staves[si].part
-                    y += 4 * SP + max(prev_below + above + 0.6 * SP, (5.5 if same_part else 6.0) * SP)
+                    y += max(self._clearance(s, prev, si) + 0.8 * SP, (9.5 if same_part else 10.0) * SP)
                 s.y[si] = y
                 prev, prev_below = si, below
             s.top = -self._extent(s, s.staves[0])[0]
             s.bottom = s.y[s.staves[-1]] + 4 * SP + prev_below
+
+    def _clearance(self, s: System, upper: int, lower: int) -> float:
+        """How far below the upper staff's top line the lower staff's must be so that,
+        column by column, nothing of the one runs into the other."""
+        a, b = self._metrics(s, upper), self._metrics(s, lower)
+        need = b["floor_up"] * -1 + a["floor_down"]
+        for k in set(a["sky_down"]) | set(b["sky_up"]):
+            need = max(need, max(a["sky_down"].get(k, 4 * SP), a["floor_down"]) - min(b["sky_up"].get(k, 0.0), b["floor_up"]))
+        return need
 
     def _metrics(self, s: System, si: int) -> dict:
         """Where things go around a staff in a line, as y offsets from its top line (down
@@ -481,6 +490,10 @@ class Engraver:
         top_ink, bottom_ink = 0.0, 4 * SP
         lyric_numbers: set[str] = set()
         chords = above_text = below_text = False
+        sky_up: dict[int, float] = {}       # per staff-space column of the page: highest ink of notes
+        sky_down: dict[int, float] = {}     # and lowest
+        spans = {"chord": [], "above": [], "below": []}   # where text is along the line (x0, x1)
+        wedge_from: dict = {}
         for b in s.bars:
             voices = self._voices(b, si)
             for _, e in self._events(b, si):
@@ -497,23 +510,46 @@ class Engraver:
                 head_top = (8 - hi) * SP / 2 - 0.6 * SP
                 head_bottom = (8 - lo) * SP / 2 + 0.6 * SP
                 stem = 0 if e.type in ("whole", "breve") else 3.5 * SP * k
-                top_ink = min(top_ink, head_top, ((8 - hi) * SP / 2 - stem) if up else head_top)
-                bottom_ink = max(bottom_ink, head_bottom, ((8 - lo) * SP / 2 + stem) if not up else head_bottom)
+                top = min(head_top, ((8 - hi) * SP / 2 - stem) if up else head_top)
+                bottom = max(head_bottom, ((8 - lo) * SP / 2 + stem) if not up else head_bottom)
+                top_ink, bottom_ink = min(top_ink, top), max(bottom_ink, bottom)
+                col = self.bar_layouts[b].col_at.get(e.onset)
+                if col is not None:
+                    for k in range(int((col.x - 1.6 * SP) // SP), int((col.x + 1.6 * SP) // SP) + 1):
+                        sky_up[k] = min(sky_up.get(k, 0.0), top)
+                        sky_down[k] = max(sky_down.get(k, 4 * SP), bottom)
                 if "fermata" in e.articulations:
                     top_ink = min(top_ink, head_top - 2.5 * SP)
                 for ly in e.lyrics:
                     lyric_numbers.add(ly.number)
             m = self._measure(st.part, b)
             if m:
+                bl = self.bar_layouts[b]
+                at = lambda onset: (bl.col_at.get(onset) or bl.columns[self._nearest(bl.columns, onset)]).x - 0.6 * SP
                 if st.number == 1 and m.harmonies:
                     chords = True
+                    for h in m.harmonies:
+                        x = at(h.onset)
+                        spans["chord"].append((x, x + text_width(h.text, TEXT_FONT, CHORD_SIZE) + SP))
                 for d in m.directions:
                     if d.staff != st.number or d.kind == "sound":
                         continue
+                    x = at(d.onset)
+                    if d.kind == "wedge":
+                        typ, num = d.value
+                        if typ == "stop":
+                            spans["below"].append((wedge_from.pop(num, s.x0 + s.header), x + 1.8 * SP))
+                        else:
+                            wedge_from[num] = x
+                    width = text_width(d.text or "", "Times-BoldItalic", 12) + SP if d.kind != "wedge" else 0
                     if d.kind in ("dynamics", "wedge", "pedal") or d.placement == "below":
                         below_text = True
+                        if width:
+                            spans["below"].append((x, x + max(width, 3 * SP)))
                     elif d.kind != "octave":
                         above_text = True
+                        spans["above"].append((x, x + max(width, 3 * SP)))
+        spans["below"] += [(x0, s.x1) for x0 in wedge_from.values()]
         has_8va = any(sp[0] == si and sp[1] <= s.bars[-1] and sp[3] >= s.bars[0] and sp[5] < 0 for sp in self._ottava_spans)
         has_8vb = any(sp[0] == si and sp[1] <= s.bars[-1] and sp[3] >= s.bars[0] and sp[5] > 0 for sp in self._ottava_spans)
         m = {"top_ink": top_ink, "bottom_ink": bottom_ink}
@@ -539,8 +575,37 @@ class Engraver:
         m["below_y"] = y + 2.4 * SP
         bottom = m["below_y"] + 0.8 * SP if below_text else y
         m["above"], m["below"] = -top, bottom - 4 * SP
+        # The same, column by column: what reaches up and down where (y from the top line).
+        cols = lambda spans_: {k for x0, x1 in spans_ for k in range(int(x0 // SP), int(x1 // SP) + 1)}
+        up, down = dict(sky_up), dict(sky_down)
+        for name, y in (("chord", m["chord_y"] - 2.3 * SP), ("above", m["above_y"] - 2.3 * SP)):
+            for k in cols(spans[name]):
+                up[k] = min(up.get(k, 0.0), y)
+        m["notes_down"] = sky_down
+        m["all_along"] = bool(nums) or has_8vb       # text below sits under lyrics / an 8vb line
+        for x0, x1 in spans["below"]:
+            yb = self._below_offset(m, x0, x1) + 0.8 * SP
+            for k in cols([(x0, x1)]):
+                down[k] = max(down.get(k, 4 * SP), yb)
+        m["sky_up"], m["sky_down"] = up, down
+        m["floor_up"] = min(top_ink - 0.3 * SP, m["octave_y"] - 2.0 * SP) if has_8va else 0.0   # all along
+        m["floor_down"] = (m["lyric_y"] + 2.8 * SP * (len(nums) - 1) + 0.8 * SP) if nums else 4 * SP
+        # what the line needs above and below, from the skylines
+        m["below"] = max([m["floor_down"], bottom_ink] + list(down.values())) - 4 * SP
+        m["above"] = -min([m["floor_up"], top_ink - 0.3 * SP] + list(up.values()))
         self._metric_cache[key] = m
         return m
+
+    def _below_offset(self, m: dict, x0: float, x1: float) -> float:
+        """Baseline of a dynamic or hairpin below a staff between x0 and x1 (offset from the
+        top line): just under the notes there, unless lyrics or an 8vb line run all along."""
+        if m["all_along"]:
+            return m["below_y"]
+        low = max([4 * SP] + [m["notes_down"].get(k, 4 * SP) for k in range(int(x0 // SP), int(x1 // SP) + 1)])
+        return max(5.0 * SP, low + 0.8 * SP) + 2.4 * SP
+
+    def _below_y_at(self, s, si, x0: float, x1: float) -> float:
+        return s.y[si] + self._below_offset(self._metrics(s, si), x0, x1)
 
     def _extent(self, s: System, si: int) -> tuple[float, float]:
         """Room needed above the top line and below the bottom line of a staff in a line."""
@@ -1247,10 +1312,12 @@ class Engraver:
                 above_y = self._above_y(s, si)
                 below_y = self._below_y(s, si)
                 if d.kind == "words":
-                    y = above_y if d.placement != "below" else below_y
+                    w = text_width(d.text or "", "Times-BoldItalic", 12) + SP
+                    y = above_y if d.placement != "below" else self._below_y_at(s, si, x, x + max(w, 3 * SP))
                     p.text(x, y, d.text, "Times-Italic" if d.italic else "Times-Roman", 10)
                 elif d.kind == "dynamics":
-                    p.text(x, below_y, d.text, "Times-BoldItalic", 12)
+                    w = text_width(d.text or "", "Times-BoldItalic", 12) + SP
+                    p.text(x, self._below_y_at(s, si, x, x + max(w, 3 * SP)), d.text, "Times-BoldItalic", 12)
                 elif d.kind == "tempo":
                     self._tempo_mark(p, x, above_y, d)
                 elif d.kind == "rehearsal":
@@ -1262,7 +1329,7 @@ class Engraver:
                 elif d.kind in ("segno", "coda"):
                     p.text(x, above_y, d.kind.capitalize(), "Times-BoldItalic", 11)
                 elif d.kind == "pedal":
-                    p.text(x, below_y, "Ped." if d.text in ("start", "change") else "*" if d.text == "stop" else "", "Times-BoldItalic", 10)
+                    p.text(x, self._below_y_at(s, si, x, x + 3 * SP), "Ped." if d.text in ("start", "change") else "*" if d.text == "stop" else "", "Times-BoldItalic", 10)
                 elif d.kind == "wedge":
                     typ, num = d.value
                     k = (si, num)
@@ -1274,7 +1341,7 @@ class Engraver:
                         if s0 is not s:
                             x0 = s.x0 + s.header
                         if x1 - x0 > 1.5 * SP:
-                            yc, hh = below_y - 1.0 * SP, 0.7 * SP
+                            yc, hh = self._below_y_at(s, si, x0, x1 + 0.7 * SP) - 1.0 * SP, 0.7 * SP
                             if typ0 == "crescendo":
                                 p.line(x0, yc, x1, yc - hh, 0.6); p.line(x0, yc, x1, yc + hh, 0.6)
                             else:
