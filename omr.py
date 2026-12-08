@@ -88,21 +88,15 @@ class Book:
 
 
 def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
-    """Page images at DPI, gray. Poppler's pdftoppm where installed (Linux), else PDFium."""
-    if shutil.which("pdftoppm"):
-        r = subprocess.run(["pdftoppm", "-r", str(DPI), "-gray", "-png", str(pdf), str(workdir / "page")],
-                           capture_output=True, **tools.TEXT, **tools.NO_WINDOW)
-        if r.returncode:
-            raise RuntimeError("couldn't open that file as a PDF")
-    else:
-        import pypdfium2
-        try:
-            doc = pypdfium2.PdfDocument(str(pdf))
-        except pypdfium2.PdfiumError:
-            raise RuntimeError("couldn't open that file as a PDF") from None
-        for i, page in enumerate(doc, 1):
-            page.render(scale=DPI / 72, grayscale=True).to_pil().convert("L").save(workdir / f"page-{i:03d}.png")
-        doc.close()
+    """Page images at DPI, gray (PDFium, a library)."""
+    import pypdfium2
+    try:
+        doc = pypdfium2.PdfDocument(str(pdf))
+    except pypdfium2.PdfiumError:
+        raise RuntimeError("couldn't open that file as a PDF") from None
+    for i, page in enumerate(doc, 1):
+        page.render(scale=DPI / 72, grayscale=True).to_pil().convert("L").save(workdir / f"page-{i:03d}.png")
+    doc.close()
     return [np.array(Image.open(p).convert("L")) for p in sorted(workdir.glob("page-*.png"))]
 
 

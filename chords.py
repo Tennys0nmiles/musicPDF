@@ -2,9 +2,9 @@
 
 Audiveris' own OCR drops most chord names with sharps/flats/superscripts, so we
 segment the text above the top staff ourselves, enlarge superscripts to full
-size, OCR each word with Tesseract, and keep only words that parse as chords.
+size, read each word with our OCR (ocr.py), and keep only words that parse as chords.
 """
-import os, re, subprocess, tempfile
+import os, re, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-import keynames, tools
+import keynames, ocr
 from omr import Book, System
 
 WHITELIST = "ABCDEFGNmajdisugb#/0123456789()+."
@@ -146,28 +146,26 @@ def _normalize(mask: np.ndarray, boxes: list[tuple[int, int, int, int]]) -> tupl
 
 # ------------------------------------------------------------------------- OCR
 
-def _tesseract(png: Path, model: str = "tessdata", *config: str) -> str:
-    return tools.tesseract(png, model, 7, *config).strip()
+CHORD_CHARS = WHITELIST + "♯♭"
 
 
-# Each variant drops different characters (sharps, flats, superscripts); combined they agree.
-VARIANTS = [(model, scale, norm) for model in ("tessdata", "tessdata_best") for scale in (2, 3) for norm in (True, False)]
+def _chord(img: np.ndarray) -> str | None:
+    """The likeliest chord symbol a word picture can be read as (None: none)."""
+    words = ocr.read_line(np.pad(img, 6), allowed=CHORD_CHARS, space=0.9)
+    text = ocr.best(words, lambda t: parse(t.replace("♯", "#").replace("♭", "b")) is not None) if words else None
+    return parse(text.replace("♯", "#").replace("♭", "b")) if text else None
 
 
 def _ocr(word: _Word, tmp: Path, n: int):
-    word.reads = []
-    for v, (model, scale, norm) in enumerate(VARIANTS):
-        img = np.pad(~(word.img if norm else word.raw), 12, constant_values=True)
-        f = tmp / f"w{n}_{v}.png"
-        Image.fromarray(img.astype(np.uint8) * 255).resize((img.shape[1] * scale, img.shape[0] * scale)).save(f)
-        text = _tesseract(f, model, f"tessedit_char_whitelist={WHITELIST}", "load_system_dawg=0", "load_freq_dawg=0")
-        word.reads.append(parse(text))
-        if v == 0:
-            word.plain = _tesseract(f)
+    """Read the word twice (superscripts enlarged, and as printed); our reader is exact
+    for a given picture, so each reading counts twice in the consensus."""
+    reads = [_chord(word.img), _chord(word.raw)]
+    word.reads = reads * 2
+    word.plain = ocr.read_text(np.pad(word.raw, 6))
     # "maj" whose superscript 7 the restricted pass dropped but the plain pass kept as ' or ’.
     if re.search(r"maj[’'?7]", word.plain):
         word.reads = [r and re.sub(r"maj(?!\d)", "maj7", r) for r in word.reads]
-    word.label = None if _is_prose(word.plain) else _consensus(word.reads)
+    word.label = None if _is_prose(word.plain) else _consensus(word.reads, min_consistent=2)
 
 
 def _align(short: str, long: str) -> list[int] | None:
@@ -271,7 +269,6 @@ def _read_words(book: Book, progress=None) -> list[_Word]:
     for system in book.systems:
         words += _words(book.pages[system.sheet - 1], system, prev)
         prev = system
-    # 8 workers: each Tesseract peaks around 80 MB, so this stays well under 1 GB.
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(min(os.cpu_count() or 4, 8)) as ex:
         futures = [ex.submit(_ocr, w, Path(tmp), i) for i, w in enumerate(words)]
         for k, f in enumerate(as_completed(futures), 1):

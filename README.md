@@ -130,7 +130,7 @@ shortcuts) and make a Python environment:
 | Tool | Used for | License |
 | --- | --- | --- |
 | [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
-| [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5 (JavaCPP build) | reading chord names | Apache-2.0 |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract)'s English model | used by Audiveris for titles and lyrics | Apache-2.0 |
 | [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
 
 To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
@@ -138,6 +138,14 @@ To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
 back (every note must come back right), transposes it, makes a practice track and the
 before/after check. GitHub Actions runs it after every change on fresh Windows, macOS
 and Ubuntu machines, installing from scratch with the setup scripts.
+
+### Our own text reader
+
+`ocr.py` reads chord names, lyrics and 8va labels. It is a small neural network
+(`ocr_model.npz`, 1 MB) trained by `dev/train_ocr.py` on letters drawn in about 60
+free typefaces (the ones a Linux machine has), blurred and thickened like print.
+Callers that know what to expect pick the likeliest reading that is a chord symbol or
+a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minute).
 
 ## How it works
 
@@ -152,8 +160,11 @@ and Ubuntu machines, installing from scratch with the setup scripts.
    stays readable.
 3. **Read chord symbols** (`chords.py`). Audiveris misses most chord names with
    sharps, flats or superscripts (F♯m/C♯, B♭7♭9, Cmaj⁷), so the strip above each
-   vocal line is OCR'd separately: superscripts are enlarged, each name is read
-   8 ways, and identical-looking names across the piece pool their readings.
+   vocal line is read separately with our own text reader (`ocr.py`):
+   superscripts are enlarged, each name is read as printed and enlarged, only
+   readings that are real chord symbols are taken (from each letter's runners-up and
+   each way of cutting touching letters apart), and identical-looking names across the
+   piece pool their readings.
 4. **Repair the MusicXML** (`fixup.py`, `lyrics.py`, `octaves.py`):
    - chord symbols restored;
    - an accidental touching its note, which Audiveris reads as an extra

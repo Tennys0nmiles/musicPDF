@@ -16,11 +16,7 @@ New-Item -ItemType Directory -Force $Dl | Out-Null
 
 $AudiverisUrl = "https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0-windowsConsole-x86_64.msi"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip"
-$Maven = "https://repo1.maven.org/maven2/org/bytedeco"
-$TesseractJar = "$Maven/tesseract/5.5.2-1.5.13/tesseract-5.5.2-1.5.13-windows-x86_64.jar"
-$LeptonicaJar = "$Maven/leptonica/1.87.0-1.5.13/leptonica-1.87.0-1.5.13-windows-x86_64.jar"
 $TessdataUrl = "https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata"
-$TessdataBestUrl = "https://github.com/tesseract-ocr/tessdata_best/raw/main/eng.traineddata"
 
 function Get-File([string]$Url, [string]$Path) {
     Write-Host "   downloading $(Split-Path $Url -Leaf)"
@@ -37,18 +33,6 @@ function Expand-Msi([string]$Msi, [string]$Dest) {
     if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
     $p = Start-Process msiexec.exe -ArgumentList "/a `"$Msi`" /qn TARGETDIR=`"$Dest`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "unpacking $(Split-Path $Msi -Leaf) failed (msiexec exit code $($p.ExitCode))" }
-}
-
-# Copy the programs and libraries for one platform out of a JavaCPP .jar (a zip).
-function Expand-Jar([string]$Jar, [string]$Prefix, [string]$Dest) {
-    $zip = [IO.Compression.ZipFile]::OpenRead($Jar)
-    try {
-        foreach ($e in $zip.Entries) {
-            if ($e.FullName.StartsWith($Prefix) -and $e.Name -match '\.(exe|dll)$' -and $e.Name -notlike 'jni*') {
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $Dest $e.Name), $true)
-            }
-        }
-    } finally { $zip.Dispose() }
 }
 
 $Audiveris = Join-Path $Vendor "audiveris"
@@ -68,23 +52,14 @@ if (-not (Get-ChildItem $Audiveris -Filter "Audiveris*.exe" -ErrorAction Silentl
     }
 }
 
+# Audiveris reads titles and lyrics with Tesseract's English model (our own text reader,
+# ocr.py, does the rest; this goes once our own music reader replaces Audiveris).
 $Tesseract = Join-Path $Vendor "tesseract"
-New-Item -ItemType Directory -Force $Tesseract | Out-Null
-if (-not (Test-Path (Join-Path $Tesseract "tesseract.exe"))) {
-    Write-Host "== Tesseract (chord-name OCR)"
-    $jar = Join-Path $Dl "tesseract.jar"; Get-File $TesseractJar $jar
-    Expand-Jar $jar "org/bytedeco/tesseract/windows-x86_64/" $Tesseract
-    $jar = Join-Path $Dl "leptonica.jar"; Get-File $LeptonicaJar $jar
-    Expand-Jar $jar "org/bytedeco/leptonica/windows-x86_64/" $Tesseract
-}
-foreach ($pair in @(@("tessdata", $TessdataUrl), @("tessdata_best", $TessdataBestUrl))) {
-    $dir = Join-Path $Tesseract $pair[0]
-    $file = Join-Path $dir "eng.traineddata"
-    if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
-        Write-Host "== Tesseract English model ($($pair[0]))"
-        New-Item -ItemType Directory -Force $dir | Out-Null
-        Get-File $pair[1] $file
-    }
+$file = Join-Path $Tesseract "tessdata\eng.traineddata"
+if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+    Write-Host "== English text model (for Audiveris)"
+    New-Item -ItemType Directory -Force (Join-Path $Tesseract "tessdata") | Out-Null
+    Get-File $TessdataUrl $file
 }
 
 # Audiveris reads titles and lyrics with the same model, from its own config folder.

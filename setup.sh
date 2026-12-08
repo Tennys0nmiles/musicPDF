@@ -7,10 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 AUDIVERIS=https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0
-MAVEN=https://repo1.maven.org/maven2/org/bytedeco
 UV=https://github.com/astral-sh/uv/releases/download/0.13.13
 TESSDATA_URL=https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
-TESSDATA_BEST_URL=https://github.com/tesseract-ocr/tessdata_best/raw/main/eng.traineddata
 
 OS=$(uname -s)
 case "$OS" in
@@ -20,9 +18,9 @@ case "$OS" in
 esac
 
 need="curl unzip"
-[ "$OS" = Linux ] && need="$need python3 pdftoppm"
+[ "$OS" = Linux ] && need="$need python3"
 for cmd in $need; do
-  command -v "$cmd" >/dev/null || { echo "missing '$cmd' (on Ubuntu: sudo apt install python3-venv curl poppler-utils unzip)"; exit 1; }
+  command -v "$cmd" >/dev/null || { echo "missing '$cmd' (on Ubuntu: sudo apt install python3-venv curl unzip)"; exit 1; }
 done
 
 mkdir -p vendor/download
@@ -76,33 +74,13 @@ if [ ! -x "$AUDIVERIS_BIN" ]; then
   edit 's/^java-options=-Xmx.*/java-options=-Xmx2G/' "$AUDIVERIS_CFG"
 fi
 
-if [ ! -x vendor/tesseract/tesseract ]; then
-  echo "== Tesseract (chord-name OCR)"
-  mkdir -p vendor/tesseract
-  if [ "$OS" = Darwin ]; then
-    # The JavaCPP builds Audiveris itself uses: the program and its two libraries.
-    get "$MAVEN/tesseract/5.5.2-1.5.13/tesseract-5.5.2-1.5.13-macosx-$ARCH.jar" vendor/download/tesseract.jar
-    get "$MAVEN/leptonica/1.87.0-1.5.13/leptonica-1.87.0-1.5.13-macosx-$ARCH.jar" vendor/download/leptonica.jar
-    unzip -ojq vendor/download/tesseract.jar "org/bytedeco/tesseract/macosx-$ARCH/*" -d vendor/tesseract
-    unzip -ojq vendor/download/leptonica.jar "org/bytedeco/leptonica/macosx-$ARCH/*.dylib" -d vendor/tesseract
-    rm -f vendor/tesseract/libjni*.dylib
-  else  # taken from Audiveris' bundled copy
-    app=vendor/audiveris/opt/audiveris/lib/app
-    unzip -ojq "$app"/tesseract-*-linux-x86_64.jar 'org/bytedeco/tesseract/linux-x86_64/*' -d vendor/tesseract
-    unzip -ojq "$app"/leptonica-*-linux-x86_64.jar 'org/bytedeco/leptonica/linux-x86_64/*.so*' -d vendor/tesseract
-    rm -f vendor/tesseract/libjni*.so
-  fi
-  chmod +x vendor/tesseract/tesseract
+# Audiveris reads titles and lyrics with Tesseract's English model (our own text reader,
+# ocr.py, does the rest; this goes once our own music reader replaces Audiveris).
+if [ ! -s vendor/tesseract/tessdata/eng.traineddata ]; then
+  echo "== English text model (for Audiveris)"
+  mkdir -p vendor/tesseract/tessdata
+  get "$TESSDATA_URL" vendor/tesseract/tessdata/eng.traineddata
 fi
-
-for dir in tessdata tessdata_best; do
-  url=$TESSDATA_URL; [ "$dir" = tessdata_best ] && url=$TESSDATA_BEST_URL
-  if [ ! -s "vendor/tesseract/$dir/eng.traineddata" ]; then
-    echo "== Tesseract English model ($dir)"
-    mkdir -p "vendor/tesseract/$dir"
-    get "$url" "vendor/tesseract/$dir/eng.traineddata"
-  fi
-done
 
 if [ "$OS" = Darwin ]; then
   # Python: uv fetches its own copy into vendor/python (a Mac's python3 may be missing or a stub).

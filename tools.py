@@ -17,27 +17,13 @@ def _exe(folder: Path, pattern: str) -> Path:
 
 if WINDOWS:
     AUDIVERIS = _exe(VENDOR / "audiveris", "Audiveris*.exe")
-    TESSERACT = VENDOR / "tesseract/tesseract.exe"
 elif MAC:
     AUDIVERIS = VENDOR / "audiveris/Audiveris.app/Contents/MacOS/Audiveris"
-    TESSERACT = VENDOR / "tesseract/tesseract"
 else:
     AUDIVERIS = VENDOR / "audiveris/opt/audiveris/bin/Audiveris"
-    TESSERACT = VENDOR / "tesseract/tesseract"
 TESSDATA = VENDOR / "tesseract"
 
 # Child processes print UTF-8 (OCR text); Windows would otherwise decode it as cp1252.
 TEXT = dict(text=True, encoding="utf-8", errors="replace")
 # Don't flash a console window for each child process when run as a Windows app.
 NO_WINDOW = dict(creationflags=subprocess.CREATE_NO_WINDOW) if WINDOWS else {}
-
-
-def tesseract(image: Path, model: str = "tessdata_best", psm: int = 7, *config: str) -> str:
-    """OCR one image with the bundled Tesseract; `config` are -c settings."""
-    env = dict(os.environ, TESSDATA_PREFIX=str(TESSDATA / model), OMP_THREAD_LIMIT="1")
-    if not WINDOWS and not MAC:  # (macOS finds them next to the program by itself)
-        env["LD_LIBRARY_PATH"] = str(TESSERACT.parent)  # its own libtesseract/leptonica
-    args = [str(TESSERACT), str(image), "-", "--psm", str(psm)]
-    for c in config:
-        args += ["-c", c]
-    return subprocess.run(args, capture_output=True, env=env, **TEXT, **NO_WINDOW).stdout

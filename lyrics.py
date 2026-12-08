@@ -9,15 +9,13 @@ Audiveris gets most syllables right but:
 - misreads some words ("mine" -> "mme", "butterflies" -> "But-tor-flies").
 Words that are not in the dictionary are re-read from the page image.
 """
-import difflib, os, re, subprocess, tempfile, unicodedata
+import difflib, os, re, unicodedata
 import xml.etree.ElementTree as ET
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
-import tools
+import ocr
 from omr import Book, LyricItem
 
 DICTIONARIES = ["/usr/share/dict/words", "/usr/share/dict/american-english", "/usr/share/dict/british-english"]
@@ -114,40 +112,33 @@ def _reread(book: Book, li: LyricItem, prefix: LyricItem | None = None) -> str:
 
 
 def ocr_box(book: Book, sheet: int, box: tuple[int, int, int, int], psm: int = 7) -> str:
-    """OCR a box of the page (x, y, w, h) with the accurate model and its dictionary."""
+    """Read a box of the page (x, y, w, h): each word the likeliest dictionary word its
+    letters can be read as, else as read."""
     x, y, w, h = box
     pad = max(h // 4, 3)
     page = book.pages[sheet - 1]
-    crop = page[max(y - pad, 0):y + h + pad, max(x - pad, 0):x + w + pad]
+    # room below for descenders: Audiveris' box may end at the baseline
+    crop = page[max(y - pad, 0):y + h + 2 * pad, max(x - pad, 0):x + w + pad]
     if crop.size == 0:
         return ""
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "w.png"
-        img = Image.fromarray(crop)
-        img.resize((img.width * 2, img.height * 2)).save(f)
-        out = tools.tesseract(f, "tessdata_best", psm)
-    return unicodedata.normalize("NFKC", out.strip())
+    return " ".join(_word(wd) for wd in ocr.read_line(crop))
+
+
+def _word(w: ocr.Word) -> str:
+    if not dictionary() or is_word(w.text):
+        return w.text
+    return ocr.best([w], lambda t: _norm(t) in dictionary()) or w.text
 
 
 def _ocr_line(book: Book, sheet: int, box: tuple[int, int, int, int]) -> list[tuple[str, int, int, float]]:
-    """Words on one lyric line: (text, x0, x1, confidence), in page coordinates."""
+    """Words on one lyric line: (text, x0, x1, confidence 0..100), in page coordinates."""
     x0, y0, x1, y1 = box
     page = book.pages[sheet - 1]
     crop = page[max(y0, 0):y1, max(x0, 0):x1]
     if crop.size == 0:
         return []
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "line.png"
-        img = Image.fromarray(crop)
-        img.resize((img.width * 2, img.height * 2)).save(f)
-        out = tools.tesseract(f, "tessdata_best", 7, "tessedit_create_tsv=1")
-    words = []
-    for row in out.splitlines()[1:]:
-        c = row.split("\t")
-        if len(c) == 12 and c[11].strip():
-            left, width = int(c[6]) // 2 + max(x0, 0), int(c[8]) // 2
-            words.append((unicodedata.normalize("NFKC", c[11].strip()), left, left + width, float(c[10])))
-    return words
+    return [(unicodedata.normalize("NFKC", _word(w)), w.x0 + max(x0, 0), w.x1 + max(x0, 0), 100 * w.confidence)
+            for w in ocr.read_line(crop)]
 
 
 def _recover_missing(score: ET.Element, book: Book) -> int:

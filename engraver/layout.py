@@ -355,7 +355,7 @@ class Engraver:
         self.bar_layouts = [self._bar_layout(b) for b in range(self.nbars)]
         width = self.page_w - 2 * self.margin
         names = [p.name for p in self.score.parts if p.name]
-        indent0 = (max(text_width(n, TEXT_FONT, 10) for n in names) / SP + 2.0) if names else 0.0
+        indent0 = (max(text_width(n, TEXT_FONT, 10) for n in names) / SP + 2.8) if names else 0.0
         systems = [System(bars) for bars in self._breaks(width / SP, indent0)]
         self._justify(systems, indent0)
         self._vertical(systems)
@@ -645,10 +645,10 @@ class Engraver:
             vis = [si for si in s.staves if self.staves[si].part == pi]
             if len(vis) > 1 and part.staves > 1:
                 y0, y1 = s.y[vis[0]], s.y[vis[-1]] + 4 * SP
-                self._glyph(p, G.brace((y1 - y0) / SP), s.x0 - 1.0 * SP, (y0 + y1) / 2)
+                self._glyph(p, G.brace((y1 - y0) / SP), s.x0 - 1.5 * SP, (y0 + y1) / 2)
             if first and part.name and vis:
                 y0, y1 = s.y[vis[0]], s.y[vis[-1]] + 4 * SP
-                p.text(s.x0 - 1.6 * SP, (y0 + y1) / 2 + 3.5, part.name, TEXT_FONT, 10, anchor="right")
+                p.text(s.x0 - 2.3 * SP, (y0 + y1) / 2 + 3.5, part.name, TEXT_FONT, 10, anchor="right")
         b0 = s.bars[0]
         if not first:
             num = self._measure(0, b0).number if self._measure(0, b0) else ""

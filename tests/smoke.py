@@ -1,6 +1,6 @@
 """End-to-end check that the installed tools work together (Linux, macOS or Windows):
 engrave tests/scales.musicxml to a PDF with our engraver, read it back with Audiveris and
-Tesseract, transpose it up a tone with a main-line practice track and the before/after
+our text reader, transpose it up a tone with a main-line practice track and the before/after
 audit, and check the result: the notes as read must match the sheet's own score.
 
     .venv/bin/python tests/smoke.py          (Windows: .venv\\Scripts\\python.exe tests\\smoke.py)

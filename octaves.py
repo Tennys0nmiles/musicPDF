@@ -5,17 +5,15 @@ at written pitch, which MuseScore drops: the music then reads an octave low. We
 find the dashed lines on the page ourselves and rewrite the affected notes at
 sounding pitch inside proper start/stop markings (MusicXML's convention).
 """
-import os, re, subprocess, tempfile
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from fractions import Fraction
-from pathlib import Path
 
 import numpy as np
-from PIL import Image
 from scipy import ndimage
 
-import tools
+import ocr
 from omr import Book, System
 
 
@@ -56,12 +54,8 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> str | None:
     xa = min(objs[i - 1][1].start for i in keep); xb = max(objs[i - 1][1].stop for i in keep)
     if not (0.8 * il <= yb - ya <= 2.5 * il and il <= xb - xa <= 4 * il) or region.shape[1] - xb > 0.8 * il:
         return None  # not a label-sized mark right at the line's start
-    crop = np.where(np.isin(lab[ya:yb, xa:xb], keep), 0, 255).astype(np.uint8)
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "l.png"
-        img = Image.fromarray(np.pad(crop, 8, constant_values=255))
-        img.resize((img.width * 3, img.height * 3)).save(f)
-        return tools.tesseract(f, "tessdata_best", 7).strip()
+    crop = np.isin(lab[ya:yb, xa:xb], keep)
+    return ocr.read_text(np.pad(crop, 8), allowed="0123456789vabm()").replace(" ", "")
 
 
 def find(book: Book) -> list[Ottava]:
