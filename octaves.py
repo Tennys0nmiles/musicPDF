@@ -38,7 +38,9 @@ DASHED_WORDS = re.compile(r"rit|rall|accel|cresc|dim|decresc|poco|molto|smorz|mo
 def _label(page: np.ndarray, start: int, cy: int, il: float) -> str | None:
     """The label just left of a dashed line's first dash, as text (possibly garbled:
     italic "8va"/"(8)" OCR poorly), or None when there is no label-sized mark there."""
-    x0, y0, x1, y1 = int(start - 3.5 * il), int(cy - 2.2 * il), int(start), int(cy + 1.4 * il)
+    # (The line may run level with the label's middle, "(8)- - -", or its top: MuseScore's
+    # tall "8" hangs below the line.)
+    x0, y0, x1, y1 = int(start - 3.5 * il), int(cy - 2.2 * il), int(start), int(cy + 2.4 * il)
     region = page[max(y0, 0):y1, max(x0, 0):x1] < 128
     if region.size == 0:
         return None
