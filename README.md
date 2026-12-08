@@ -1,6 +1,6 @@
 # musicPDF
 
-Put in a sheet-music PDF and choose what to make from it:
+Put in a sheet-music PDF (or photos of the pages) and choose what to make from it:
 
 - **Transpose**: a newly engraved PDF in another key (with chord symbols and
   lyrics), plus a MuseScore file you can edit. Pick the key, or a number of
@@ -9,11 +9,19 @@ Put in a sheet-music PDF and choose what to make from it:
   (the vocal or solo part), at any speed.
 - or **both**: the tracks are then in the new key.
 
+Every run also makes a **before/after check** you can open: each line of the
+original page next to the same bars as read and as transposed, with the
+transposition verified note by note (see [Checking the result](#checking-the-result)).
+It runs on Windows, macOS and Linux, and from a phone through your computer
+(see [On your phone](#on-your-phone)).
+
 ```
 ./musicpdf.py song.pdf --key Am --direction down    # -> song_-7.pdf, song_-7.mscz
 ./musicpdf.py song.pdf --semitones 3                # -> song_+3.pdf
 ./musicpdf.py song.pdf --track both --speed 80      # -> song_full_80pct.mp3, song_main_80pct.mp3
 ./musicpdf.py song.pdf --key Bb --track main        # transposed PDF + its main-line track
+./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_audit.html, the before/after check
+./musicpdf.py page.jpg --key F                      # a photo of one page works too
 ./musicpdf.py --serve                               # web page at http://localhost:8771
 ./musicpdf.py --app                                 # the same page, opened in your browser
 ```
@@ -59,6 +67,18 @@ make more tracks at other speeds, with a player.
    admin rights are needed and nothing is installed system-wide.
 3. Open **musicPDF** from the new Desktop or Start-menu shortcut.
 
+### macOS (Apple silicon or Intel)
+
+1. On the GitHub page, click **Code → Download ZIP**; the Downloads folder unzips it.
+   Move the folder somewhere it can stay (e.g. your home folder).
+2. Double-click **`setup.command`**. If macOS says it can't be opened because it is
+   from an unidentified developer, open **Terminal** instead, type `bash ` (with a
+   space), drag `setup.sh` from the folder into the Terminal window, and press Return.
+   It downloads about 450 MB (Python included) and takes a few minutes; no admin
+   rights are needed.
+3. Open **musicPDF** from Launchpad or Spotlight (setup puts it in your
+   Applications folder).
+
 ### Linux (x86_64)
 
 Tested on Ubuntu 24.04 (Python 3.10 or newer). Needs `python3` (with venv), `curl`,
@@ -75,6 +95,7 @@ cd musicPDF
 
 Then open **musicPDF** from the applications menu, or use the command line above. No
 display is needed for the command line: it runs over ssh or on a server too.
+(`setup.sh` is also the macOS setup; `setup.command` just runs it from Finder.)
 
 ### The app
 
@@ -82,6 +103,26 @@ The musicPDF shortcut opens the page in your web browser (it runs on your own
 computer; nothing is uploaded anywhere). It quits by itself a few minutes after
 the page is closed. The same from a terminal: `./musicpdf.py --app`. A log of the
 last session is kept in `musicpdf.log`.
+
+### On your phone
+
+Your phone can use musicPDF through your computer, over your home Wi-Fi: the
+computer does the reading and engraving (the tools are far too big for a phone),
+the phone just shows the page. At the bottom of the page on the computer, under
+**Use it from your phone**, click **Turn on** and scan the QR code with the phone's
+camera. Then add it to the home screen (iPhone: *Share → Add to Home Screen*;
+Android: *⋮ → Add to Home screen*) and it opens like an app. On the phone you can
+pick a PDF from Files, or take photos of the pages (flat, straight on, evenly lit;
+choose them in page order).
+
+- musicPDF must be open on the computer, and both must be on the same network.
+- The link holds a secret key; other devices on the network get nothing without it.
+  **Turn off** makes the old link stop working (the next **Turn on** makes a new one).
+- The first time, the computer may ask whether to let Python (or musicPDF) accept
+  network connections: allow it for private networks.
+- The phone link uses port 8772 and stays the same between sessions, so the home-screen
+  icon keeps working, unless the computer's address on the network changes; then scan
+  the new code.
 
 ### What setup installs
 
@@ -94,11 +135,13 @@ shortcuts) and make a Python environment:
 | [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
 | [MuseScore Studio](https://musescore.org) 4.7 | transposing and engraving | GPL-3.0 |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract) 5.5 (JavaCPP build) | reading chord names | Apache-2.0 |
-| [uv](https://github.com/astral-sh/uv) (Windows only) | fetching Python | MIT/Apache-2.0 |
+| [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
 
 To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
 `.venv\Scripts\python.exe tests\smoke.py`) engraves a small test sheet, reads it
-back, transposes it and makes a practice track.
+back (every note must come back right), transposes it, makes a practice track and the
+before/after check. GitHub Actions runs it after every change on fresh Windows, macOS
+and Ubuntu machines, installing from scratch with the setup scripts.
 
 ## How it works
 
@@ -142,19 +185,42 @@ back, transposes it and makes a practice track.
    on piano and no chord-symbol playback (optionally only the main line) is
    transposed the same way and rendered to MP3 with MuseScore's built-in sounds.
 
+## Checking the result
+
+Two different things can go wrong, and the check page (**Check it: before/after**
+on the web page, `--audit` on the command line) separates them:
+
+- **Reading** the music off the page (optical music recognition) is never perfect.
+  Only a person can be sure, so the page shows each line of the original with the
+  same bars **as read** underneath: compare the two. Bars the reader was unsure
+  of are marked orange there (and **printed in red** in the PDF).
+- **Transposing** is checked automatically: every note, chord symbol and key
+  signature of the score as read must appear in the transposed score in the same
+  place, moved by exactly the chosen interval. The page says so at the top
+  ("All 2392 notes, 136 chord symbols and 3 key signatures in 120 bars moved by
+  exactly +2 semitones"), or names the bars where something didn't.
+  Notes spelled differently than the interval implies (E♯ written as F) are listed
+  too: same pitch, other name.
+
+`tests/samples.py` runs a batch of sheets and writes an index of their check pages;
+with `--roundtrip SCORE.musicxml` it also measures the reading itself, by engraving
+a score, reading the PDF back, and comparing note by note with the original.
+
 ## Accuracy
 
 Optical music recognition is not perfect, so check the output against the
 original. Bars the reader was unsure of are **printed in red** and listed when
-the run finishes: their rhythm doesn't add up, or Audiveris itself had low
-confidence in their noteheads. Fix those in the `.mscz` file (open it in
+the run finishes: their rhythm doesn't add up, Audiveris itself had low
+confidence in their noteheads, or it split one line into more voices than a
+staff holds. Fix those in the `.mscz` file (open it in
 MuseScore), or use `--keep DIR` to get the repaired, untransposed
 `score.musicxml` to edit.
 
 Known weak spot: small cue-size notes far above the staff on many ledger lines
 (e.g. a brass line written into the vocal staff) — Audiveris misreads them; they
-are flagged red. Clean printed scores work best; phone photos and handwriting
-won't.
+are flagged red. Clean printed scores work best. Phone photos work when the page
+is flat, photographed straight on and evenly lit (shadows and uneven light are
+evened out; perspective and curled pages are not corrected); handwriting won't.
 
 The lyric spell-check uses the system word list (`/usr/share/dict/words`; on
 Ubuntu `sudo apt install wamerican`); without one (and on Windows) that step is

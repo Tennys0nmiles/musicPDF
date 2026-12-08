@@ -12,11 +12,12 @@ had low confidence in) are printed in red and listed.
   ./musicpdf.py song.pdf --semitones 3                # up 3 semitones -> song_+3.pdf
   ./musicpdf.py song.pdf --track both --speed 80      # practice tracks in the original key
   ./musicpdf.py song.pdf --key Am --track main        # both: transposed PDF + its track
+  ./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_audit.html: before/after, checked
   ./musicpdf.py --serve                               # web page at http://localhost:8771
   ./musicpdf.py --app                                 # the web page as an app: opens the browser,
                                                       # quits once the page has been closed
 """
-import argparse, json, os, secrets, shutil, subprocess, sys, tempfile, threading, time
+import argparse, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +33,8 @@ for _stream in (sys.stdout, sys.stderr):  # key names have ♯ and ♭; Windows 
     if _stream is not None and hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(HERE))
-import audio, chords, fixup, omr  # noqa: E402
+import audio, chords, fixup, omr, photos  # noqa: E402
+import audit as audit_page  # noqa: E402
 from engrave import KEYS, first_key, key_name, musescore, parse_key, semitones_between, target_key  # noqa: E402
 
 
@@ -60,13 +62,16 @@ class Result:
     from_key: int = 0
     to_key: int = 0
     tracks: dict[str, bytes] = field(default_factory=dict)  # "full"/"main" -> MP3
+    audit: str = ""                # before/after page (HTML), if asked for
 
 
-def process(src: Path, opts: Options, progress=None, keep: Path | None = None) -> Result:
-    """Read `src` (PDF, or MusicXML to skip reading) and make what `opts` asks for.
+def process(src: Path, opts: Options, progress=None, keep: Path | None = None, audit: bool = False) -> Result:
+    """Read `src` (PDF, a photo or scan of one page, or MusicXML to skip reading) and make
+    what `opts` asks for.
     `progress(fraction, message)` reports how far along the whole run is (0..1).
     `keep`: folder to save intermediate files in (page images, Audiveris output,
-    the repaired untransposed score.musicxml) for inspection or hand correction."""
+    the repaired untransposed score.musicxml) for inspection or hand correction.
+    `audit`: also make the before/after page (original, as read, transposed; see audit.py)."""
     if opts.semitones is not None and not -12 <= opts.semitones <= 12:
         raise ValueError("semitones must be between -12 and 12")
     # Share of the whole run each stage takes (measured on an 8-page scanned song).
@@ -83,6 +88,9 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None) -
         if keep:
             keep.mkdir(parents=True, exist_ok=True)
             tmp = keep
+        book = None
+        if src.suffix.lower() in photos.IMAGE_TYPES:
+            src = photos.to_pdf([src], tmp / f"{src.stem}.pdf")
         if src.suffix.lower() in (".mxl", ".musicxml", ".xml"):
             xml, flagged, n = src, [], 0
         else:
@@ -107,6 +115,10 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None) -
         pdf, mscz = musescore(xml, semitones, tmp, to_key)
         result = Result(pdf, mscz, flagged, n, xml.read_bytes(), semitones, src_key,
                         to_key if to_key is not None else target_key(src_key, semitones))
+        if audit:
+            stage("engrave")(0.9, "Making the before/after check")
+            result.audit = audit_page.build(tmp, xml, mscz if opts.transpose else None, book, flagged,
+                                            semitones, src_key, result.to_key, src.stem)
         for i, mode in enumerate(opts.tracks):
             stage("tracks")(i / len(opts.tracks), f"Making the {'whole-piece' if mode == 'full' else 'main-line'} track")
             result.tracks[mode] = audio.render(result.xml, semitones, mode, "mp3", opts.speed, to_key)
@@ -119,8 +131,10 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None) -
 
 KEY_OPTIONS = "".join(f'<option value="{f}"{" selected" if f == 0 else ""}>{key_name(f)}</option>' for f in KEYS)
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
-<title>musicPDF</title>
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>musicPDF</title><link rel=manifest href=/manifest.json><link rel=icon href=/icon.png>
+<link rel=apple-touch-icon href=/icon.png><meta name=apple-mobile-web-app-capable content=yes>
+<meta name=mobile-web-app-capable content=yes><meta name=theme-color content="#1a73e8">
 <style>
 :root{--fg:#1d1d1f;--muted:#5f6368;--track:#e8eaed;--fill:#1a73e8;--warn:#b3261e;--bg:#fff;--box:#f6f8fa}
 @media (prefers-color-scheme:dark){:root{--fg:#e8eaed;--muted:#9aa0a6;--track:#3c4043;--fill:#8ab4f8;--warn:#f28b82;--bg:#202124;--box:#292a2d}}
@@ -138,11 +152,15 @@ input[type=number]{width:4.5rem}
 .tracks{border-top:1px solid var(--track);margin-top:1rem;padding-top:.6rem}
 .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.row button{margin:.2rem 0}
 audio{width:100%;margin:.3rem 0}
+#phone{margin-top:2rem}#qr svg{width:180px;height:180px;background:#fff;padding:8px;border-radius:8px}
+#phoneurl{word-break:break-all}
+@media (max-width:40rem){body{margin:1.2rem auto}button{padding:.7rem 1.4rem}input[type=file]{max-width:100%}}
 </style>
 <h2>musicPDF</h2>
 <p class=note>Put in a sheet-music PDF; get it transposed, practice tracks of it, or both.</p>
 <form id=f>
-<label>Sheet music (PDF, or MusicXML)<br><input type=file name=file accept=".pdf,.mxl,.musicxml,.xml" required></label>
+<label>Sheet music: a PDF, photos of the pages (in order), or MusicXML<br><input type=file name=file multiple
+ accept="application/pdf,.pdf,.mxl,.musicxml,.xml,image/*,.heic" required></label>
 <fieldset><legend><label><input type=checkbox name=transpose id=tr checked> Transpose</label></legend>
  <div id=trbox>
  <div><label><input type=radio name=how value=key checked> To key</label></div>
@@ -160,8 +178,19 @@ audio{width:100%;margin:.3rem 0}
 <button id=b>Go</button></form>
 <div id=prog hidden><div class=bar><div id=fill></div></div><span id=pct>0%%</span> <span id=msg></span></div>
 <div id=out></div>
-<p class=note>The music is read from the page, so check the result. Bars the reader
-was unsure of are printed in <span class=warn>red</span>; fix them in the MuseScore file if needed.</p>
+<p class=note>The music is read from the page, so check the result (<i>Check it</i> shows each line of
+the original next to what was read). Bars the reader was unsure of are printed in <span class=warn>red</span>;
+fix them in the MuseScore file if needed. Photos work best taken straight on, the page flat and evenly lit.</p>
+<fieldset id=phone hidden><legend>Use it from your phone</legend>
+ <p class=note>Your phone opens this page over your Wi-Fi; this computer does the work, so musicPDF must be
+ open here. Only devices with the link (it holds a secret key) get in.</p>
+ <div id=phoneoff><button id=phoneon>Turn on</button></div>
+ <div id=phoneonbox hidden><div id=qr></div>
+  <p>Scan the code with the phone's camera, or open <a id=phoneurl></a>.
+  Then <i>Share &rarr; Add to Home Screen</i> (iPhone) or <i>&#8942; &rarr; Add to Home screen</i> (Android) for an app icon.</p>
+  <p class=note>If the computer asks whether to let Python or musicPDF use the network, allow it (private networks).</p>
+  <button id=phonestop>Turn off</button></div>
+</fieldset>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -174,6 +203,15 @@ function sync() {
 }
 document.querySelectorAll('#f input').forEach(i => i.addEventListener('change', sync)); sync();
 setInterval(() => fetch('/ping').catch(() => {}), 10000);  // the app quits a while after the page is closed
+function showPhone(p) {
+  if (!p.local) return;
+  $('phone').hidden = false; $('phoneoff').hidden = p.on; $('phoneonbox').hidden = !p.on;
+  if (p.on) { $('qr').innerHTML = p.svg; $('phoneurl').href = p.url; $('phoneurl').textContent = p.url; }
+  if (p.error) $('phoneoff').insertAdjacentHTML('beforeend', '<p class=warn>' + esc(p.error) + '</p>');
+}
+const phone = on => { const b = new FormData(); b.append('on', on ? '1' : ''); return fetch('/phone', {method: 'POST', body: b}).then(r => r.json()).then(showPhone); };
+fetch('/phone').then(r => r.json()).then(showPhone).catch(() => {});
+$('phoneon').onclick = () => phone(true); $('phonestop').onclick = () => phone(false);
 const label = (mode, speed) => (mode === 'full' ? 'Whole piece' : 'Main line') + (speed != 100 ? ' at ' + speed + '%%' : '');
 function player(job, key) {
   const [mode, speed] = key.split('-'), url = '/' + job + '/audio/' + key + '.mp3';
@@ -204,9 +242,11 @@ $('f').onsubmit = async e => {
     if (s.transposed) {
       const n = s.semitones;
       html += '<p>' + esc(s.from_key) + ' &rarr; <b>' + esc(s.to_key) + '</b> (' + (n > 0 ? '+' : n < 0 ? '&minus;' : '') + Math.abs(n) + ' semitone' + (Math.abs(n) === 1 ? '' : 's') + ')</p>' +
-        '<p><a href="/' + job + '/pdf" target=_blank>Open transposed PDF</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a></p>';
+        '<p><a href="/' + job + '/pdf" target=_blank>Open transposed PDF</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a>' +
+        ' &middot; <a href="/' + job + '/audit" target=_blank>Check it: before/after</a></p>';
     } else {
-      html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a></p>';
+      html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/mscz">MuseScore file</a>' +
+        ' &middot; <a href="/' + job + '/audit" target=_blank>check the reading</a></p>';
     }
     html += '<div class=tracks><b>Practice tracks</b> <span class=note>(plain piano' + (s.transposed ? ', in the new key' : '') + ')</span><div id=players>' +
       Object.keys(s.audio).filter(k => s.audio[k].state === 'ready').map(k => '<div id="p-' + k + '">' + player(job, k) + '</div>').join('') +
@@ -260,7 +300,7 @@ def serve(port: int, app: bool = False):
         try:
             job["msg"] = "Waiting for the previous run to finish"
             with one_at_a_time:
-                r = process(src, opts, progress)
+                r = process(src, opts, progress, audit=True)
             for mode, data in r.tracks.items():
                 job["audio"][f"{mode}-{opts.speed:g}"] = {"state": "ready", "data": data}
             job["result"] = r
@@ -271,21 +311,97 @@ def serve(port: int, app: bool = False):
             job["done"] = True
 
     seen = [time.monotonic()]  # last request from a page
+    # Phone access: a second listener on the local network, open only with the key
+    # (kept in phone.key so a phone's home-screen icon keeps working next time).
+    phone: dict = {"server": None, "url": "", "error": ""}
+
+    def phone_on():
+        if phone["server"]:
+            return
+        key = PHONE_KEY.read_text().strip() if PHONE_KEY.exists() else secrets.token_urlsafe(12)
+        try:
+            srv = None
+            for port in range(PHONE_PORT, PHONE_PORT + 10):  # the usual port, unless it is taken
+                try:
+                    srv = ThreadingHTTPServer(("0.0.0.0", port), H)
+                    break
+                except OSError:
+                    continue
+            if srv is None:
+                raise OSError("no free port")
+        except OSError as e:
+            phone["error"] = f"Couldn't open a network port for the phone: {e}"
+            return
+        PHONE_KEY.write_text(key)
+        srv.key = key
+        phone.update(server=srv, error="", url=f"http://{lan_address()}:{srv.server_address[1]}/?k={key}")
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        print("phone link:", phone["url"].split("?")[0], flush=True)
+
+    def phone_off():
+        if phone["server"]:
+            phone["server"].shutdown()
+            phone["server"].server_close()
+        phone.update(server=None, url="")
+        PHONE_KEY.unlink(missing_ok=True)  # old links stop working
+
+    def phone_status(local: bool) -> bytes:
+        info = {"local": local, "on": bool(phone["server"]), "error": phone["error"]}
+        if local and phone["server"]:
+            import segno
+            info |= {"url": phone["url"], "svg": segno.make(phone["url"], error="m").svg_inline(scale=4, border=2)}
+        return json.dumps(info).encode()
 
     class H(BaseHTTPRequestHandler):
-        def _send(self, body: bytes, ctype: str, extra=()):
-            self.send_response(200)
+        cookie = ""
+
+        def _send(self, body: bytes, ctype: str, extra=(), code: int = 200):
+            self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if self.cookie:
+                self.send_header("Set-Cookie", self.cookie)
             for k, v in extra:
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def _allowed(self) -> bool:
+            """This computer always; other devices (the phone) only with the key."""
+            key = getattr(self.server, "key", None)
+            if key is None:
+                return True
+            query = dict(q.partition("=")[::2] for q in self.path.partition("?")[2].split("&") if q)
+            cookies = dict(c.strip().partition("=")[::2] for c in (self.headers.get("Cookie") or "").split(";"))
+            if secrets.compare_digest(query.get("k", ""), key):
+                self.cookie = f"mpk={key}; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly"
+                return True
+            if secrets.compare_digest(cookies.get("mpk", ""), key):
+                return True
+            self._send("<!doctype html><meta name=viewport content='width=device-width'><p style='font:18px "
+                       "system-ui;margin:2rem'>musicPDF: open this from the link or QR code shown on the computer "
+                       "(<i>Use it from your phone</i>).".encode(), "text/html; charset=utf-8", code=403)
+            return False
+
         def do_GET(self):
+            if not self._allowed():
+                return
             seen[0] = time.monotonic()
             path = self.path.split("?")[0].strip("/").split("/")
             if path == ["ping"]:
                 self._send(b"ok", "text/plain")
+                return
+            if path == ["phone"]:
+                self._send(phone_status(getattr(self.server, "key", None) is None), "application/json")
+                return
+            if path == ["icon.png"]:
+                self._send((HERE / "icon.png").read_bytes(), "image/png")
+                return
+            if path == ["manifest.json"]:
+                start = f"/?k={self.server.key}" if getattr(self.server, "key", None) else "/"
+                self._send(json.dumps({"name": "musicPDF", "short_name": "musicPDF", "start_url": start,
+                                       "display": "standalone", "theme_color": "#1a73e8", "background_color": "#ffffff",
+                                       "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}).encode(),
+                           "application/manifest+json")
                 return
             query = self.path.partition("?")[2]
             if len(path) == 2 and path[0] == "status" and path[1] in jobs:
@@ -304,6 +420,8 @@ def serve(port: int, app: bool = False):
                 disp = "attachment" if "download=1" in query else "inline"
                 self._send(jobs[path[0]]["audio"][key]["data"], "audio/mpeg",
                            [("Content-Disposition", f'{disp}; filename="{jobs[path[0]]["name"]}_{key}.mp3"')])
+            elif len(path) == 2 and path[0] in jobs and path[1] == "audit" and jobs[path[0]].get("result"):
+                self._send(jobs[path[0]]["result"].audit.encode(), "text/html; charset=utf-8")
             elif len(path) == 2 and path[0] in jobs and path[1] in ("pdf", "mscz") and jobs[path[0]].get("result"):
                 j = jobs[path[0]]
                 ctype = "application/pdf" if path[1] == "pdf" else "application/octet-stream"
@@ -314,13 +432,25 @@ def serve(port: int, app: bool = False):
                 self._send(PAGE.encode(), "text/html")
 
         def do_POST(self):
+            if not self._allowed():
+                return
             seen[0] = time.monotonic()
-            body = self.rfile.read(int(self.headers["Content-Length"]))
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > MAX_UPLOAD:
+                self._send(json.dumps({"error": "That is too big (over 200 MB)."}).encode(), "application/json", code=413)
+                return
+            body = self.rfile.read(size)
             msg = BytesParser(policy=HTTP).parsebytes(
                 b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
             parts = {p.get_param("name", header="content-disposition"): p for p in msg.iter_parts()}
+            files = [p for p in msg.iter_parts() if p.get_param("name", header="content-disposition") == "file"]
             field_ = lambda k, d="": parts[k].get_content().strip() if k in parts else d
-            path = self.path.strip("/").split("/")
+            path = self.path.split("?")[0].strip("/").split("/")
+            if path == ["phone"]:
+                if getattr(self.server, "key", None) is None:  # only from this computer
+                    phone_on() if field_("on") else phone_off()
+                self._send(phone_status(getattr(self.server, "key", None) is None), "application/json")
+                return
             if len(path) == 2 and path[0] == "audio" and path[1] in jobs and jobs[path[1]].get("result"):
                 mode, speed = field_("mode"), float(field_("speed", "100") or 100)
                 key = f"{mode}-{speed:g}"
@@ -337,12 +467,29 @@ def serve(port: int, app: bool = False):
             if field_("tracks"):
                 opts.tracks = tuple(m for m in ("full", "main") if field_(m))
                 opts.speed = float(field_("speed", "100") or 100)
-            f = parts["file"]
-            name = Path(f.get_filename() or "score.pdf")
-            src = Path(tempfile.mkdtemp(prefix="musicpdf-")) / f"in{name.suffix.lower()}"
-            src.write_bytes(f.get_payload(decode=True))
+            folder = Path(tempfile.mkdtemp(prefix="musicpdf-"))
+            names = [Path(f.get_filename() or "score.pdf") for f in files]
+            saved = []
+            for i, (f, name) in enumerate(zip(files, names)):
+                saved.append(folder / f"in{i:03d}{name.suffix.lower()}")
+                saved[-1].write_bytes(f.get_payload(decode=True))
+            name, src = names[0], saved[0]
             token = secrets.token_urlsafe(8)
             jobs[token] = {"pct": 0.0, "msg": "Starting", "name": name.stem, "done": False, "audio": {}, "opts": opts}
+            if len(saved) > 1:  # several photos: the pages of one score, in the order chosen
+                if not all(p.suffix in photos.IMAGE_TYPES for p in saved):
+                    jobs[token] |= {"done": True, "error": "Choose one PDF, or several photos (not a mix)."}
+                    shutil.rmtree(folder, ignore_errors=True)
+                    self._send(json.dumps({"job": token}).encode(), "application/json")
+                    return
+                src = saved[0].with_name("photos.pdf")
+                try:
+                    photos.to_pdf(saved, src)
+                except Exception as e:
+                    jobs[token] |= {"done": True, "error": str(e)}
+                    shutil.rmtree(folder, ignore_errors=True)
+                    self._send(json.dumps({"job": token}).encode(), "application/json")
+                    return
             threading.Thread(target=run, args=(jobs[token], src, opts), daemon=True).start()
             self._send(json.dumps({"job": token}).encode(), "application/json")
 
@@ -353,6 +500,8 @@ def serve(port: int, app: bool = False):
     server = ThreadingHTTPServer(("127.0.0.1", 0 if app else port), H)
     url = f"http://{'127.0.0.1' if app else 'localhost'}:{server.server_address[1]}"
     print(url, flush=True)
+    if PHONE_KEY.exists():  # turned on last time: keep the phone's link working
+        phone_on()
     if app:
         import webbrowser
         webbrowser.open(url)
@@ -371,6 +520,22 @@ def serve(port: int, app: bool = False):
 
 
 APP_IDLE = 180  # seconds without a page before the app quits
+PHONE_PORT = 8772  # phone access listens here (fixed, so a home-screen icon keeps working)
+PHONE_KEY = HERE / "phone.key"
+MAX_UPLOAD = 200 * 2**20
+
+
+def lan_address() -> str:
+    """This computer's address on the local network (the one a phone on the same Wi-Fi
+    reaches). Connecting a UDP socket sends nothing; it only picks the interface."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.254.254.254", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return socket.gethostbyname(socket.gethostname())
+    finally:
+        s.close()
 
 
 def text_bar(f: float, msg: str):
@@ -385,7 +550,7 @@ def text_bar(f: float, msg: str):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input", nargs="?", type=Path, help="sheet-music PDF (or MusicXML)")
+    ap.add_argument("input", nargs="?", type=Path, help="sheet-music PDF (or a photo of one page, or MusicXML)")
     how = ap.add_mutually_exclusive_group()
     how.add_argument("--key", help="transpose to this key: Am, Bb, F# major, ... (relative keys share a "
                                    "signature, so Am and C give the same result)")
@@ -396,6 +561,9 @@ if __name__ == "__main__":
                     help="practice tracks (plain piano MP3): the whole piece, the main line, or both")
     ap.add_argument("--speed", type=float, default=100, metavar="PCT", help="practice track speed in percent (default 100)")
     ap.add_argument("-o", "--output", type=Path, metavar="PDF", help="output name (default: next to the input)")
+    ap.add_argument("--audit", action="store_true",
+                    help="also write NAME_audit.html: each line of the original next to the same bars as read and "
+                         "transposed, with a note-by-note check of the transposition")
     ap.add_argument("--keep", type=Path, metavar="DIR", help="keep intermediate files (incl. score.musicxml) in DIR")
     ap.add_argument("--serve", action="store_true", help="run the web page instead")
     ap.add_argument("--app", action="store_true", help="the web page as an app: open the browser, quit when it is closed")
@@ -414,7 +582,7 @@ if __name__ == "__main__":
                    tracks={"both": ("full", "main"), None: ()}.get(a.track, (a.track,)), speed=a.speed)
     if not opts.transpose and not opts.tracks:
         ap.error("choose what to make: --key or --semitones (transpose) and/or --track (practice tracks)")
-    r = process(a.input, opts, text_bar, a.keep)
+    r = process(a.input, opts, text_bar, a.keep, audit=a.audit)
     if opts.transpose:
         print(f"{key_name(r.from_key)} -> {key_name(r.to_key)} ({r.semitones:+d} semitones)")
     base = a.output or a.input.with_name(f"{a.input.stem}_{r.semitones:+d}.pdf" if opts.transpose
@@ -428,5 +596,9 @@ if __name__ == "__main__":
         track = base.with_name(f"{base.stem}_{mode}{'' if a.speed == 100 else f'_{a.speed:g}pct'}.mp3")
         track.write_bytes(data)
         print(track)
+    if r.audit:
+        page = base.with_name(f"{base.stem}_audit.html")
+        page.write_text(r.audit, encoding="utf-8")
+        print(page)
     if r.flagged:
         print(f"Check bars {', '.join(map(str, r.flagged))} (printed in red): the reader was unsure of them.")

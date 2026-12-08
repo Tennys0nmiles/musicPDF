@@ -66,6 +66,10 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used)
+    for pi, part in enumerate(score.findall("part")):
+        for i, m in enumerate(part.findall("measure")):
+            if _pack_voices(m):
+                unsure.add((pi, i))
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -73,7 +77,104 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             expected = _measure_len(m, state)
             if _flag(m, expected if "meter" in state else None, (pi, i) in unsure):
                 flagged.add(i + 1)
+    _even_bars(score)
     return tree, sorted(flagged)
+
+
+def _pack_voices(m: ET.Element) -> bool:
+    """MuseScore keeps at most 4 voices per staff and drops the notes of any more. The
+    reader sometimes splits one line into many voices of a note or two each (a fast scale
+    whose beams it lost); put voices that never overlap in time back together. True if
+    the bar needed it (its reading is then doubtful)."""
+    spans: dict[tuple[str, str], list[tuple[Fraction, Fraction]]] = {}
+    t = Fraction(0)
+    for el in m:
+        if el.tag in ("backup", "forward"):
+            d = Fraction(int(el.findtext("duration") or 0))
+            t += -d if el.tag == "backup" else d
+        elif el.tag == "note":
+            if el.find("chord") is not None or el.find("grace") is not None:
+                continue
+            d = Fraction(int(el.findtext("duration") or 0))
+            key = (el.findtext("staff", "1"), el.findtext("voice", "1"))
+            spans.setdefault(key, []).append((t, t + d))
+            t += d
+    changed = False
+    for staff in {k[0] for k in spans}:
+        voices = sorted((k for k in spans if k[0] == staff), key=lambda k: spans[k][0][0])
+        if len(voices) <= 4:
+            continue
+        groups: list[list[tuple[str, str]]] = []
+        for v in voices:
+            for g in groups:
+                if all(b0 >= a1 or a0 >= b1 for u in g for a0, a1 in spans[u] for b0, b1 in spans[v]):
+                    g.append(v)
+                    break
+            else:
+                groups.append([v])
+        rename = {v: g[0][1] for g in groups for v in g}
+        for el in m:
+            if el.tag in ("note", "forward") and el.findtext("staff", "1") == staff:
+                v = el.find("voice")
+                if v is not None and (staff, v.text) in rename:
+                    v.text = rename[(staff, v.text)]
+        changed = True
+    return changed
+
+
+def _even_bars(score: ET.Element):
+    """Give every part the same length in each bar. A bar whose rhythm could not be
+    repaired may come out longer in one part than in the others; MuseScore then stretches
+    the bar, but times octave lines (8va) in the other parts as if it had not, so from
+    there on their notes sound and print an octave off. Padding the shorter parts with
+    a <forward> (MuseScore shows a rest there anyway) keeps the timing consistent."""
+    parts = score.findall("part")
+    if len(parts) < 2:
+        return
+    lengths, divs = [], []
+    for part in parts:
+        div, row, drow = 1, [], []
+        for m in part.findall("measure"):
+            for a in m.findall("attributes"):
+                div = int(a.findtext("divisions") or 0) or div  # (Audiveris may write 0 in an empty bar)
+            t = end = Fraction(0)
+            for el in m:
+                if el.tag in ("backup", "forward"):
+                    d = Fraction(int(el.findtext("duration") or 0), div)
+                    t += -d if el.tag == "backup" else d
+                elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                    t += Fraction(int(el.findtext("duration") or 0), div)
+                end = max(end, t)
+            row.append(end)
+            drow.append(div)
+        lengths.append(row)
+        divs.append(drow)
+    for i in range(min(len(r) for r in lengths)):
+        longest = max(r[i] for r in lengths)
+        for part, row, drow in zip(parts, lengths, divs):
+            gap = (longest - row[i]) * drow[i]
+            if gap > 0 and gap.denominator == 1 and row[i] > 0:
+                m = part.findall("measure")[i]
+                # move the cursor to the bar's end first (the last element may follow a backup)
+                t = Fraction(0)
+                for el in m:
+                    if el.tag in ("backup", "forward"):
+                        d = Fraction(int(el.findtext("duration") or 0), drow[i])
+                        t += -d if el.tag == "backup" else d
+                    elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                        t += Fraction(int(el.findtext("duration") or 0), drow[i])
+                fwd = ET.Element("forward")
+                ET.SubElement(fwd, "duration").text = str(int((longest - t) * drow[i]))
+                _append_before_barline(m, fwd)
+
+
+def _append_before_barline(m: ET.Element, el: ET.Element):
+    """Add `el` at the end of the bar's music (a right barline stays last)."""
+    items = list(m)
+    k = len(items)
+    while k and items[k - 1].tag == "barline":
+        k -= 1
+    m.insert(k, el)
 
 
 # ------------------------------------------------------------------ durations

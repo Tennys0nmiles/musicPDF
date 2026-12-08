@@ -12,3 +12,4 @@ samples/
 *.musicxml
 musicpdf.log
 !tests/scales.musicxml
+phone.key

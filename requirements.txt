@@ -2,3 +2,5 @@ numpy
 pillow
 scipy
 pypdfium2
+segno
+pillow-heif

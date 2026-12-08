@@ -46,3 +46,24 @@ jobs:
       - run: sudo apt-get install -y python3-venv curl unzip poppler-utils libegl1 libopengl0 libgl1 libfontconfig1 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./setup.sh
+      - run: .venv/bin/python tests/smoke.py
+      - name: App in ~/Applications
+        run: |
+          test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF
+          open ~/Applications/musicPDF.app
+          sleep 10
+          url=$(head -1 musicpdf.log); echo "app at $url"
+          curl -fsS "$url/ping"; echo
+          curl -fsS "$url" | grep -q musicPDF
+      - name: Logs
+        if: always()
+        run: |
+          cat musicpdf.log || true
+          ls vendor vendor/musescore vendor/audiveris || true

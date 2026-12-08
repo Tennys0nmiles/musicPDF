@@ -180,7 +180,28 @@ def apply(score: ET.Element, book: Book, ottavas: list[Ottava], staff_part) -> i
                     idx += 1
                 m.insert(idx + 1, d)
         done += 1
+    for part in parts:
+        _join_continued(part)
     return done
+
+
+def _join_continued(part: ET.Element):
+    """One octave line instead of two where a line runs on into the next system ("(8)"):
+    a stop followed by a new start on the same staff, with no note of that staff in
+    between, is one line printed in two pieces."""
+    pending: dict[str, tuple[ET.Element, ET.Element, str]] = {}  # staff -> (measure, stop direction, size)
+    for m in part.findall("measure"):
+        for el in list(m):
+            staff = el.findtext("staff", "1")
+            if el.tag == "note" and el.find("rest") is None:
+                pending.pop(staff, None)
+            elif el.tag == "direction" and (o := el.find(".//octave-shift")) is not None:
+                if o.get("type") == "stop":
+                    pending[staff] = (m, el, o.get("size"))
+                elif staff in pending and pending[staff][2] == o.get("size"):
+                    stop_m, stop, _ = pending.pop(staff)
+                    stop_m.remove(stop)
+                    m.remove(el)
 
 
 def _before_eq(a, b, measures, div) -> bool:
