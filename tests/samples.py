@@ -46,12 +46,15 @@ def roundtrip(score: Path, out: Path) -> str:
         truth = (tmp / "truth.musicxml")
         engrave._run("-o", str(truth), str(score))  # MuseScore's own export, as the reader's goes through it too
         c = audit.check(truth.read_bytes(), r.xml, 0, 0, 0)
-    right = c.bars - len(c.wrong)
-    print(f"{score.name}: {right}/{c.bars} bars read exactly", flush=True)
-    details = "".join(f"<li>Bar {i + 1}: {html.escape('; '.join(p))}</li>" for i, p in sorted(c.wrong.items())[:30])
-    return (f"<tr><td>{html.escape(score.name)}<td>{right} of {c.bars} bars exactly right "
-            f"({100 * right / max(c.bars, 1):.0f}%), {c.notes} notes<td><details><summary>differences</summary>"
-            f"<ul>{details}</ul></details>")
+        n = audit.check(truth.read_bytes(), r.xml, 0, 0, 0, notes_only=True)
+    right, notes_right = c.bars - len(c.wrong), n.bars - len(n.wrong)
+    print(f"{score.name}: notes right in {notes_right}/{n.bars} bars; with chord symbols and keys "
+          f"{right}/{c.bars}", flush=True)
+    details = "".join(f"<li>Bar {i + 1}: {html.escape('; '.join(p))}</li>" for i, p in sorted(c.wrong.items())[:60])
+    return (f"<tr><td>{html.escape(score.name)}<td>notes exactly right in {notes_right} of {n.bars} bars "
+            f"({100 * notes_right / max(n.bars, 1):.0f}%, {n.notes} notes); counting chord symbols and key "
+            f"signatures too, {right} ({100 * right / max(c.bars, 1):.0f}%)"
+            f"<td><details><summary>differences</summary><ul>{details}</ul></details>")
 
 
 if __name__ == "__main__":

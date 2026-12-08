@@ -10,8 +10,10 @@ MUSESCORE = tools.MUSESCORE
 STYLE = HERE / "style.mss"
 # On Linux MuseScore picks its Qt platform from MU_QT_QPA_PLATFORM (it overrides
 # QT_QPA_PLATFORM); without it, it needs a display and fails headless or over ssh.
-ENV = dict(os.environ) if tools.WINDOWS else dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                                                  MU_QT_QPA_PLATFORM="offscreen")
+# (Linux only: Windows and macOS builds draw off-screen without it, and the macOS build has
+# no "offscreen" plugin.)
+ENV = dict(os.environ) if tools.WINDOWS or tools.MAC else dict(os.environ, QT_QPA_PLATFORM="offscreen",
+                                                               MU_QT_QPA_PLATFORM="offscreen")
 
 
 # Key signatures by number of sharps (+) or flats (-), with their major and minor keys.
@@ -128,7 +130,7 @@ def _run(*args: str) -> subprocess.CompletedProcess:
     except subprocess.TimeoutExpired:
         raise RuntimeError("MuseScore did not finish within 5 minutes") from None
     except subprocess.CalledProcessError as e:
-        tail = "\n".join((e.stderr or "").strip().splitlines()[-5:])
+        tail = "\n".join(((e.stderr or "") + (e.stdout or "")).strip().splitlines()[-8:])
         raise RuntimeError(f"MuseScore failed (exit code {e.returncode})" + (f":\n{tail}" if tail else "")) from None
     except FileNotFoundError:
         raise RuntimeError(f"MuseScore not found at {MUSESCORE}: run setup first") from None
