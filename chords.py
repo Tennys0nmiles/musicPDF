@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import keynames
 from omr import Book, System
 
 HERE = Path(__file__).resolve().parent
@@ -331,9 +332,35 @@ def _vote(words: list[_Word], book: Book) -> dict[int, str]:
     return labels
 
 
+MODE_WORD = re.compile(r"\s*\(?(?:major|minor|harmonic|melodic|natural|concert)\b", re.I)
+
+
+def _key_label_letters(words: list[_Word], labels: dict[int, str], book: Book) -> set[int]:
+    """Words that are the key letter of a label like "G Major" or "Bb Concert", not chords:
+    inside a text Audiveris read as a key name, or followed closely by "Major"/"minor"."""
+    out = set()
+    marks = [t for t in book.texts if keynames.is_label(t.text)]
+    for i in labels:
+        w = words[i]
+        cx, cy = (w.box[0] + w.box[2]) / 2, (w.box[1] + w.box[3]) / 2
+        if any(t.sheet == w.sheet and t.box[0] <= cx <= t.box[0] + t.box[2] and t.box[1] <= cy <= t.box[1] + t.box[3]
+               for t in marks):
+            out.add(i)
+            continue
+        il = w.system.interline
+        for v in words:
+            if (v.system is w.system and abs(v.baseline - w.baseline) < 0.5 * il
+                    and 0 <= v.box[0] - w.box[2] <= 1.5 * il and MODE_WORD.match(v.plain)):
+                out.add(i)
+                break
+    return out
+
+
 def detect(book: Book, progress=None) -> list[Chord]:
     words = _read_words(book, progress)
     labels = _vote(words, book)
+    for i in _key_label_letters(words, labels, book):
+        del labels[i]
     chords = []
     for system in book.systems:
         ws = [(w, labels[i]) for i, w in enumerate(words) if w.system is system and i in labels]

@@ -3,10 +3,14 @@ import base64, json, os, re, subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import keynames
+
 HERE = Path(__file__).resolve().parent
 MUSESCORE = HERE / "vendor/musescore/AppRun"
 STYLE = HERE / "style.mss"
-ENV = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+# MuseScore picks its Qt platform from MU_QT_QPA_PLATFORM (it overrides QT_QPA_PLATFORM);
+# without it, it needs a display and fails on a headless machine or over ssh.
+ENV = dict(os.environ, QT_QPA_PLATFORM="offscreen", MU_QT_QPA_PLATFORM="offscreen")
 
 
 # Key signatures by number of sharps (+) or flats (-), with their major and minor keys.
@@ -61,8 +65,58 @@ def target_key(fifths: int, semitones: int) -> int:
 
 
 def first_key(xml: Path) -> int:
-    fifths = ET.parse(xml).getroot().find(".//key/fifths")
-    return int(fifths.text) if fifths is not None else 0
+    """Key signature at the first note. A piece in C often has no <key> in its first bar
+    (Audiveris writes none), so the first <key> found may belong to a later key change."""
+    part = ET.parse(xml).getroot().find("part")
+    for el in part.iter() if part is not None else ():
+        if el.tag == "key" and el.find("fifths") is not None:
+            return int(el.findtext("fifths"))
+        if el.tag == "note":
+            return 0
+    return 0
+
+
+def _relabel(xml: Path, delta: int, out: Path) -> Path:
+    """Copy of the score with key names in its text ("G Major", "Key of Bb") moved by
+    `delta` fifths; MuseScore transposes the notes but not the words."""
+    if not delta:
+        return xml
+    tree = ET.parse(xml)
+    changed = False
+    for el in tree.getroot().iter():
+        if el.tag in ("words", "credit-words", "work-title", "movement-title") and el.text:
+            new = keynames.transpose_text(el.text, delta)
+            changed |= new != el.text
+            el.text = new
+    if not changed:
+        return xml
+    copy = out / "engrave.musicxml"
+    tree.write(copy, encoding="UTF-8", xml_declaration=True)
+    return copy
+
+
+def _hands_separately(xml: Path) -> bool:
+    """True when, in at least half of the systems, some part has nothing but rests: one
+    line per hand or instrument, the others silent (scale books, exercise sheets)."""
+    parts = [p.findall("measure") for p in ET.parse(xml).getroot().findall("part")]
+    if len(parts) < 2:
+        return False
+    starts = [i for i, m in enumerate(parts[0]) if i == 0 or m.find("print[@new-system='yes']") is not None
+              or m.find("print[@new-page='yes']") is not None]
+    systems = [range(a, b) for a, b in zip(starts, starts[1:] + [len(parts[0])])]
+    sparse = sum(any(all(n.find("rest") is not None for i in rng if i < len(ms) for n in ms[i].iter("note"))
+                     for ms in parts) for rng in systems)
+    return sparse >= max(len(systems) / 2, 1)
+
+
+def _style(xml: Path, out: Path) -> Path:
+    """The house style, plus hidden empty staves for hands-separately layouts."""
+    if not _hands_separately(xml):
+        return STYLE
+    style = out / "style.mss"
+    style.write_text(STYLE.read_text().replace("</Style>", "    <hideEmptyStaves>1</hideEmptyStaves>\n"
+                     "    <dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>\n  </Style>"))
+    return style
 
 
 def _run(*args: str) -> subprocess.CompletedProcess:
@@ -77,25 +131,29 @@ def _run(*args: str) -> subprocess.CompletedProcess:
 def musescore(xml: Path, semitones: int, out: Path, key: int | None = None) -> tuple[bytes, bytes]:
     """Transpose `xml` by `semitones` (into key signature `key` if given, which fixes the
     spelling, e.g. G-flat vs F-sharp major) and return (pdf, mscz)."""
-    if key is not None and key != first_key(xml):
+    src = first_key(xml)
+    style = str(_style(xml, out))
+    if key is not None and key != src:
+        xml = _relabel(xml, key - src, out)
         opts = {"mode": "to_key", "targetKey": key,
                 "direction": "up" if semitones > 0 else "down" if semitones < 0 else "closest"}
         opts.update(transposeKeySignatures=True, transposeChordNames=True, useDoubleSharpsFlats=False)
-        proc = _run("-S", str(STYLE), str(xml), "--score-transpose", json.dumps(opts))
+        proc = _run("-S", style, str(xml), "--score-transpose", json.dumps(opts))
         data = json.loads(proc.stdout[proc.stdout.index("{"):])
         return base64.b64decode(data["pdf"]), base64.b64decode(data["mscz"])
     if semitones == 0:
         pdf, mscz = out / "out.pdf", out / "out.mscz"
         for target in (pdf, mscz):
-            _run("-S", str(STYLE), "-o", str(target), str(xml))
+            _run("-S", style, "-o", str(target), str(xml))
         return pdf.read_bytes(), mscz.read_bytes()
     if abs(semitones) == 12:
         opts = {"mode": "by_interval", "transposeInterval": 25}  # perfect octave
     else:
-        opts = {"mode": "to_key", "targetKey": target_key(first_key(xml), semitones)}
+        opts = {"mode": "to_key", "targetKey": target_key(src, semitones)}
+        xml = _relabel(xml, opts["targetKey"] - src, out)
     opts.update(direction="up" if semitones > 0 else "down", transposeKeySignatures=True,
                 transposeChordNames=True, useDoubleSharpsFlats=False)
-    proc = _run("-S", str(STYLE), str(xml), "--score-transpose", json.dumps(opts))
+    proc = _run("-S", style, str(xml), "--score-transpose", json.dumps(opts))
     data = json.loads(proc.stdout[proc.stdout.index("{"):])
     return base64.b64decode(data["pdf"]), base64.b64decode(data["mscz"])
 

@@ -17,7 +17,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import ndimage
 
-import lyrics, octaves
+import keynames, lyrics, octaves
 from chords import Chord, CHORD_RE
 from omr import Book, Head
 
@@ -40,6 +40,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _scale_durations(score)
     _fix_text(score)
     _fix_credits(score)
+    _fix_part_names(score)
+    _drop_footer_lyrics(score, book)
     lyrics.fix(score, book)
     _drop_text_dynamics(score)
     _drop_symbols_in_text(score, book)
@@ -49,10 +51,17 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     used = _fix_glued_accidentals(score, book)
     octaves.apply(score, book, octaves.find(book),
                   lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
+    _key_labels(score, book)
+    _text_to_played_part(score)
     for part in score.findall("part"):
         state = {"div": 1, "time": Fraction(3, 4)}
         for m in part.findall("measure"):
             expected = _measure_len(m, state)
+            if "meter" not in state:
+                # No time signature (scale and exercise sheets): bars have no set length
+                # to repair towards, and a lone "3" there is a fingering, not a triplet.
+                _drop_tuplets(m)
+                continue
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
@@ -61,7 +70,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
         for i, m in enumerate(part.findall("measure")):
-            if _flag(m, _measure_len(m, state), (pi, i) in unsure):
+            expected = _measure_len(m, state)
+            if _flag(m, expected if "meter" in state else None, (pi, i) in unsure):
                 flagged.add(i + 1)
     return tree, sorted(flagged)
 
@@ -192,6 +202,31 @@ def _insert_after(n: ET.Element, el: ET.Element, tags: tuple[str, ...]):
     """Insert el right after the last child of n whose tag is in tags (MusicXML order matters)."""
     pos = [i for i, c in enumerate(n) if c.tag in tags]
     n.insert(pos[-1] + 1 if pos else len(n), el)
+
+
+def _drop_tuplets(m: ET.Element):
+    """Give every tuplet note of the measure its plain value back."""
+    for notes in _voices(m).values():
+        gain = 0
+        for _, n in notes:
+            tm = n.find("time-modification")
+            if tm is None:
+                continue
+            actual, normal = int(tm.findtext("actual-notes")), int(tm.findtext("normal-notes"))
+            for c in _chord_of(m, n):
+                d = c.find("duration")
+                new = int(d.text) * actual // normal
+                if c is n:
+                    gain += new - int(d.text)
+                d.text = str(new)
+                c.remove(c.find("time-modification"))
+                for nots in c.findall("notations"):
+                    for t in nots.findall("tuplet"):
+                        nots.remove(t)
+                    if len(nots) == 0:
+                        c.remove(nots)
+        if gain:
+            _grow_backup_after(m, notes[-1][1], gain)
 
 
 def _repair_rhythm(m: ET.Element, expected: int):
@@ -393,12 +428,12 @@ def _unsure_measures(book: Book, explained: set[int]) -> set[tuple[int, int]]:
 
 # ------------------------------------------------------------------ flagging
 
-def _flag(m: ET.Element, expected: int, unsure: bool = False) -> bool:
+def _flag(m: ET.Element, expected: int | None, unsure: bool = False) -> bool:
     """Color every note of a measure whose voices don't fill the time signature,
     or whose noteheads Audiveris itself was unsure of."""
     if m.get("implicit") == "yes" and not unsure:
         return False
-    bad = unsure or any(_voice_end(notes) != expected for notes in _voices(m).values())
+    bad = unsure or (expected is not None and any(_voice_end(notes) != expected for notes in _voices(m).values()))
     if bad:
         for n in m.iter("note"):
             n.set("color", FLAG_COLOR)
@@ -419,33 +454,57 @@ def _fix_text(score: ET.Element):
                 el.text = _clean(_clean(el.text))
 
 
+NOT_A_TITLE = re.compile(r"copyright|©|typeset|\(c\)|all rights|www\.|\.com\b|\bfor use\b|permission", re.I)
+
+
+def _wordy(text: str) -> bool:
+    """Real words rather than fingering digits ("3 2 1 4 3") or stray marks."""
+    t = re.sub(r"\s", "", text)
+    return sum(c.isalpha() for c in t) >= 2 and sum(c.isalpha() for c in t) >= 0.5 * len(t)
+
+
 def _fix_credits(score: ET.Element):
-    """Audiveris files every stray text (chord names, page numbers, tuplet numbers)
-    as a page credit. Keep the title and the byline from page 1, drop the rest.
+    """Audiveris files every stray text (chord names, page numbers, fingerings, tuplet
+    numbers) as a page credit. Keep from page 1 the title (the largest words near the
+    top), the line under it (subtitle) and the byline; drop the rest, copyright included.
     "Original key ..." is dropped too: it is wrong once transposed."""
     page1 = []
     for c in score.findall("credit"):
         w = c.find("credit-words")
-        if c.get("page", "1") == "1" and w is not None and w.text:
-            page1.append((float(w.get("font-size", 0)), w))
+        if (c.get("page", "1") == "1" and w is not None and w.text and _wordy(w.text)
+                and not NOT_A_TITLE.search(w.text)):
+            page1.append(w)
         score.remove(c)
-    page1.sort(key=lambda fw: -fw[0])
-    if not page1:
+    height = float(score.findtext("defaults/page-layout/page-height") or 0)
+    y = lambda w: float(w.get("default-y", 0))
+    size = lambda w: float(w.get("font-size", 0))
+    top = [w for w in page1 if not height or y(w) > 0.65 * height] or page1
+    if not top:
         return
-    title = page1[0][1]
-    byline = next((w for _, w in page1[1:] if re.search(r"\b(by|words|music|arr)", w.text, re.I)), None)
+    # A key label ("A harmonic minor") heads its exercise; the page title is another line.
+    title = max(top, key=lambda w: (not keynames.is_label(w.text), size(w), y(w)))
+    is_byline = lambda w: re.search(r"\b(by|words|music|arr)\b", w.text, re.I)
+    byline = next((w for w in sorted(page1, key=size, reverse=True) if w is not title and is_byline(w)), None)
+    under = sorted((w for w in top if w is not title and w is not byline and y(w) < y(title)
+                    and y(title) - y(w) <= 6 * max(size(title), 1) and size(w) < size(title)), key=y, reverse=True)
+    subtitle = under[0] if under else None
     work = score.find("work")
     if work is None:
         work = ET.Element("work")
         score.insert(0, work)
     if work.find("work-title") is None:
         ET.SubElement(work, "work-title").text = title.text
-    credits = [("title", title)] + ([("subtitle", byline)] if byline is not None else [])
+    credits = [("title", title)]
+    if subtitle is not None:
+        credits.append(("subtitle", subtitle))
+    if byline is not None:
+        credits.append(("composer" if subtitle is not None else "subtitle", byline))
     for kind, w in reversed(credits):
         c = ET.Element("credit", {"page": "1"})
         ET.SubElement(c, "credit-type").text = kind
         w.attrib.update({"justify": "left", "valign": "bottom"})  # Audiveris gives the left baseline
-        w.text = w.text.replace("&", "&amp;")  # MuseScore parses credits as rich text
+        if kind != "title":  # MuseScore reads these as rich text (a bare "&" cuts the line); the title as plain
+            w.text = w.text.replace("&", "&amp;")
         c.append(w)
         score.insert(list(score).index(score.find("part-list")), c)
     # Chord names Audiveris kept as plain text; real chord symbols replace them.
@@ -454,6 +513,96 @@ def _fix_credits(score: ET.Element):
             words = [w.text or "" for w in d.iter("words")]
             if words and all(_is_chordlike(t) for t in words):
                 m.remove(d)
+
+
+def _key_labels(score: ET.Element, book: Book):
+    """Keep every key label ("G Major", "A harmonic minor") as text over its line, so it
+    can be renamed when transposing. Audiveris drops those printed over the clef at the
+    start of a line (they lie left of the first bar), common on scale sheets."""
+    parts = score.findall("part")
+    if not parts:
+        return
+    for t in book.texts:
+        if not keynames.is_label(t.text):
+            continue
+        mi = t.measure
+        if mi is None:  # over the clef: the first bar of the system below
+            below = [s for s in book.systems if s.sheet == t.sheet and s.staves[0][0] > t.box[1]]
+            if not below:
+                continue
+            mi = min(below, key=lambda s: s.staves[0][0]).stacks[0].measure
+        part = parts[t.part] if t.part is not None and t.part < len(parts) else parts[0]
+        measures = part.findall("measure")
+        if mi >= len(measures):
+            continue
+        m = measures[mi]
+        have = [w for w in m.iter("words") if w.text and (keynames.is_label(w.text)
+                or difflib.SequenceMatcher(None, w.text, t.text).ratio() >= 0.6)]
+        if have:
+            continue
+        d = ET.Element("direction", {"placement": "above"})
+        ET.SubElement(ET.SubElement(d, "direction-type"), "words").text = t.text
+        if part.find(".//attributes/staves") is not None:
+            ET.SubElement(d, "staff").text = "1"
+        m.insert(next((i for i, c in enumerate(m) if c.tag in ("note", "harmony", "direction", "backup")), len(m)), d)
+
+
+def _fix_part_names(score: ET.Element):
+    """OCR leaves quote marks and dots around instrument names ("‘Trumpet")."""
+    for el in score.iter("part-name"):
+        if el.text:
+            el.text = re.sub(r"^[^\w(]+|[^\w).]+$", "", el.text)
+
+
+def _drop_footer_lyrics(score: ET.Element, book: Book):
+    """A page footer under the last staff ("www.... This arrangement copyright 2014") is
+    read as a lyric line; drop it from the score and from the lines lyrics.fix re-reads."""
+    measures = [p.findall("measure") for p in score.findall("part")]
+    for line in lyrics._lines(book):
+        text = " ".join(li.value for li in line)
+        if not NOT_A_TITLE.search(text) and not re.search(r"\bcopyright\b|\barrangement\b", text, re.I):
+            continue
+        values = {li.value for li in line}
+        book.lyrics = [li for li in book.lyrics if li not in line]
+        system = book.systems[line[0].system] if 0 <= line[0].system < len(book.systems) else None
+        if system is None:
+            continue
+        for ms in measures:
+            for st in system.stacks:
+                if st.measure < len(ms):
+                    for note in ms[st.measure].iter("note"):
+                        for ly in note.findall("lyric"):
+                            if ly.findtext("text") in values:
+                                note.remove(ly)
+
+
+def _rests_only(m: ET.Element) -> bool:
+    return all(n.find("rest") is not None for n in m.iter("note"))
+
+
+def _text_to_played_part(score: ET.Element):
+    """Where a bar is silent in one part (a hands-separately exercise: right-hand lines,
+    then left-hand lines), move its text (labels, directions) to a part that plays there,
+    so it isn't lost when MuseScore hides the empty staff."""
+    parts = [p.findall("measure") for p in score.findall("part")]
+    if len(parts) < 2:
+        return
+    for i in range(min(len(ms) for ms in parts)):
+        playing = next((ms[i] for ms in parts if not _rests_only(ms[i])), None)
+        if playing is None:
+            continue
+        for ms in parts:
+            m = ms[i]
+            if m is playing or not _rests_only(m):
+                continue
+            for d in m.findall("direction"):
+                if any((w.text or "").strip() for w in d.iter("words")):
+                    m.remove(d)
+                    st = d.find("staff")
+                    if st is not None:
+                        d.remove(st)
+                    playing.insert(next((k for k, c in enumerate(playing)
+                                         if c.tag in ("note", "harmony", "direction", "backup")), len(playing)), d)
 
 
 def _drop_text_dynamics(score: ET.Element):
@@ -519,13 +668,14 @@ def _reread_directions(score: ET.Element, book: Book):
                     continue
                 new = lyrics.ocr_box(book, best.sheet, best.box)
                 if (len(new.split()) >= len(old.split())
-                        and difflib.SequenceMatcher(None, new.lower(), old.lower()).ratio() >= 0.6):
+                        and difflib.SequenceMatcher(None, new.lower(), old.lower()).ratio() >= 0.6
+                        and (keynames.is_label(new) or not keynames.is_label(old))):
                     w.text = new
 
 
 def _add_tempo(score: ET.Element, book: Book):
     """Turn a tempo text ("a tempo = 80", the note glyph lost to OCR) into a metronome mark
-    that MuseScore shows and plays. In compound meter (6/8...) the beat is a dotted quarter."""
+    that MuseScore shows and plays. In compound meter (6/8...) the beat is a dotted quarter; in 3/8 an eighth."""
     parts = score.findall("part")
     if not parts:
         return
@@ -552,14 +702,15 @@ def _add_tempo(score: ET.Element, book: Book):
         if mi >= len(measures):
             continue
         beats, unit = meters[mi]
-        dotted = unit == 8 and beats % 3 == 0
+        dotted = unit == 8 and beats % 3 == 0 and beats > 3
+        eighth = unit == 8 and not dotted  # 3/8, 5/8, 7/8 are counted in eighths
         d = ET.Element("direction", {"placement": "above"})
         met = ET.SubElement(ET.SubElement(d, "direction-type"), "metronome")
-        ET.SubElement(met, "beat-unit").text = "quarter"
+        ET.SubElement(met, "beat-unit").text = "eighth" if eighth else "quarter"
         if dotted:
             ET.SubElement(met, "beat-unit-dot")
         ET.SubElement(met, "per-minute").text = str(bpm)
-        ET.SubElement(d, "sound", {"tempo": str(round(bpm * (1.5 if dotted else 1), 2))})
+        ET.SubElement(d, "sound", {"tempo": str(round(bpm * (1.5 if dotted else 0.5 if eighth else 1), 2))})
         m = measures[mi]
         first = next((i for i, c in enumerate(m) if c.tag in ("note", "harmony", "direction")), len(m))
         m.insert(first, d)
@@ -567,7 +718,7 @@ def _add_tempo(score: ET.Element, book: Book):
         # Before the first mark, play at that tempo too, not MuseScore's default 120.
         mi, bpm = min(marks)
         beats, unit = meters[mi]
-        tempo = bpm * (1.5 if unit == 8 and beats % 3 == 0 else 1)
+        tempo = bpm * (1.5 if unit == 8 and beats % 3 == 0 and beats > 3 else 0.5 if unit == 8 else 1)
         d = ET.Element("direction")
         ET.SubElement(ET.SubElement(d, "direction-type"), "words").text = ""
         ET.SubElement(d, "sound", {"tempo": str(round(tempo, 2))})

@@ -7,12 +7,14 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 
 from clean import erase_fretboards
 
 HERE = Path(__file__).resolve().parent
 AUDIVERIS = HERE / "vendor/audiveris/opt/audiveris/bin/Audiveris"
 DPI = 300
+SWITCHES = "org.audiveris.omr.sheet.ProcessingSwitches"
 STEPS = 20  # Audiveris logs 20 steps per page (LOAD ... PAGE)
 STEP_LINE = re.compile(r"\[\w+#(\d+)\]\s+StepMonitoring\b.*\|\s*([A-Z_]+)\s*$")
 
@@ -93,13 +95,29 @@ def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
     return [np.array(Image.open(p).convert("L")) for p in sorted(workdir.glob("page-*.png"))]
 
 
+def _binarize(gray: np.ndarray) -> Image.Image:
+    """Black and white for Audiveris. Pages printed in black keep PIL's dithered conversion;
+    pages with colored or gray print (a purple title, a gray instrument name) are
+    thresholded instead, since dithering breaks those letters into speckles. Such print
+    shows as solid mid-tone areas; black print has mid-tones only on its antialiased edges."""
+    ink = gray < 200
+    solid = ndimage.binary_erosion((gray >= 25) & ink, np.ones((5, 5)))
+    if solid.sum() <= 0.02 * max(ink.sum(), 1):
+        return Image.fromarray(gray).convert("1")
+    threshold = min(170.0, float(np.median(gray)) - 35)
+    return Image.fromarray(np.where(gray < threshold, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
+
+
 def run(pdf: Path, workdir: Path, progress=None) -> Book:
     """`progress(fraction, message)` is called as Audiveris works through the pages."""
     pages = [erase_fretboards(g, DPI)[0] for g in rasterize(pdf, workdir)]
     tif = workdir / "score.tif"
-    imgs = [Image.fromarray(p).convert("1") for p in pages]
+    imgs = [_binarize(p) for p in pages]
     imgs[0].save(tif, save_all=True, append_images=imgs[1:], compression="group4", dpi=(DPI, DPI))
-    proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-output", str(workdir), "--", str(tif)],
+    # One score even when systems are indented: Audiveris otherwise starts a new "movement"
+    # at each indented system (common on scale and exercise sheets) and exports each alone.
+    proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
+                             "-output", str(workdir), "--", str(tif)],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     done: dict[int, int] = {}  # page -> steps finished
     for line in proc.stdout:
@@ -112,6 +130,8 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     if proc.wait():
         raise RuntimeError(f"Audiveris failed (exit code {proc.returncode})")
     if not (workdir / "score.mxl").exists():
+        if any(workdir.glob("score.mvt*.mxl")):
+            raise RuntimeError("Audiveris split the score into several movements; this tool reads one")
         raise RuntimeError("Audiveris found no music in the PDF")
     return load(workdir / "score.mxl", workdir / "score.omr", pages)
 

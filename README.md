@@ -26,6 +26,10 @@ music moves `up`, `down`, or whichever is `closest` (default). Or give
 `--semitones N` (-12..12) instead. The new key is spelled with the fewest sharps
 or flats.
 
+Scale and exercise sheets work too: key names written on the page ("G Major",
+"A harmonic minor", "C Major (B♭ Concert)", "Key of B♭") are renamed to match the
+new key signatures, and each line keeps its own key.
+
 ## Practice tracks
 
 The score is played back as plain piano (`--track full|main|both`):
@@ -42,8 +46,10 @@ make more tracks at other speeds, with a player.
 
 ## Setup
 
-Linux x86_64 (tested on Ubuntu 24.04). Needs `python3` (with venv), `curl`,
-`unzip` and `pdftoppm` (`sudo apt install python3-venv curl unzip poppler-utils`).
+Linux x86_64 (tested on Ubuntu 24.04; Python 3.10 or newer). Needs `python3`
+(with venv), `curl`, `unzip` and `pdftoppm`
+(`sudo apt install python3-venv curl unzip poppler-utils`). No display is needed:
+it runs over ssh or on a server too.
 
 ```
 git clone https://github.com/Tennys0nmiles/musicPDF.git
@@ -68,6 +74,10 @@ Python venv:
    the way of the chord names.
 2. **Recognize the music** (`omr.py`). Audiveris turns the page images into
    MusicXML; its project file also gives every bar's position on the page.
+   Indented lines don't split the piece into separate "movements" (scale books
+   indent every exercise), and pages with colored or gray print (a purple title,
+   a gray instrument name) are thresholded rather than dithered, so that text
+   stays readable.
 3. **Read chord symbols** (`chords.py`). Audiveris misses most chord names with
    sharps, flats or superscripts (F♯m/C♯, B♭7♭9, Cmaj⁷), so the strip above each
    vocal line is OCR'd separately: superscripts are enlarged, each name is read
@@ -85,9 +95,16 @@ Python venv:
      (dashed lines read as text), words not in the dictionary re-read from the
      page ("mme" → "mine"), and words Audiveris missed recovered from the line;
    - "dynamics" and tuplet numbers that are really letters of nearby text dropped,
-     and text directions re-read.
+     and text directions re-read;
+   - key labels over the clef ("G Major") kept, and not read as chord symbols;
+   - title, subtitle and byline picked from the page text (not fingerings,
+     copyright lines or footers);
+   - no time signature (common on scale sheets): bars are left at their written
+     length, neither repaired nor flagged, and a "3" fingering is not a triplet.
 5. **Transpose and engrave** with MuseScore (`engrave.py`), picking the key
-   signature with the fewest sharps/flats.
+   signature with the fewest sharps/flats; key names in the text are renamed
+   (`keynames.py`). Where each line is one hand or one instrument with the others
+   silent (hands-separately exercises), empty staves are hidden.
 6. **Practice tracks** (`audio.py`): a playback copy of the score with every part
    on piano and no chord-symbol playback (optionally only the main line) is
    transposed the same way and rendered to MP3 with MuseScore's built-in sounds.
