@@ -92,6 +92,7 @@ class Book:
     texts: list[Mark] = field(default_factory=list)      # sentences other than lyrics/chord names
     dynamics: list[Mark] = field(default_factory=list)
     text: object = None   # pdftext.PdfText: the words a born-digital PDF prints, else None
+    clefless: set[tuple[int, int]] = field(default_factory=set)  # (part, measure) on a line where a staff had no clef read
 
 
 def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
@@ -233,6 +234,14 @@ def _read_book(omr: Path, book: Book):
                 staff_parts.append(staff_of.get(staff.get("id"), (0, 1)))
             if staves and stacks:
                 book.systems.append(System(sheet, staves, stacks, staff_parts))
+            # A staff with no clef read (a photo's shaded edge can take the line's start):
+            # its notes' pitches are a guess.
+            with_clef = {c.get("staff") for c in sysx.iter("clef")}
+            for staff in sysx.iter("staff"):
+                lines = staff.find("lines")
+                if (lines is not None and len(lines.findall("line")) == 5 and staff.get("id") in staff_of
+                        and staff.get("id") not in with_clef):
+                    book.clefless |= {(staff_of[staff.get("id")][0], st.measure) for st in stacks}
             for cn in sysx.iter("chord-name"):
                 b = cn.find("bounds")
                 if b is None:

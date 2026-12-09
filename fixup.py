@@ -75,13 +75,19 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):
                 unsure.add((pi, i))
-    unsure |= _dropped_heads(score, book, used) | _empty_staves(score)
+    unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | set(getattr(book, "clefless", ()))
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
-        for i, m in enumerate(part.findall("measure")):
+        measures = part.findall("measure")
+        usual = None if any(m.find("attributes/time") is not None for m in measures) else _usual_length(measures)
+        for i, m in enumerate(measures):
             expected = _measure_len(m, state)
-            if _flag(m, expected if "meter" in state else None, (pi, i) in unsure):
+            if "meter" not in state:
+                # No time signature read: bars are checked against the length most of them
+                # have (the first and last may be short).
+                expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
+            if _flag(m, expected, (pi, i) in unsure):
                 flagged.add(i + 1)
     _even_bars(score)
     return tree, sorted(flagged)
@@ -301,6 +307,24 @@ def _voices(m: ET.Element) -> dict[tuple, list[tuple[int, ET.Element]]]:
             out.setdefault(key, []).append((pos, el))
             pos += int(el.findtext("duration", "0"))
     return out
+
+
+def _usual_length(measures: list[ET.Element]) -> Fraction | None:
+    """The length, in quarters, most bars of a part have, when it has no time signature:
+    if at least 4 bars between the first and the last and 60% of them agree (a page whose
+    time signature went unread); else None (bars of free length: scales, exercises)."""
+    div, lengths = 1, []
+    for m in measures:
+        if m.find("attributes/divisions") is not None:
+            div = int(m.findtext("attributes/divisions")) or div
+        voices = _voices(m)
+        if voices:
+            lengths.append(Fraction(max(_voice_end(n) for n in voices.values()), div))
+    inner = lengths[1:-1]
+    if len(inner) < 4:
+        return None
+    best = max(set(inner), key=inner.count)
+    return best if best > 0 and inner.count(best) >= 0.6 * len(inner) else None
 
 
 def _voice_end(notes: list[tuple[int, ET.Element]]) -> int:
