@@ -626,7 +626,10 @@ def _flag(m: ET.Element, expected: int | None, unsure: bool = False) -> bool:
 
 def _clean(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)          # "ﬂy" -> "fly"
-    return re.sub(r"(?<=[A-Za-z])0(?=[A-Za-z]|\b)", "o", s)  # OCR "G00d" -> "Good"
+    s = re.sub(r"(?<=[a-z])\|(?=[a-z])", "l", s)    # "Les|ie" -> "Leslie": a thin l read as a bar
+    s = re.sub(r"(?<=[A-Z])\|(?=[A-Z])", "I", s)    # "W|LL" -> "WILL"
+    # OCR "G00d" -> "Good": zeros after a letter, within a word or ending it
+    return re.sub(r"(?<=[A-Za-z])0+(?=[A-Za-z]|\b)", lambda m: "o" * len(m.group()), s)
 
 
 def _fix_text(score: ET.Element):

@@ -615,9 +615,14 @@ class Engraver:
         # The same, column by column: what reaches up and down where (y from the top line).
         cols = lambda spans_: {k for x0, x1 in spans_ for k in range(int(x0 // SP), int(x1 // SP) + 1)}
         up, down = dict(sky_up), dict(sky_down)
-        for name, y in (("chord", m["chord_y"] - 2.3 * SP), ("above", m["above_y"] - 2.3 * SP)):
-            for k in cols(spans[name]):
-                up[k] = min(up.get(k, 0.0), y)
+        m["notes_up"] = sky_up
+        m["above_all_along"] = chords or has_8va     # text above sits over chord names / an 8va line
+        for k in cols(spans["chord"]):
+            up[k] = min(up.get(k, 0.0), m["chord_y"] - 2.3 * SP)
+        for x0, x1 in spans["above"]:
+            ya = self._above_offset(m, x0, x1) - 2.3 * SP
+            for k in cols([(x0, x1)]):
+                up[k] = min(up.get(k, 0.0), ya)
         m["notes_down"] = sky_down
         m["all_along"] = bool(nums) or has_8vb       # text below sits under lyrics / an 8vb line
         for x0, x1 in spans["below"]:
@@ -640,6 +645,17 @@ class Engraver:
             return m["below_y"]
         low = max([4 * SP] + [m["notes_down"].get(k, 4 * SP) for k in range(int(x0 // SP), int(x1 // SP) + 1)])
         return max(5.0 * SP, low + 0.8 * SP) + 2.4 * SP
+
+    def _above_offset(self, m: dict, x0: float, x1: float) -> float:
+        """Baseline of words above a staff between x0 and x1 (offset from the top line): just
+        over the notes there, unless chord names or an 8va line run all along."""
+        if m["above_all_along"]:
+            return m["above_y"]
+        high = min([0.0] + [m["notes_up"].get(k, 0.0) for k in range(int(x0 // SP), int(x1 // SP) + 1)])
+        return min(-2.0 * SP, high - 0.8 * SP)
+
+    def _above_y_at(self, s, si, x0: float, x1: float) -> float:
+        return s.y[si] + self._above_offset(self._metrics(s, si), x0, x1)
 
     def _below_y_at(self, s, si, x0: float, x1: float) -> float:
         return s.y[si] + self._below_offset(self._metrics(s, si), x0, x1)
@@ -1407,7 +1423,7 @@ class Engraver:
                 if d.kind == "words":
                     w = text_width(d.text or "", "Times-BoldItalic", 12) + SP
                     below = d.placement == "below"
-                    y = above_y if not below else self._below_y_at(s, si, x, x + max(w, 3 * SP))
+                    y = self._above_y_at(s, si, x, x + max(w, 3 * SP)) if not below else self._below_y_at(s, si, x, x + max(w, 3 * SP))
                     y = self._clear_text(s, si, below, x, x + w, y)
                     p.text(x, y, d.text, "Times-Italic" if d.italic else "Times-Roman", 10)
                 elif d.kind == "dynamics":

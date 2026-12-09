@@ -197,6 +197,9 @@ def _credits(root: ET.Element, score: Score):
         for c in root.findall("identification/creator"):
             if c.get("type") == "composer" and c.text:
                 score.composer = c.text.strip()
+    # the composer read twice, once as a subtitle: print it once, as the composer
+    if score.subtitle and score.subtitle.casefold() == score.composer.casefold():
+        score.subtitle = ""
 
 
 def _type_of(duration: Fraction) -> tuple[str, int]:
