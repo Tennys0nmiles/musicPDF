@@ -913,6 +913,8 @@ def _reread_directions(score: ET.Element, book: Book):
                 old = (w.text or "").strip()
                 if len(old) < 3:
                     continue
+                if keynames.respace(old) != old:
+                    w.text = old = keynames.respace(old)
                 marks = [t for t in book.texts if t.measure == mi and t.part == pi and t.text]
                 best = max(marks, key=lambda t: difflib.SequenceMatcher(None, t.text, old).ratio(), default=None)
                 if best is None or difflib.SequenceMatcher(None, best.text, old).ratio() < 0.6:
@@ -927,7 +929,9 @@ def _reread_directions(score: ET.Element, book: Book):
                         w.text = best.text = wider
                         best.box = (max(x - 2 * bh, 0), y, bw + 2 * bh, bh)
                         continue
-                if (len(new.split()) >= len(old.split())
+                new = keynames.respace(new)
+                same_letters = new.replace(" ", "") == old.replace(" ", "")
+                if ((len(new.split()) >= len(old.split()) or same_letters)
                         and difflib.SequenceMatcher(None, new.lower(), old.lower()).ratio() >= 0.6
                         and (keynames.is_label(new) or not keynames.is_label(old))):
                     w.text = new

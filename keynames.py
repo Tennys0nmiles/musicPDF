@@ -23,6 +23,18 @@ def is_label(text: str) -> bool:
     return bool(LABEL.match(text or "")) and len(text) <= 60
 
 
+def respace(text: str) -> str:
+    """A key label that a stray space split ("F Maj or") made whole again; other text as it is."""
+    if not text or is_label(text):
+        return text
+    parts = text.split(" ")
+    for i in range(1, min(len(parts), 4)):
+        joined = " ".join(parts[:i - 1] + [parts[i - 1] + parts[i]] + parts[i + 1:])
+        if is_label(joined):
+            return joined
+    return text
+
+
 def _acc(m: re.Match) -> str:
     a = (m.group("acc") or "").strip().lstrip("-").strip().lower()
     return {"sharp": "#", "flat": "b"}.get(a, a)
