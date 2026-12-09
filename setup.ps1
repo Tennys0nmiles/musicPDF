@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force $Dl | Out-Null
 
 # Our music reader: musicPDF-omr, our own copy of Audiveris 5.11 (AGPL-3.0), built by that
 # repository's release workflow. Changing $OmrRelease makes setup replace an older copy.
-$OmrRelease = "mp3"
+$OmrRelease = "mp5"
 $AudiverisUrl = "https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OmrRelease/Audiveris-5.11.0-windowsConsole-x86_64.msi"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip"
 $TessdataUrl = "https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata"
