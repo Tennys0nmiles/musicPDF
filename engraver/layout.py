@@ -501,11 +501,8 @@ class Engraver:
                     continue
                 pos = [self._pos(b, si, e, n) for n in e.notes]
                 hi, lo = max(pos), min(pos)
+                # (as _draw_staff_bar: two voices, the higher up; one voice, by its notes)
                 up = (voices.index(e.voice) % 2 == 0) if len(voices) > 1 and e.voice in voices else self._natural_up(pos)
-                if e.stem == "up":
-                    up = True
-                elif e.stem == "down":
-                    up = False
                 k = 0.65 if e.grace or e.cue else 1.0
                 head_top = (8 - hi) * SP / 2 - 0.6 * SP
                 head_bottom = (8 - lo) * SP / 2 + 0.6 * SP
@@ -944,9 +941,9 @@ class Engraver:
         for e in evs:
             if e.rest or not e.print_object:
                 continue
-            if multi:   # the source's own stem direction, or the higher voice up
-                stem_up[id(e)] = e.stem == "up" if e.stem in ("up", "down") else \
-                    (voices.index(e.voice) % 2 == 0 if e.voice in voices else True)
+            if multi:   # the higher voice up, the lower down (as engravers do; a source's own
+                # stems may be misread, and two voices stemmed alike share a stem line)
+                stem_up[id(e)] = voices.index(e.voice) % 2 == 0 if e.voice in voices else True
             else:
                 stem_up[id(e)] = self._natural_up([self._pos(b, si, e, n) for n in e.notes])
         for g in groups:
@@ -1189,13 +1186,33 @@ class Engraver:
         pos = 4
         if multi:
             if e.voice in voices:
-                pos = 8 if e.voice == voices[0] else 0
+                above = e.voice == voices[0]
             else:   # a voice that only rests here: above if numbered before the top voice
-                pos = 8 if (int(e.voice) if e.voice.isdigit() else 0) < (int(voices[0]) if voices[0].isdigit() else 0) else 0
+                above = (int(e.voice) if e.voice.isdigit() else 0) < (int(voices[0]) if voices[0].isdigit() else 0)
+            pos = self._rest_pos(b, si, e, g, above)
         y = self._ypos(s, si, pos)
         self._glyph(p, g, x - g.width * SP / 2, y, color=_color(e.color))
         for d in range(e.dots):
             p.ellipse(x + g.width * SP / 2 + 0.5 * SP + d * 0.55 * SP, y - 0.5 * SP, 0.2 * SP, 0.2 * SP)
+
+    def _rest_pos(self, b: int, si: int, e: Event, g: G.Glyph, above: bool) -> int:
+        """Staff position of a rest when two voices share the staff: the middle line, moved
+        up (or down) by whole spaces only as far as the other voices' notes sounding with it
+        need, so it stays in the staff where it can (where readers look for rests)."""
+        ys = [py for poly in g.polys for _, py in poly] + \
+             [cy + k * ry for cx, cy, rx, ry, *_ in g.ellipses for k in (-1, 1)]
+        top, bottom = min(ys), max(ys)              # staff spaces from the origin, y down
+        end = e.onset + e.duration
+        others = [self._pos(b, si, o, n) for _, o in self._events(b, si)
+                  if o.voice != e.voice and not o.rest and o.print_object
+                  and o.onset < end and o.onset + o.duration > e.onset for n in o.notes]
+        if not others:
+            return 4
+        if above:   # its bottom 1.5 steps over the highest note (a head reaches 1 step)
+            need = max(others) + 1.5 + 2 * bottom
+            return 4 + 2 * max(0, math.ceil((need - 4) / 2))
+        need = min(others) - 1.5 + 2 * top
+        return 4 - 2 * max(0, math.ceil((4 - need) / 2))
 
     def _draw_tuplets(self, p, s, si, b, evs, heads, stem_up):
         group = []

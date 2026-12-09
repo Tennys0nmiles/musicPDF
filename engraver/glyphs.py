@@ -149,8 +149,13 @@ CLEFS = {"G": _g_clef(), "F": _f_clef(), "C": _c_clef()}
 def _rests():
     whole = Glyph([box(0, -1.0, 1.2, -0.5)], width=1.2)     # hangs from the line above the middle
     half = Glyph([box(0, -0.5, 1.2, 0.0)], width=1.2)       # sits on the middle line
-    quarter = Glyph([brush([(0.35, -1.5, 0.08), (0.85, -0.85, 0.12), (0.45, -0.3, 0.32), (0.8, 0.25, 0.32),
-                            (0.95, 0.55, 0.1), (0.4, 0.45, 0.22), (0.5, 1.15, 0.12), (0.75, 1.45, 0.06)], 8)],
+    # the classic shape, about 1.05 x 2.8 spaces: a thin tail, a bold slab down to the left,
+    # a stroke back down to the right and a solid curl (sharp corners: separate strokes)
+    quarter = Glyph([brush([(0.36, -1.62, 0.07), (0.7, -1.2, 0.3), (0.98, -0.86, 0.42)], 4),
+                     brush([(0.98, -0.86, 0.42), (0.55, -0.56, 0.56), (0.17, -0.3, 0.42)], 4),
+                     brush([(0.17, -0.3, 0.42), (0.5, 0.1, 0.3), (0.95, 0.63, 0.08)], 4),
+                     brush([(0.58, 0.33, 0.1), (0.25, 0.28, 0.3), (0.07, 0.5, 0.34), (0.2, 0.9, 0.2),
+                            (0.37, 1.18, 0.05)], 6)],
                     width=1.1)
 
     def flagged(k):
@@ -188,7 +193,7 @@ def flag(count: int, up: bool) -> Glyph:
 
 def brace(height: float) -> Glyph:
     """The curly bracket joining a piano's two staves; height in staff spaces. Origin at
-    its middle point (the tip on the left); it reaches about 1.1-1.5 spaces to the right.
+    its middle point (the tip on the left); it reaches about 1.7-1.9 spaces to the right.
 
     Beside each staff the stroke is an arc of radius 7 spaces, however tall the brace:
     a reader tells a brace from a bracket or barline by that curve (Audiveris wants its
