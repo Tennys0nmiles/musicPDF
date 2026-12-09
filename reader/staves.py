@@ -328,7 +328,7 @@ def _barlines(ink: np.ndarray, staves: list[Staff], sy: System, space: float, th
                 if w <= max(2.0, 0.09 * space):
                     continue
                 at_end = abs(x - staves[si].x1) < 1.0 * space      # a final or end-repeat barline
-                if w > 1.7 * typical and sd > 0.08 and not at_end and not any(
+                if w > 1.4 * typical and sd > 0.08 and not at_end and not any(
                         0 < abs(x2 - x) < 1.8 * space and w2 <= 1.3 * typical for x2, w2, _ in cands[si]):
                     continue
                 keep.append((x, w))
