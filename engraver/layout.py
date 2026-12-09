@@ -19,7 +19,7 @@ PAGE_W, PAGE_H = 612.0, 792.0  # US Letter
 MARGIN = 42.0
 TEXT_FONT, LYRIC_SIZE, CHORD_SIZE = "Times-Roman", 10.5, 12.0
 RED = (204, 0, 0)
-SQUEEZE = 0.7                 # the most a line's springs are squeezed
+SQUEEZE = 0.85                # the most a line's springs are squeezed (more crowds notes: the reader loses them)
 START = 1.9                   # bar start to the first notehead's centre, staff spaces
 
 # Key signature positions: steps above the staff's bottom line, treble clef.
@@ -29,6 +29,7 @@ KEY_STEP = {True: 1.15, False: 1.05}   # sharps / flats in a key signature, spac
 CHANGE_CLEF = 0.95           # a clef changing within a line, against the line's first (smaller ones
                              # often go unread by the music reader)
 CLEF_ROOM = 3.0 * CHANGE_CLEF + 0.4   # spaces it takes
+FLAG_ROOM = 0.8              # spaces kept after a flagged note beyond its time's spring
 FLAT_POS = [4, 7, 3, 6, 2, 5, 1]
 SHARP_ORDER, FLAT_ORDER = "FCGDAEB", "BEADGCF"
 
@@ -119,6 +120,15 @@ def _space(d: Fraction) -> float:
     return max(1.7, 3.2 + 0.85 * math.log2(q))
 
 
+def _figures_width(time) -> float:
+    """Width of a time signature's wider number, staff spaces."""
+    return max(sum(G.DIGITS[c].width for c in str(n) if c in G.DIGITS) for n in time)
+
+
+def _time_room(time) -> float:
+    return 3.0 + max(0.0, _figures_width(time) - 1.8)
+
+
 class Engraver:
     def __init__(self, score: Score, hide_empty: bool = False):
         self.score = score
@@ -194,9 +204,13 @@ class Engraver:
                 continue
             if any(self._shows_accidental(b, si, e, n) for n in e.notes):
                 col.fixed_before = max(col.fixed_before, 1.25 * min(3, len([n for n in e.notes if n.accidental or True])) if len(e.notes) > 1 else 1.3)
+            flag = not e.rest and not e.beams and self._flags(e.type)
+            if flag:
+                # a flag reaches about a space right of its stem: room so it clears the next note
+                col.fixed_after = max(col.fixed_after, FLAG_ROOM)
             if e.dots:
                 # (a flag may stand in the way: the dot goes past it)
-                col.fixed_after = max(col.fixed_after, 0.45 + 0.5 * e.dots + (0.9 if self._flags(e.type) else 0))
+                col.fixed_after = max(col.fixed_after, 0.45 + 0.5 * e.dots + (0.9 if flag else 0))
             if self._has_second(e):
                 col.fixed_after = max(col.fixed_after, 1.0)
         if not onsets:
@@ -312,7 +326,7 @@ class Engraver:
     def _header_width(self, b: int, first: bool) -> float:
         w = 1.0 + 3.2 + self._key_width(self.key_at[b], None)   # (no cancelling: the line before showed it)
         if self._time_shown(b, first):
-            w += 3.0
+            w += _time_room(self.time_at[b])
         return w
 
     def _courtesy_width(self, nb: int) -> float:
@@ -321,7 +335,7 @@ class Engraver:
         if self._key_change(nb) is not None:
             w += self._key_width(self.key_at[nb], self._key_change(nb)) + 0.6
         if self._time_shown(nb, False):
-            w += 3.0
+            w += _time_room(self.time_at[nb])
         return w
 
     # ---------------------------------------------------------- accidentals
@@ -838,9 +852,14 @@ class Engraver:
             if m.time_symbol == "cut":
                 p.line(x + 1.1 * SP, y_mid - 2.4 * SP, x + 1.1 * SP, y_mid + 2.4 * SP, 0.8)
             return
-        size = 2.95 * SP
-        p.text(x + 1.1 * SP, y_mid - 0.02 * SP, str(beats), "Times-Bold", size, anchor="center")
-        p.text(x + 1.1 * SP, y_mid + 2.0 * SP - 0.02 * SP, str(unit), "Times-Bold", size, anchor="center")
+        cx = x + max(1.1, _figures_width(m.time) / 2 + 0.2) * SP
+        for text, y in ((str(beats), s.y[si] + SP), (str(unit), s.y[si] + 3 * SP)):
+            w = sum(G.DIGITS[c].width for c in text if c in G.DIGITS)
+            gx = cx - w / 2 * SP
+            for c in text:
+                if c in G.DIGITS:
+                    self._glyph(p, G.DIGITS[c], gx + G.DIGITS[c].width / 2 * SP, y)
+                    gx += G.DIGITS[c].width * SP
 
     def _draw_bar(self, p: Page, s: System, b: int, starts_line: bool):
         bl = self.bar_layouts[b]

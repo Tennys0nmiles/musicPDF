@@ -38,6 +38,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     tree = load_xml(book.mxl)
     score = tree.getroot()
     _scale_durations(score)
+    _zero_divisions(score)
     _drop_courtesy_slivers(score)
     _fix_text(score)
     _fix_credits(score)
@@ -247,6 +248,23 @@ def _append_before_barline(m: ET.Element, el: ET.Element):
 
 
 # ------------------------------------------------------------------ durations
+
+TYPE_QUARTERS = {"breve": 8, "whole": 4, "half": 2, "quarter": 1, "eighth": Fraction(1, 2), "16th": Fraction(1, 4),
+                 "32nd": Fraction(1, 8), "64th": Fraction(1, 16)}
+
+
+def _zero_divisions(score: ET.Element):
+    """Audiveris may write <divisions>0</divisions> (an unmetered line of notes, say), which
+    other programs refuse: put back the value the notes' own durations imply."""
+    for part in score.findall("part"):
+        notes = [n for n in part.iter("note") if n.findtext("type") in TYPE_QUARTERS and not n.findall("dot")
+                 and n.find("time-modification") is None and int(n.findtext("duration") or 0) > 0]
+        implied = [Fraction(int(n.findtext("duration"))) / TYPE_QUARTERS[n.findtext("type")] for n in notes]
+        div = next((int(d) for d in implied if d.denominator == 1 and d >= 1), 1)
+        for d in part.iter("divisions"):
+            if int(d.text or 0) <= 0:
+                d.text = str(div)
+
 
 def _scale_durations(score: ET.Element):
     for el in score.iter():

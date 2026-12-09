@@ -36,6 +36,12 @@ NAMES.update({id(g): f"{k}_CLEF" for k, g in G.CLEFS.items()})
 SAME = {"FERMATA": ("FERMATA", "FERMATA_BELOW"), "FERMATA_BELOW": ("FERMATA_BELOW", "FERMATA"),
         "G_CLEF": ("G_CLEF", "G_CLEF_SMALL", "G_CLEF_8VA", "G_CLEF_8VB"),
         "F_CLEF": ("F_CLEF", "F_CLEF_SMALL", "F_CLEF_8VA", "F_CLEF_8VB"), "C_CLEF": ("C_CLEF",)}
+# time-signature digits: the reader names a digit alone, or a whole common signature at once
+WORDS = ["ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"]
+WHOLE_TIMES = ("TIME_TWO_TWO", "TIME_TWO_FOUR", "TIME_THREE_FOUR", "TIME_FOUR_FOUR", "TIME_FIVE_FOUR",
+               "TIME_SIX_FOUR", "TIME_THREE_EIGHT", "TIME_SIX_EIGHT", "TIME_TWELVE_EIGHT")
+NAMES.update({id(G.DIGITS[str(i)]): f"TIME_{w}" for i, w in enumerate(WORDS)})
+SAME.update({f"TIME_{w}": (f"TIME_{w}",) + tuple(t for t in WHOLE_TIMES if w in t.split("_")[1:]) for w in WORDS})
 
 
 def _tagged(fn, name):
@@ -104,7 +110,7 @@ def match(marks, reads):
                     best = ((page, i), grade)
                     break
                 other.append(shape)
-        if best:
+        if best and reads[best[0][0]][best[0][1]][0] not in WHOLE_TIMES:   # (both digits match a whole one)
             used.add(best[0])
         res[name].append(((page, round(cx), round(cy)), best[1] if best else None, other))
     return res
