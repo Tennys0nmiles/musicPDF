@@ -6,7 +6,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-AUDIVERIS=https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0
+# Our music reader: musicPDF-omr, our own copy of Audiveris 5.11 (AGPL-3.0), built by that
+# repository's release workflow. Changing OMR_RELEASE makes setup replace an older copy.
+OMR_RELEASE=mp2
+AUDIVERIS=https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OMR_RELEASE/Audiveris-5.11.0
 UV=https://github.com/astral-sh/uv/releases/download/0.13.13
 TESSDATA_URL=https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
 
@@ -33,7 +36,7 @@ from_dmg() {  # url, destination folder
   mnt=$(mktemp -d)
   if ! hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" </dev/null >/dev/null; then
     # An image that shows a license on opening can't be opened unattended; open a plain copy.
-    # (Audiveris's license is a free-software one, AGPL-3.0.)
+    # (Its license is a free-software one, AGPL-3.0.)
     echo "   (opening a plain copy of the disk image)"
     hdiutil convert -quiet "$dmg" -format UDTO -o vendor/download/plain
     hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" vendor/download/plain.cdr </dev/null >/dev/null
@@ -50,17 +53,13 @@ edit() { perl -pi -e "$1" "$2"; }
 
 if [ "$OS" = Darwin ]; then
   AUDIVERIS_BIN=vendor/audiveris/Audiveris.app/Contents/MacOS/Audiveris
-  AUDIVERIS_CFG=vendor/audiveris/Audiveris.app/Contents/app/Audiveris.cfg
 else
   AUDIVERIS_BIN=vendor/audiveris/opt/audiveris/bin/Audiveris
-  AUDIVERIS_CFG=vendor/audiveris/opt/audiveris/lib/app/Audiveris.cfg
 fi
-if [ ! -x "$AUDIVERIS_BIN" ]; then
-  echo "== Audiveris (music recognition)"
+if [ ! -x "$AUDIVERIS_BIN" ] || [ "$(cat vendor/audiveris/RELEASE 2>/dev/null)" != "$OMR_RELEASE" ]; then
+  echo "== Music reader (musicPDF-omr $OMR_RELEASE)"
   if [ "$OS" = Darwin ]; then
     from_dmg "$AUDIVERIS-macosx-$ARCH.dmg" vendor/audiveris
-    # No Dock icon each time it reads a page.
-    edit 's/^\[JavaOptions\]$/[JavaOptions]\njava-options=-Dapple.awt.UIElement=true/' "$AUDIVERIS_CFG"
   else
     get "$AUDIVERIS-ubuntu24.04-x86_64.deb" vendor/download/audiveris.deb
     rm -rf vendor/audiveris && mkdir -p vendor/audiveris
@@ -70,14 +69,14 @@ if [ ! -x "$AUDIVERIS_BIN" ]; then
       (cd vendor/download && ar x audiveris.deb) && tar -xf vendor/download/data.tar.* -C vendor/audiveris
     fi
   fi
-  # Audiveris ships with an 8 GB Java heap; 2 GB is plenty for a song and leaves room on 16 GB machines.
-  edit 's/^java-options=-Xmx.*/java-options=-Xmx2G/' "$AUDIVERIS_CFG"
+  # (Our build has a 2 GB Java heap and no Dock icon built in.)
+  echo "$OMR_RELEASE" > vendor/audiveris/RELEASE
 fi
 
-# Audiveris reads titles and lyrics with Tesseract's English model (our own text reader,
-# ocr.py, does the rest; this goes once our own music reader replaces Audiveris).
+# The music reader reads titles and lyrics with Tesseract's English model (our own text
+# reader, ocr.py, does the rest).
 if [ ! -s vendor/tesseract/tessdata/eng.traineddata ]; then
-  echo "== English text model (for Audiveris)"
+  echo "== English text model (for the music reader)"
   mkdir -p vendor/tesseract/tessdata
   get "$TESSDATA_URL" vendor/tesseract/tessdata/eng.traineddata
 fi

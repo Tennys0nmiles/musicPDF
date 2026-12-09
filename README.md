@@ -129,8 +129,8 @@ shortcuts) and make a Python environment:
 
 | Tool | Used for | License |
 | --- | --- | --- |
-| [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
-| [Tesseract](https://github.com/tesseract-ocr/tesseract)'s English model | used by Audiveris for titles and lyrics | Apache-2.0 |
+| [musicPDF-omr](https://github.com/Tennys0nmiles/musicPDF-omr): our own copy of [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract)'s English model | used by the music reader for titles and lyrics | Apache-2.0 |
 | [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
 
 To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
@@ -138,6 +138,18 @@ To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
 back (every note must come back right), transposes it, makes a practice track and the
 before/after check. GitHub Actions runs it after every change on fresh Windows, macOS
 and Ubuntu machines, installing from scratch with the setup scripts.
+
+### Our own music reader
+
+[musicPDF-omr](https://github.com/Tennys0nmiles/musicPDF-omr) is our copy (fork) of
+Audiveris, the open-source music recognition program by Hervé Bitteur and its
+contributors. We build its installers ourselves and change it as musicPDF needs; every
+change is listed, with its date, in that repository's `CHANGES-musicPDF.md`. Like
+Audiveris it is free software under the AGPL-3.0, with all its source public. (The
+code still calls it "Audiveris" in places, as do its program files.)
+
+`reader/` is the start of a music reader written from scratch in Python: so far it finds
+staves, systems, barlines and measures (`tests/reader.py`). It isn't used for reading yet.
 
 ### Our own text reader
 

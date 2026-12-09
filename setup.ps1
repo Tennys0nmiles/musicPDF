@@ -14,7 +14,10 @@ $Vendor = Join-Path $Root "vendor"
 $Dl = Join-Path $Vendor "download"
 New-Item -ItemType Directory -Force $Dl | Out-Null
 
-$AudiverisUrl = "https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0-windowsConsole-x86_64.msi"
+# Our music reader: musicPDF-omr, our own copy of Audiveris 5.11 (AGPL-3.0), built by that
+# repository's release workflow. Changing $OmrRelease makes setup replace an older copy.
+$OmrRelease = "mp2"
+$AudiverisUrl = "https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OmrRelease/Audiveris-5.11.0-windowsConsole-x86_64.msi"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip"
 $TessdataUrl = "https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata"
 
@@ -36,8 +39,10 @@ function Expand-Msi([string]$Msi, [string]$Dest) {
 }
 
 $Audiveris = Join-Path $Vendor "audiveris"
-if (-not (Get-ChildItem $Audiveris -Filter "Audiveris*.exe" -ErrorAction SilentlyContinue)) {
-    Write-Host "== Audiveris (music recognition)"
+$OmrMarker = Join-Path $Audiveris "RELEASE"
+$installed = if (Test-Path $OmrMarker) { (Get-Content $OmrMarker -Raw).Trim() } else { "" }
+if (-not (Get-ChildItem $Audiveris -Filter "Audiveris*.exe" -ErrorAction SilentlyContinue) -or $installed -ne $OmrRelease) {
+    Write-Host "== Music reader (musicPDF-omr $OmrRelease)"
     $msi = Join-Path $Dl "audiveris.msi"
     Get-File $AudiverisUrl $msi
     $x = Join-Path $Dl "audiveris-msi"
@@ -46,23 +51,21 @@ if (-not (Get-ChildItem $Audiveris -Filter "Audiveris*.exe" -ErrorAction Silentl
     if (-not $exe) { throw "Audiveris.exe not found in the installer" }
     if (Test-Path $Audiveris) { Remove-Item -Recurse -Force $Audiveris }
     Move-Item $exe.DirectoryName $Audiveris
-    # Audiveris ships with an 8 GB Java heap; 2 GB is plenty for a song and leaves room on 8-16 GB machines.
-    Get-ChildItem $Audiveris -Recurse -Filter "*.cfg" | ForEach-Object {
-        (Get-Content $_.FullName) -replace '^java-options=-Xmx.*', 'java-options=-Xmx2G' | Set-Content $_.FullName
-    }
+    # (Our build has a 2 GB Java heap built in.)
+    Set-Content -Path $OmrMarker -Value $OmrRelease
 }
 
-# Audiveris reads titles and lyrics with Tesseract's English model (our own text reader,
-# ocr.py, does the rest; this goes once our own music reader replaces Audiveris).
+# The music reader reads titles and lyrics with Tesseract's English model (our own text
+# reader, ocr.py, does the rest).
 $Tesseract = Join-Path $Vendor "tesseract"
 $file = Join-Path $Tesseract "tessdata\eng.traineddata"
 if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
-    Write-Host "== English text model (for Audiveris)"
+    Write-Host "== English text model (for the music reader)"
     New-Item -ItemType Directory -Force (Join-Path $Tesseract "tessdata") | Out-Null
     Get-File $TessdataUrl $file
 }
 
-# Audiveris reads titles and lyrics with the same model, from its own config folder.
+# The music reader looks for that model in its own config folder.
 $AudiverisTessdata = Join-Path $env:APPDATA "AudiverisLtd\audiveris\tessdata"
 if (-not (Test-Path (Join-Path $AudiverisTessdata "eng.traineddata"))) {
     New-Item -ItemType Directory -Force $AudiverisTessdata | Out-Null

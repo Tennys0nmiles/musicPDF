@@ -188,13 +188,27 @@ def flag(count: int, up: bool) -> Glyph:
 
 def brace(height: float) -> Glyph:
     """The curly bracket joining a piano's two staves; height in staff spaces. Origin at
-    its middle point (the tip on the left); it reaches about 1.1 spaces to the right."""
+    its middle point (the tip on the left); it reaches about 1.1-1.5 spaces to the right.
+
+    Beside each staff the stroke is an arc of radius 7 spaces, however tall the brace:
+    a reader tells a brace from a bracket or barline by that curve (Audiveris wants its
+    radius under 25 spaces), and a fixed-width brace grows straighter as the gap between
+    the staves grows."""
     h = height / 2
-    # thick beside each staff (the outer 4 spaces), tapering to the point in the middle
-    upper = brush([(1.25, -h, 0.08), (0.8, -h + 0.5, 0.4), (0.6, -h + 1.6, 0.78), (0.58, -h + 3.6, 0.9),
-                   (0.52, -0.42 * h, 0.75), (0.32, -0.15 * h, 0.5), (0.0, 0.0, 0.26), (0.0, 0.03 * h, 0.24)], 12)
+    R, x_body = 7.0, 0.5
+    y_body = min(-h + 4.2, -0.35 * h)            # where the arc meets the body: by the staff's inner line
+
+    def arc(y):
+        return x_body + R - math.sqrt(R * R - (y - y_body) ** 2)
+
+    pts = [(arc(-h), -h, 0.08), (arc(-h + 0.5), -h + 0.5, 0.4), (arc(-h + 1.25), -h + 1.25, 0.7),
+           (arc(-h + 2.0), -h + 2.0, 0.85), (arc(-h + 3.0), -h + 3.0, 0.9)]
+    if -h + 4.0 < y_body - 0.3:
+        pts.append((arc(-h + 4.0), -h + 4.0, 0.9))
+    pts += [(x_body, y_body, 0.85), (0.32, -0.15 * h, 0.5), (0.0, 0.0, 0.26), (0.0, 0.03 * h, 0.24)]
+    upper = brush(pts, 12)
     lower = [(x, -y) for x, y in upper]
-    return Glyph([upper, lower], width=1.4)
+    return Glyph([upper, lower], width=arc(-h) + 0.15)
 
 
 def augmentation_dot() -> Glyph:
