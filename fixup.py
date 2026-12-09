@@ -74,6 +74,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):
                 unsure.add((pi, i))
+    unsure |= _dropped_heads(score, book, used) | _empty_staves(score)
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -624,6 +625,39 @@ def _unsure_measures(book: Book, explained: set[int]) -> set[tuple[int, int]]:
         s[0] += 1
         s[1] += hd.grade < LOW_GRADE
     return {k for k, (n, low) in stats.items() if low >= 2 and low >= 0.3 * n}
+
+
+def _dropped_heads(score: ET.Element, book: Book, explained: set[int]) -> set[tuple[int, int]]:
+    """(part, measure) pairs where Audiveris saw more noteheads than it wrote notes: notes
+    it found no time for and left out, though the bar may still add up (a beam lost, so
+    two eighths became quarters and filled the room of the notes dropped after them)."""
+    heads: dict[tuple[int, int], int] = {}
+    for hd in book.heads:
+        if id(hd) not in explained:
+            heads[(hd.part, hd.measure)] = heads.get((hd.part, hd.measure), 0) + 1
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        for i, m in enumerate(part.findall("measure")):
+            notes = sum(1 for n in m.iter("note") if n.find("rest") is None)
+            if heads.get((pi, i), 0) > notes:
+                out.add((pi, i))
+    return out
+
+
+def _empty_staves(score: ET.Element) -> set[tuple[int, int]]:
+    """(part, measure) pairs where a staff has neither a note nor a rest. Printed music
+    never leaves a bar bare (an empty one gets a rest), so the reader missed what was
+    there: on MuseScore pages, whole notes it did not know."""
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        staves = 1
+        for i, m in enumerate(part.findall("measure")):
+            if m.find("attributes/staves") is not None:
+                staves = int(m.findtext("attributes/staves"))
+            have = {int(n.findtext("staff") or 1) for n in m.iter("note")}
+            if any(st not in have for st in range(1, staves + 1)):
+                out.add((pi, i))
+    return out
 
 
 # ------------------------------------------------------------------ flagging

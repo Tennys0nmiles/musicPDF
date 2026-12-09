@@ -15,6 +15,11 @@ from clean import erase_fretboards
 AUDIVERIS = tools.AUDIVERIS
 DPI = 300
 SWITCHES = "org.audiveris.omr.sheet.ProcessingSwitches"
+MUSIC_FONT = "org.audiveris.omr.ui.symbol.MusicFont.defaultMusicFamily"
+# Music fonts the reader has shapes for, besides its default (Bravura), by the name a PDF
+# gives them. MuseScore prints in Leland, whose whole notes are narrower against its
+# black noteheads than Bravura's: read with Bravura's shapes, every whole note was missed.
+FONT_FAMILIES = {"Leland": "Leland", "FinaleJazz": "FinaleJazz"}
 STEPS = 20  # Audiveris logs 20 steps per page (LOAD ... PAGE)
 STEP_LINE = re.compile(r"\[\w+#(\d+)\]\s+StepMonitoring\b.*\|\s*([A-Z_]+)\s*$")
 
@@ -115,6 +120,31 @@ def _binarize(gray: np.ndarray) -> Image.Image:
     return Image.fromarray(np.where(gray < threshold, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
 
 
+def music_font(pdf: Path) -> str | None:
+    """The reader's name for the music font the PDF's notes are printed in, if it has
+    shapes for that font (other than its default). A scan or photo names no font."""
+    import ctypes
+    import pypdfium2
+    import pypdfium2.raw as raw
+    seen: dict[str, int] = {}
+    try:
+        doc = pypdfium2.PdfDocument(str(pdf))
+        for page in list(doc)[:3]:
+            for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT]):
+                font = raw.FPDFTextObj_GetFont(obj.raw)
+                n = raw.FPDFFont_GetBaseFontName(font, None, 0)
+                buf = ctypes.create_string_buffer(n)
+                raw.FPDFFont_GetBaseFontName(font, buf, n)
+                name = buf.value.decode("latin-1").split("+")[-1]
+                for key in FONT_FAMILIES:
+                    if name.replace(" ", "").startswith(key):
+                        seen[key] = seen.get(key, 0) + 1
+        doc.close()
+    except Exception:   # an odd PDF: read it with the default shapes
+        return None
+    return FONT_FAMILIES[max(seen, key=seen.get)] if seen else None
+
+
 def run(pdf: Path, workdir: Path, progress=None) -> Book:
     """`progress(fraction, message)` is called as Audiveris works through the pages."""
     pages = [erase_fretboards(g, DPI)[0] for g in rasterize(pdf, workdir)]
@@ -123,7 +153,9 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     imgs[0].save(tif, save_all=True, append_images=imgs[1:], compression="group4", dpi=(DPI, DPI))
     # One score even when systems are indented: Audiveris otherwise starts a new "movement"
     # at each indented system (common on scale and exercise sheets) and exports each alone.
+    font = music_font(pdf)
     proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
+                             *(["-constant", f"{MUSIC_FONT}={font}"] if font else []),
                              "-output", str(workdir), "--", str(tif)],
                             # Its text OCR (titles, lyrics) reads the bundled English model.
                             env=dict(os.environ, TESSDATA_PREFIX=str(tools.TESSDATA / "tessdata")),
@@ -175,6 +207,11 @@ def _read_book(omr: Path, book: Book):
                 stacks.append(Stack(offset + int(st.get("id")) - 1, left, int(st.get("right")), slots))
             staff_of = {}  # Audiveris staff id -> (part index, staff number in part)
             for pi, part in enumerate(sysx.findall("part")):
+                # A system's part names the score's part it belongs to (id 1 = the first):
+                # a system may leave parts out (a hidden empty staff), or hold them in
+                # another order, so its own order is not the score's.
+                pid = part.get("id", "")
+                pi = int(pid) - 1 if pid.isdigit() and int(pid) > 0 else pi
                 for si, staff in enumerate(part.findall("staff"), 1):
                     staff_of[staff.get("id")] = (pi, si)
             staves, staff_parts = [], []
