@@ -356,8 +356,9 @@ def _note(el: ET.Element, divisions: int, t: Fraction, last_onset: Fraction, las
                 ev.slur_start.append((s.get("number", "1"), s.get("placement", "")))
             elif s.get("type") == "stop":
                 ev.slur_stop.append(s.get("number", "1"))
-        if n.find("fermata") is not None:
-            ev.articulations.append("fermata")
+        f = n.find("fermata")
+        if f is not None:
+            ev.articulations.append("fermata-below" if f.get("type") == "inverted" else "fermata")
         for a in n.findall("articulations"):
             for x in a:
                 ev.articulations.append(x.tag)

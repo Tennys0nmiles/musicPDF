@@ -133,6 +133,10 @@ shortcuts) and make a Python environment:
 | [Tesseract](https://github.com/tesseract-ocr/tesseract)'s English model | used by the music reader for titles and lyrics | Apache-2.0 |
 | [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
 
+One data file comes with the code: `words.txt.gz`, the [SCOWL](http://wordlist.aspell.net/)
+American English word list (by Kevin Atkinson, permissive license in `WORDS-LICENSE.txt`),
+used to correct words read from the page the same way on every system.
+
 To check an installation: `.venv/bin/python tests/smoke.py` (Windows:
 `.venv\Scripts\python.exe tests\smoke.py`) engraves a small test sheet, reads it
 back (every note must come back right), transposes it, makes a practice track and the
@@ -234,6 +238,9 @@ on the web page, `--audit` on the command line) separates them:
 `tests/samples.py` runs a batch of sheets and writes an index of their check pages;
 with `--roundtrip SCORE.musicxml` it also measures the reading itself, by engraving
 a score, reading the PDF back, and comparing note by note with the original.
+`dev/symbols.py SCORE.musicxml ...` goes a level deeper: for each kind of symbol our
+engraver draws (rests, accidentals, clefs, noteheads...) it reports how many the reader
+found and how sure it was of them; the engraver's symbols are shaped with it.
 
 ## Accuracy
 

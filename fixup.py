@@ -10,7 +10,7 @@
 - flag measures whose voices still don't add up, or whose notes Audiveris was
   unsure of (colored red, reported back)
 """
-import difflib, re, unicodedata, zipfile
+import difflib, itertools, re, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
@@ -38,6 +38,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     tree = load_xml(book.mxl)
     score = tree.getroot()
     _scale_durations(score)
+    _drop_courtesy_slivers(score)
     _fix_text(score)
     _fix_credits(score)
     _fix_part_names(score)
@@ -64,6 +65,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 _drop_tuplets(m)
                 continue
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
+            _chain_voices(m, expected)
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used)
@@ -80,6 +82,72 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 flagged.add(i + 1)
     _even_bars(score)
     return tree, sorted(flagged)
+
+
+def _chain_voices(m: ET.Element, expected: int) -> bool:
+    """One line of notes that the reader split into pieces (voices) and timed against the
+    other hand: when it lost a dot there, the pieces come out overlapping or apart by a
+    note or two. Where some of a staff's voices, each without gaps, add up to exactly one
+    bar and each starts within an eighth of the bar of where the one before ends, play
+    them one after another as one voice. True if anything moved."""
+    t, info = 0, {}
+    for el in m:
+        if el.tag in ("backup", "forward"):
+            d = int(el.findtext("duration") or 0)
+            t += -d if el.tag == "backup" else d
+        elif el.tag == "note" and el.find("grace") is None:
+            key = (el.findtext("staff", "1"), el.findtext("voice", "1"))
+            v = info.get(key)
+            if el.find("chord") is not None:
+                if v is not None:
+                    v["last"] = el
+                continue
+            d = int(el.findtext("duration") or 0)
+            if v is None:
+                v = info[key] = {"start": t, "end": t, "len": 0, "first": el, "last": el, "gaps": False}
+            elif t != v["end"]:
+                v["gaps"] = True
+            v["end"], v["len"], v["last"] = t + d, v["len"] + d, el
+            t += d
+    moved = False
+    for staff in sorted({k[0] for k in info}):
+        keys = [k for k in info if k[0] == staff and not info[k]["gaps"]]
+        plan = None
+        for r in range(len(keys), 1, -1):
+            for combo in itertools.combinations(keys, r):
+                order = sorted(combo, key=lambda k: info[k]["start"])
+                if sum(info[k]["len"] for k in order) != expected:
+                    continue
+                cum, shifts = 0, []
+                for k in order:
+                    if abs(cum - info[k]["start"]) > expected / 8:
+                        break
+                    shifts.append(cum - info[k]["start"])
+                    cum += info[k]["len"]
+                else:
+                    if any(shifts):
+                        plan = (order, shifts)
+                        break
+            if plan:
+                break
+        if not plan:
+            continue
+        order, shifts = plan
+        for k, sh in zip(order, shifts):
+            if sh:
+                before, after = ET.Element("forward" if sh > 0 else "backup"), ET.Element("backup" if sh > 0 else "forward")
+                for e in (before, after):
+                    ET.SubElement(e, "duration").text = str(abs(sh))
+                kids = list(m)
+                m.insert(kids.index(info[k]["first"]), before)
+                kids = list(m)
+                m.insert(kids.index(info[k]["last"]) + 1, after)
+            if k != order[0]:
+                for el in m:
+                    if el.tag == "note" and (el.findtext("staff", "1"), el.findtext("voice", "1")) == k:
+                        el.find("voice").text = order[0][1]
+        moved = True
+    return moved
 
 
 def _pack_voices(m: ET.Element) -> bool:
@@ -377,20 +445,32 @@ def _repair_rhythm(m: ET.Element, expected: int):
         if total != expected:
             # A lost or extra augmentation dot (dot = +half the note's value).
             diff = expected - total
+            undotted = [n for _, n in notes if not n.findall("dot") and n.find("time-modification") is None]
             if diff > 0:
-                cands = [n for _, n in notes if not n.findall("dot") and n.find("time-modification") is None
-                         and int(n.findtext("duration")) == 2 * diff]
+                cands = [n for n in undotted if int(n.findtext("duration")) == 2 * diff]
+                if len(cands) != 1:
+                    # several dots lost alike (a figure repeated in the bar): every undotted
+                    # note (not rest) of one length, all dotted, fill the bar, and no other
+                    # length does
+                    played = [n for n in undotted if n.find("rest") is None]
+                    fits = [[n for n in played if int(n.findtext("duration")) == d]
+                            for d in sorted({int(n.findtext("duration")) for n in played})]
+                    fits = [g for g in fits if len(g) > 1 and len(g) * int(g[0].findtext("duration")) == 2 * diff]
+                    cands = fits[0] if len(fits) == 1 else []
             else:
                 cands = [n for _, n in notes if len(n.findall("dot")) == 1
                          and int(n.findtext("duration")) == -3 * diff]
-            if len(cands) == 1:
-                for c in _chord_of(m, cands[0]):
-                    d = c.find("duration")
-                    d.text = str(int(d.text) + diff)
-                    if diff > 0:
-                        _insert_after(c, ET.Element("dot"), ("type", "dot"))
-                    else:
-                        c.remove(c.find("dot"))
+                cands = cands if len(cands) == 1 else []
+            if cands:
+                for cand in cands:
+                    for c in _chord_of(m, cand):
+                        d = c.find("duration")
+                        gain = int(d.text) // 2 if diff > 0 else diff
+                        d.text = str(int(d.text) + gain)
+                        if diff > 0:
+                            _insert_after(c, ET.Element("dot"), ("type", "dot"))
+                        else:
+                            c.remove(c.find("dot"))
                 _grow_backup_after(m, last, diff)
 
 
@@ -680,6 +760,72 @@ def _drop_footer_lyrics(score: ET.Element, book: Book):
 
 def _rests_only(m: ET.Element) -> bool:
     return all(n.find("rest") is not None for n in m.iter("note"))
+
+
+SLIVER = 60          # tenths of a staff space: narrower than any bar of music
+COURTESY = 160       # ... or than a courtesy key change of up to seven sharps or flats
+
+
+def _drop_courtesy_slivers(score: ET.Element):
+    """A courtesy key or time signature printed after a line's last barline is read as a
+    bar of its own: a sliver at the end of the line, with only a rest Audiveris put in to
+    fill it, or accidentals misread as a chord. Drop it (in every part), moving any
+    key/time/clef it carries to the next bar."""
+    parts = [p.findall("measure") for p in score.findall("part")]
+    if not parts:
+        return
+    n = min(len(ms) for ms in parts)
+    lengths = []                       # per part, each bar's length by the time signature
+    for ms in parts:
+        state = {"div": 1, "time": Fraction(4, 4)}
+        lengths.append([_measure_len(m, state) for m in ms])
+
+    def stray(pi: int, m: ET.Element) -> bool:
+        """Nothing, or a single chord too short to fill the bar: a courtesy key's
+        accidentals read as notes (a natural's box as a hollow head, its side as a stem)."""
+        notes = [x for x in m.findall("note") if x.find("grace") is None]
+        if not notes:
+            return True
+        firsts = [x for x in notes if x.find("chord") is None]
+        return (len(firsts) == 1 and firsts[0].find("rest") is None
+                and int(firsts[0].findtext("duration") or 0) < lengths[pi][list(parts[pi]).index(m)])
+
+    drop = []
+    for i in range(1, n):
+        ms = [p[i] for p in parts]
+        widths = [float(m.get("width", "inf")) for m in ms]
+        last_of_line = i + 1 == n or any(pr.get("new-system") == "yes" or pr.get("new-page") == "yes"
+                                         for pr in parts[0][i + 1].findall("print"))
+        # (wider when the next bar changes key or time and the sliver holds nothing, or one
+        # stray chord that does not fill it: the courtesy signature fills it; a real bar of
+        # rest has its rest, a real last chord its full length)
+        changes = i + 1 < n and any(a.find("key") is not None or a.find("time") is not None
+                                    for p in parts for a in p[i + 1].findall("attributes"))
+        empty = all(stray(pi, m) for pi, m in enumerate(ms))
+        if last_of_line and (max(widths) < SLIVER and all(_rests_only(m) for m in ms)
+                             or max(widths) < COURTESY and changes and empty):
+            drop.append(i)
+    for i in reversed(drop):
+        for part, ms in zip(score.findall("part"), parts):
+            m = ms[i]
+            nxt = ms[i + 1] if i + 1 < len(ms) else None
+            carried = m.find("attributes")
+            if nxt is not None and carried is not None:
+                keep = [c for c in carried if c.tag in ("key", "time", "clef")]
+                if keep:
+                    attrs = nxt.find("attributes")
+                    if attrs is None:
+                        attrs = ET.Element("attributes")
+                        nxt.insert(next((k for k, c in enumerate(nxt) if c.tag != "print"), len(nxt)), attrs)
+                    for c in keep:
+                        if attrs.find(c.tag) is None:
+                            attrs.append(c)
+            part.remove(m)
+    if drop:
+        for ms in (p.findall("measure") for p in score.findall("part")):
+            for k, m in enumerate(ms, 1):
+                if (m.get("number") or "").isdigit():
+                    m.set("number", str(k))
 
 
 def _text_to_played_part(score: ET.Element):

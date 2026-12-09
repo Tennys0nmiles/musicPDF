@@ -33,9 +33,10 @@ DASHED_WORDS = re.compile(r"rit|rall|accel|cresc|dim|decresc|poco|molto|smorz|mo
                           re.I)
 
 
-def _label(page: np.ndarray, start: int, cy: int, il: float) -> str | None:
+def _label(page: np.ndarray, start: int, cy: int, il: float) -> tuple[str, int] | None:
     """The label just left of a dashed line's first dash, as text (possibly garbled:
-    italic "8va"/"(8)" OCR poorly), or None when there is no label-sized mark there."""
+    italic "8va"/"(8)" OCR poorly) and its left edge, or None when there is no
+    label-sized mark there."""
     # (The line may run level with the label's middle, "(8)- - -", or its top: MuseScore's
     # tall "8" hangs below the line.)
     x0, y0, x1, y1 = int(start - 3.5 * il), int(cy - 2.2 * il), int(start), int(cy + 2.4 * il)
@@ -52,10 +53,10 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> str | None:
         return None
     ya = min(objs[i - 1][0].start for i in keep); yb = max(objs[i - 1][0].stop for i in keep)
     xa = min(objs[i - 1][1].start for i in keep); xb = max(objs[i - 1][1].stop for i in keep)
-    if not (0.8 * il <= yb - ya <= 2.5 * il and il <= xb - xa <= 4 * il) or region.shape[1] - xb > 0.8 * il:
+    if not (0.8 * il <= yb - ya <= 2.5 * il and il <= xb - xa <= 4 * il) or region.shape[1] - xb > 1.3 * il:
         return None  # not a label-sized mark right at the line's start
     crop = np.isin(lab[ya:yb, xa:xb], keep)
-    return ocr.read_text(np.pad(crop, 8), allowed="0123456789vabm()").replace(" ", "")
+    return ocr.read_text(np.pad(crop, 8), allowed="0123456789vabm()").replace(" ", ""), max(x0, 0) + xa
 
 
 def find(book: Book) -> list[Ottava]:
@@ -96,13 +97,16 @@ def find(book: Book) -> list[Ottava]:
                 used.update(chain)
                 cy = int(y0 + y)
                 start, end = dashes[chain[0]][1], dashes[chain[-1]][2]
-                label = _label(page, int(start), cy, il)
-                if label is None or DASHED_WORDS.search(label):
+                found_label = _label(page, int(start), cy, il)
+                if found_label is None or DASHED_WORDS.search(found_label[0]):
                     continue
+                label, left = found_label
                 # A hook: ink going straight down from the line's end.
                 hook = page[cy:int(cy + 1.2 * il), max(int(end - 0.2 * il), 0):int(end + 0.4 * il)] < 128
                 hooked = hook.size > 0 and hook.any(1).sum() > 0.6 * il
-                found.append(Ottava(si, k, int(start - 2 * il), min(int(end), right_edge),
+                # (the line covers the notes from the label's left edge: the label is
+                # printed over the first of them)
+                found.append(Ottava(si, k, int(min(start - 2 * il, left - 0.5 * il)), min(int(end), right_edge),
                                     15 if re.search(r"15|ma", label) else 8, hooked or end < right_edge - 1.5 * il))
     return found
 

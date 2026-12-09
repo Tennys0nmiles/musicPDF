@@ -155,7 +155,12 @@ def _marks(ink: np.ndarray) -> list[_Mark]:
         prev = out[-1] if out else None
         if prev is not None:
             ov = min(prev.x1, m.x1) - max(prev.x0, m.x0)
-            if ov > 0.5 * min(prev.x1 - prev.x0, m.x1 - m.x0):
+            # (an italic i's dot sits up and to the right of its slanted stem: a small mark
+            # wholly above a taller one, overlapping it at all, is its dot or accent)
+            small, big = (m, prev) if m.y1 - m.y0 < prev.y1 - prev.y0 else (prev, m)
+            dot = ov > 0 and small.y1 <= big.y0 + 1 and small.y1 - small.y0 <= 0.35 * (big.y1 - big.y0) \
+                and small.x1 - small.x0 <= 0.6 * (big.y1 - big.y0)
+            if ov > 0.5 * min(prev.x1 - prev.x0, m.x1 - m.x0) or dot:
                 x0, x1, y0, y1 = min(prev.x0, m.x0), max(prev.x1, m.x1), min(prev.y0, m.y0), max(prev.y1, m.y1)
                 mask = np.zeros((y1 - y0, x1 - x0), bool)
                 for q in (prev, m):

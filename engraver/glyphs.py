@@ -67,9 +67,11 @@ def para(x0, y0, x1, y1, h):
 
 HEAD_W = 1.18  # width of a black notehead
 
-BLACK = Glyph(ellipses=[(0, 0, 0.59, 0.41, 22, None)], width=HEAD_W)
-HALF = Glyph(ellipses=[(0, 0, 0.6, 0.42, 22, (0.47, 0.2, 30))], width=1.2)
-WHOLE = Glyph(ellipses=[(0, 0, 0.8, 0.48, 0, (0.36, 0.27, -55))], width=1.6)
+BLACK = Glyph(ellipses=[(0, 0, 0.6, 0.47, 20, None)], width=HEAD_W)          # about 1.17 x 0.97 spaces
+HALF = Glyph(ellipses=[(0, 0, 0.6, 0.47, 20, (0.48, 0.22, 30))], width=1.2)
+# a wide oval with an upright hole, leaving the sides heavy and the top and bottom thin
+# (proportions tuned against the music reader)
+WHOLE = Glyph(ellipses=[(0, 0, 0.9, 0.55, 0, (0.4, 0.36, 90))], width=1.8)
 BREVE = WHOLE
 
 
@@ -113,16 +115,20 @@ ACCIDENTALS = {1: _sharp(), -1: _flat(), 0: _natural(), 2: _double_sharp(), -2: 
 # ------------------------------------------------------------------ clefs (origin: left edge, on the clef's line)
 
 def _g_clef():
-    # Two strokes (a stroke crossing itself would leave pinholes): the spine from the
-    # bottom hook up to the top, and the loop from the top down into the bowl's spiral.
-    pts = [(0.95, 2.25, 0.16), (1.45, 2.75, 0.16), (1.85, 2.3, 0.16), (1.7, 1.0, 0.14),
-           (1.5, -0.6, 0.14), (1.45, -2.0, 0.16), (1.65, -3.0, 0.22), (1.85, -3.9, 0.2),
-           (1.6, -4.5, 0.12), (1.05, -4.0, 0.16), (0.75, -3.1, 0.3), (0.45, -2.1, 0.42),
-           (0.12, -0.9, 0.4), (0.2, 0.3, 0.32), (0.8, 0.98, 0.22), (1.65, 1.02, 0.24),
-           (2.3, 0.35, 0.32), (2.2, -0.5, 0.24), (1.55, -0.85, 0.14), (0.95, -0.45, 0.1),
-           (0.9, 0.1, 0.08)]
-    ball = (0.95, 2.05, 0.38, 0.38, 0, None)
-    return Glyph([brush(pts[:9], 12), brush(pts[7:], 12)], [ball], width=2.6)
+    # The usual proportions: a round body circling the G line, a heavy diagonal rising
+    # from its left side into a narrow top loop, and a thin spine from the top down
+    # through the body to a hook and a small ball below the staff. (Tuned against the
+    # music reader: a bigger ball, or the spine further right, reads as a worse clef.)
+    # Two strokes (a stroke crossing itself would leave pinholes): body and diagonal up
+    # to the top, then the spine.
+    body = [(1.45, 0.42, 0.14), (1.08, 0.08, 0.2), (1.15, -0.55, 0.22), (1.75, -0.92, 0.22),
+            (2.42, -0.58, 0.3), (2.6, 0.05, 0.36), (2.25, 0.78, 0.3), (1.5, 1.05, 0.24),
+            (0.72, 0.85, 0.3), (0.22, 0.1, 0.42), (0.45, -0.85, 0.46), (1.2, -1.8, 0.44),
+            (1.85, -2.72, 0.34), (2.07, -3.55, 0.25), (1.62, -4.62, 0.1), (1.1, -3.8, 0.17)]
+    spine = [(1.62, -4.62, 0.1), (1.1, -3.8, 0.17), (1.0, -2.6, 0.16), (1.25, -1.0, 0.14),
+             (1.6, 0.6, 0.14), (1.86, 1.8, 0.15), (1.75, 2.38, 0.17), (1.3, 2.58, 0.18), (0.78, 2.2, 0.16)]
+    ball = (0.82, 1.8, 0.3, 0.3, 0, None)
+    return Glyph([brush(body, 10), brush(spine, 10)], [ball], width=2.8)
 
 
 def _f_clef():
@@ -149,24 +155,30 @@ CLEFS = {"G": _g_clef(), "F": _f_clef(), "C": _c_clef()}
 def _rests():
     whole = Glyph([box(0, -1.0, 1.2, -0.5)], width=1.2)     # hangs from the line above the middle
     half = Glyph([box(0, -0.5, 1.2, 0.0)], width=1.2)       # sits on the middle line
-    # the classic shape, about 1.05 x 2.8 spaces: a thin tail, a bold slab down to the left,
-    # a stroke back down to the right and a solid curl (sharp corners: separate strokes)
-    quarter = Glyph([brush([(0.36, -1.62, 0.07), (0.7, -1.2, 0.3), (0.98, -0.86, 0.42)], 4),
-                     brush([(0.98, -0.86, 0.42), (0.55, -0.56, 0.56), (0.17, -0.3, 0.42)], 4),
-                     brush([(0.17, -0.3, 0.42), (0.5, 0.1, 0.3), (0.95, 0.63, 0.08)], 4),
-                     brush([(0.58, 0.33, 0.1), (0.25, 0.28, 0.3), (0.07, 0.5, 0.34), (0.2, 0.9, 0.2),
-                            (0.37, 1.18, 0.05)], 6)],
-                    width=1.1)
+    # the classic shape, about 1.0 x 2.8 spaces: a thin tail swelling into a rounded
+    # shoulder, a bold wedge down to a point at the left, a stroke back down to the right
+    # and a curl below it (the point is a separate stroke, to keep it sharp)
+    quarter = Glyph([brush([(0.36, -1.58, 0.06), (0.6, -1.25, 0.2), (0.82, -0.98, 0.32), (0.86, -0.74, 0.38),
+                            (0.6, -0.52, 0.46), (0.3, -0.38, 0.34), (0.08, -0.3, 0.1)], 6),
+                     brush([(0.1, -0.32, 0.12), (0.3, -0.05, 0.3), (0.62, 0.3, 0.32), (0.9, 0.62, 0.1)], 5),
+                     brush([(0.78, 0.5, 0.12), (0.45, 0.3, 0.26), (0.15, 0.4, 0.34), (0.12, 0.78, 0.26),
+                            (0.36, 1.22, 0.05)], 6)],
+                    width=1.0)
 
     def flagged(k):
+        # k hooks, each a round dot joined by a curved stroke to a slanting stem
+        # (the stem drifts a quarter space left for every space down)
         polys, ells = [], []
         for j in range(k):
-            y = -0.5 + j * 1.0
-            polys.append(brush([(0.3 + 0.0, y + 0.15, 0.08), (0.7, y + 0.25, 0.12), (1.05, y - 0.05, 0.1)], 6))
-            ells.append((0.32 - 0.25 * j, y - 0.05, 0.26, 0.24, 0, None))
-        stem_top, stem_bot = -0.55, 0.6 + (k - 1) * 1.0
-        polys.append([(1.05, stem_top - 0.05), (1.15, stem_top), (0.55 - 0.25 * (k - 1), stem_bot + 0.6),
-                      (0.45 - 0.25 * (k - 1), stem_bot + 0.6)])
+            bx, by = 0.32 - 0.26 * j, -0.55 + 0.93 * j        # the dot
+            sx, sy = bx + 0.67, by - 0.12                      # where its hook meets the stem
+            ells.append((bx, by, 0.25, 0.25, 0, None))
+            polys.append(brush([(bx + 0.05, by + 0.12, 0.2), (bx + 0.3, by + 0.25, 0.17), (sx - 0.12, sy + 0.08, 0.15),
+                                (sx + 0.03, sy - 0.1, 0.12)], 6))
+        top_x, top_y = 0.32 + 0.67 + 0.02, -0.55 - 0.2
+        bot_y = -0.55 + 0.93 * (k - 1) + 1.65
+        bot_x = top_x - 0.25 * (bot_y - top_y)
+        polys.append([(top_x - 0.12, top_y + 0.05), (top_x + 0.03, top_y), (bot_x + 0.1, bot_y), (bot_x - 0.1, bot_y)])
         return Glyph(polys, ells, width=1.2 + 0.1 * k)
     return {"whole": whole, "breve": whole, "half": half, "quarter": quarter,
             "eighth": flagged(1), "16th": flagged(2), "32nd": flagged(3), "64th": flagged(4)}
@@ -181,8 +193,9 @@ def flag(count: int, up: bool) -> Glyph:
     polys = []
     for j in range(count):
         dy = j * 0.85
-        f = brush([(0.0, 0.0 + dy, 0.22), (0.3, 0.75 + dy, 0.3), (0.95, 1.6 + dy, 0.22), (1.0, 2.5 + dy, 0.12),
-                   (0.75, 3.1 + dy, 0.05)], 8)
+        # heavy where it leaves the stem, then a thinner stroke reaching 0.9 spaces out
+        f = brush([(0.0, 0.0 + dy, 0.26), (0.25, 0.6 + dy, 0.28), (0.65, 1.3 + dy, 0.2), (0.82, 2.0 + dy, 0.15),
+                   (0.72, 2.6 + dy, 0.12), (0.58, 2.88 + dy, 0.07)], 8)
         polys.append(f)
     if not up:
         polys = [[(x, -y) for x, y in p] for p in polys]
@@ -220,8 +233,12 @@ def augmentation_dot() -> Glyph:
     return Glyph(ellipses=[(0, 0, 0.2, 0.2, 0, None)], width=0.4)
 
 
-FERMATA = Glyph([brush([(-1.1, 0.0, 0.08), (-0.75, -0.75, 0.16), (0, -1.0, 0.2), (0.75, -0.75, 0.16),
-                        (1.1, 0.0, 0.08)], 10)], [(0, -0.15, 0.2, 0.2, 0, None)], width=2.2)
+FERMATA = Glyph([brush([(-1.15, 0.0, 0.06), (-1.05, -0.55, 0.14), (-0.65, -0.98, 0.24), (0, -1.15, 0.3),
+                        (0.65, -0.98, 0.24), (1.05, -0.55, 0.14), (1.15, 0.0, 0.06)], 10)],
+                [(0, -0.3, 0.2, 0.2, 0, None)], width=2.3)
+# the same upside down, for below the notes (y = 0 its open side)
+FERMATA_BELOW = Glyph([[(x, -y) for x, y in poly] for poly in FERMATA.polys],
+                      [(x, -y, rx, ry, -rot, hole) for x, y, rx, ry, rot, hole in FERMATA.ellipses], width=2.3)
 ACCENT = Glyph([[(-0.6, -0.35), (0.6, 0.0), (-0.6, 0.35), (-0.6, 0.25), (0.35, 0.0), (-0.6, -0.25)]], width=1.2)
 TENUTO = Glyph([box(-0.6, -0.07, 0.6, 0.07)], width=1.2)
 STACCATO = Glyph(ellipses=[(0, 0, 0.16, 0.16, 0, None)], width=0.3)

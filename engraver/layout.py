@@ -24,6 +24,11 @@ START = 1.9                   # bar start to the first notehead's centre, staff 
 
 # Key signature positions: steps above the staff's bottom line, treble clef.
 SHARP_POS = [8, 5, 9, 6, 3, 7, 4]
+MIN_STAFF_GAP = 6.0          # spaces at least from one line of music's last staff to the next one's first
+KEY_STEP = {True: 1.15, False: 1.05}   # sharps / flats in a key signature, spaces apart (clear of each other)
+CHANGE_CLEF = 0.95           # a clef changing within a line, against the line's first (smaller ones
+                             # often go unread by the music reader)
+CLEF_ROOM = 3.0 * CHANGE_CLEF + 0.4   # spaces it takes
 FLAT_POS = [4, 7, 3, 6, 2, 5, 1]
 SHARP_ORDER, FLAT_ORDER = "FCGDAEB", "BEADGCF"
 
@@ -190,7 +195,8 @@ class Engraver:
             if any(self._shows_accidental(b, si, e, n) for n in e.notes):
                 col.fixed_before = max(col.fixed_before, 1.25 * min(3, len([n for n in e.notes if n.accidental or True])) if len(e.notes) > 1 else 1.3)
             if e.dots:
-                col.fixed_after = max(col.fixed_after, 0.45 + 0.5 * e.dots)
+                # (a flag may stand in the way: the dot goes past it)
+                col.fixed_after = max(col.fixed_after, 0.45 + 0.5 * e.dots + (0.9 if self._flags(e.type) else 0))
             if self._has_second(e):
                 col.fixed_after = max(col.fixed_after, 1.0)
         if not onsets:
@@ -277,9 +283,9 @@ class Engraver:
             return 0.0
         w = 0.0
         if any(self.clef_at[b][i] != self.clef_at[b - 1][i] for i in range(len(self.staves))):
-            w += 2.6
+            w += CLEF_ROOM
         if self.key_at[b] != self.key_at[b - 1]:
-            w += 1.0 * (abs(self.key_at[b]) + self._cancelled(self.key_at[b - 1], self.key_at[b])) + 1.0
+            w += self._key_width(self.key_at[b], self.key_at[b - 1]) + 0.2
         if self.time_at[b] != self.time_at[b - 1] and self._measure(0, b) and self._measure(0, b).time:
             w += 2.8
         return w
@@ -301,10 +307,10 @@ class Engraver:
         cancels = self._cancelled(old, key) if old is not None else 0
         if not key and not cancels:
             return 0.4
-        return 1.0 * abs(key) + 0.95 * cancels + (0.4 if cancels else 0) + 0.8
+        return KEY_STEP[key > 0] * abs(key) + 0.95 * cancels + (0.4 if cancels else 0) + 0.8
 
     def _header_width(self, b: int, first: bool) -> float:
-        w = 1.0 + 3.2 + self._key_width(self.key_at[b], self._key_change(b))
+        w = 1.0 + 3.2 + self._key_width(self.key_at[b], None)   # (no cancelling: the line before showed it)
         if self._time_shown(b, first):
             w += 3.0
         return w
@@ -496,27 +502,61 @@ class Engraver:
         wedge_from: dict = {}
         for b in s.bars:
             voices = self._voices(b, si)
-            for _, e in self._events(b, si):
+            multi = len(voices) > 1
+            evs = [e for _, e in self._events(b, si)]
+            # stem directions as _draw_staff_bar sets them (two voices, the higher up; one
+            # voice, by its notes, a beamed group as one), and each stem's far end: a beam
+            # runs at the level of its group's farthest stem end
+            dirs: dict[int, bool] = {}
+            ends: dict[int, float] = {}
+            for e in evs:
+                if not e.rest and e.notes:
+                    pos = [self._pos(b, si, e, n) for n in e.notes]
+                    dirs[id(e)] = (voices.index(e.voice) % 2 == 0) if multi and e.voice in voices else self._natural_up(pos)
+            for g in self._beam_groups(evs):
+                notes_g = [e for e in g if id(e) in dirs]
+                if not notes_g:
+                    continue
+                if not multi:
+                    up = self._natural_up([self._pos(b, si, e, n) for e in notes_g for n in e.notes])
+                    for e in notes_g:
+                        dirs[id(e)] = up
+                if len(notes_g) > 1:
+                    far = []
+                    for e in notes_g:
+                        pos = [self._pos(b, si, e, n) for n in e.notes]
+                        k = 0.65 if e.grace or e.cue else 1.0
+                        far.append(((8 - max(pos)) * SP / 2 - 3.5 * SP * k) if dirs[id(e)] else ((8 - min(pos)) * SP / 2 + 3.5 * SP * k))
+                    end = min(far) if dirs[id(notes_g[0])] else max(far)
+                    for e in notes_g:
+                        ends[id(e)] = end
+            for e in evs:
                 if e.rest or not e.notes:
                     continue
                 pos = [self._pos(b, si, e, n) for n in e.notes]
                 hi, lo = max(pos), min(pos)
-                # (as _draw_staff_bar: two voices, the higher up; one voice, by its notes)
-                up = (voices.index(e.voice) % 2 == 0) if len(voices) > 1 and e.voice in voices else self._natural_up(pos)
+                up = dirs[id(e)]
                 k = 0.65 if e.grace or e.cue else 1.0
                 head_top = (8 - hi) * SP / 2 - 0.6 * SP
                 head_bottom = (8 - lo) * SP / 2 + 0.6 * SP
                 stem = 0 if e.type in ("whole", "breve") else 3.5 * SP * k
-                top = min(head_top, ((8 - hi) * SP / 2 - stem) if up else head_top)
-                bottom = max(head_bottom, ((8 - lo) * SP / 2 + stem) if not up else head_bottom)
+                tip_up = ends.get(id(e), (8 - hi) * SP / 2 - stem)
+                tip_down = ends.get(id(e), (8 - lo) * SP / 2 + stem)
+                top = min(head_top, tip_up) if up and stem else head_top
+                bottom = max(head_bottom, tip_down) if not up and stem else head_bottom
                 top_ink, bottom_ink = min(top_ink, top), max(bottom_ink, bottom)
                 col = self.bar_layouts[b].col_at.get(e.onset)
                 if col is not None:
                     for k in range(int((col.x - 1.6 * SP) // SP), int((col.x + 1.6 * SP) // SP) + 1):
                         sky_up[k] = min(sky_up.get(k, 0.0), top)
                         sky_down[k] = max(sky_down.get(k, 4 * SP), bottom)
+                # (where _draw_chord puts fermatas, and their height)
                 if "fermata" in e.articulations:
-                    top_ink = min(top_ink, head_top - 2.5 * SP)
+                    clear = 4.2 if up and stem else 2.2
+                    top_ink = min(top_ink, min(-SP, (8 - hi) * SP / 2 - clear * SP) - 1.25 * SP)
+                if "fermata-below" in e.articulations:
+                    clear = 4.2 if not up and stem else 2.2
+                    bottom_ink = max(bottom_ink, max(5 * SP, (8 - lo) * SP / 2 + clear * SP) + 1.25 * SP)
                 for ly in e.lyrics:
                     lyric_numbers.add(ly.number)
             m = self._measure(st.part, b)
@@ -616,7 +656,12 @@ class Engraver:
         for n, s in enumerate(systems):
             h = s.bottom - s.top
             m0 = self._measure(0, s.bars[0])
-            gap = 2.0 * SP if page_systems[-1] else 0.0
+            gap = 0.0
+            if page_systems[-1]:
+                # 2 spaces between what sticks out, and MIN_STAFF_GAP at least between the staves
+                prev = page_systems[-1][-1]
+                out = (prev.bottom - (prev.y[prev.staves[-1]] + 4 * SP)) + (s.y[s.staves[0]] - s.top)
+                gap = max(2.0 * SP, MIN_STAFF_GAP * SP - out)
             if page_systems[-1] and y + gap + h > self.page_h - self.margin:
                 page += 1
                 page_systems.append([])
@@ -725,7 +770,9 @@ class Engraver:
             clef = self.clef_at[b0][si]
             self._draw_clef(p, s, si, clef, x)
             x += 3.4 * SP
-            x = self._draw_key(p, s, si, clef, self.key_at[b0], self._key_change(b0) or 0, x)
+            # a new key at the start of a line: just the key (the naturals cancelling the old
+            # one were shown with it at the end of the line before)
+            x = self._draw_key(p, s, si, clef, self.key_at[b0], 0, x)
             if self._time_shown(b0, first):
                 self._draw_time(p, s, si, x + 0.4 * SP, self._measure(0, b0))
         for b in s.bars:
@@ -762,7 +809,7 @@ class Engraver:
             g, pos = (G.ACCIDENTALS[1], SHARP_POS) if key > 0 else (G.ACCIDENTALS[-1], FLAT_POS)
             for k in range(abs(key)):
                 self._glyph(p, g, x + 0.95 * SP, self._ypos(s, si, pos[k] + off))
-                x += 1.0 * SP
+                x += KEY_STEP[key > 0] * SP
         return x + 0.6 * SP
 
     def _draw_time(self, p, s, si, x, m: Measure | None):
@@ -787,8 +834,8 @@ class Engraver:
             for si in s.staves:
                 xx = x
                 if self.clef_at[b][si] != self.clef_at[b - 1][si]:
-                    self._draw_clef(p, s, si, self.clef_at[b][si], xx - 0.6 * SP, 0.75)
-                    xx += 2.6 * SP
+                    self._draw_clef(p, s, si, self.clef_at[b][si], xx - 0.6 * SP, CHANGE_CLEF)
+                    xx += CLEF_ROOM * SP
                 if self.key_at[b] != self.key_at[b - 1]:
                     xx = self._draw_key(p, s, si, self.clef_at[b][si], self.key_at[b], self.key_at[b - 1], xx)
                 if self.time_at[b] != self.time_at[b - 1] and self._measure(0, b) and self._measure(0, b).time:
@@ -934,6 +981,11 @@ class Engraver:
         voices = self._voices(b, si)
         multi = len(voices) > 1
         evs = [e for _, e in self._events(b, si)]
+        if not evs and self._measure(self.staves[si].part, b) is not None:
+            # nothing at all in the bar: a whole-bar rest, as printed music shows it
+            g = G.RESTS["whole"]
+            self._glyph(p, g, bl.x + bl.w / 2 - 0.6 * SP - g.width * SP / 2, self._ypos(s, si, 4))
+            return
         acc = self._accidentals(b, si)
         # stem directions
         stem_up: dict[int, bool] = {}
@@ -955,6 +1007,8 @@ class Engraver:
             for e in g:
                 stem_up[id(e)] = up
         heads: dict[int, tuple] = {}
+        beamed = {id(x) for g in groups for x in g}
+        self._flagged_up = {id(e) for e in evs if id(e) not in beamed and self._flags(e.type) and stem_up.get(id(e), True)}
         for e in evs:
             col = bl.col_at.get(e.onset)
             if col is None or not e.print_object:
@@ -1039,22 +1093,29 @@ class Engraver:
             hx = x + side[k] * (hw - 0.1 * SP)
             ncolor = _color(n.color) or color
             self._glyph(p, head, hx, self._ypos(s, si, pos[k]), scale, ncolor)
-        # accidentals: right to left, stacked when close
-        ax = x - hw / 2 - 0.25 * SP * scale
-        placed: list[tuple[float, int]] = []
+        # accidentals: from the top down, each as far right as it goes without touching another
+        # (closer than a seventh) or a ledger line beside it (touching ink reads as one symbol)
+        ax = x - hw / 2 - 0.25 * SP * scale - (hw if any(side) and not up else 0)
+        ledgers = list(range(-2, lo - 1, -2)) + list(range(10, hi + 1, 2))
+        ledger_x = x - lw / 2 - (extra if not up else 0) - 0.25 * SP
+        placed: list[tuple[float, float, int]] = []          # (left, right, pos)
         for k in sorted((k for k, n in enumerate(notes) if e.notes.index(n) in acc_idx), key=lambda k: -pos[k]):
             n = notes[k]
             g = G.ACCIDENTALS.get(n.pitch.alter, G.ACCIDENTALS[0])
-            col_x = ax
-            while any(abs(px - col_x) < 0.5 * SP and abs(pp - pos[k]) < 6 for px, pp in placed):
-                col_x -= g.width * SP * scale + 0.15 * SP
-            if any(side) and not up:
-                col_x -= hw
+            w = g.width * SP * scale
+            col_x = min(ax, ledger_x) if any(abs(lp - pos[k]) <= 3 for lp in ledgers) else ax
+            while True:
+                hit = [l for l, r, pp in placed if abs(pp - pos[k]) < 6 and l - 0.1 * SP < col_x and col_x - w < r + 0.1 * SP]
+                if not hit:
+                    break
+                col_x = min(hit) - 0.12 * SP
             self._glyph(p, g, col_x, self._ypos(s, si, pos[k]), scale, _color(n.color) or color)
-            placed.append((col_x, pos[k]))
+            placed.append((col_x - w, col_x, pos[k]))
         # dots
         if e.dots:
             dx = x + hw / 2 + (hw if any(s_ == 1 for s_ in side) else 0) + 0.45 * SP
+            if id(e) in getattr(self, "_flagged_up", ()):
+                dx += 0.9 * SP * scale      # past the flag hanging from the stem (touching, it reads as part of it)
             for k in range(len(notes)):
                 dp = pos[k] if pos[k] % 2 else pos[k] + 1
                 for d in range(e.dots):
@@ -1062,9 +1123,17 @@ class Engraver:
         # articulations
         far = self._ypos(s, si, lo if up else hi)
         for a in e.articulations:
-            if a == "fermata":
-                yy = min(self._ypos(s, si, max(hi + 3, 10)), self._ypos(s, si, hi) - 4.2 * SP if not up else self._ypos(s, si, hi) - 2.2 * SP)
-                self._glyph(p, G.FERMATA, x, yy)
+            if a in ("fermata", "fermata-below"):
+                # clear of the staff, and of the stem when it points the fermata's way
+                stem = e.type not in ("whole", "breve")
+                if a == "fermata":
+                    clear = 4.2 if up and stem else 2.2
+                    yy = min(self._ypos(s, si, max(hi + 3, 10)), self._ypos(s, si, hi) - clear * SP)
+                    self._glyph(p, G.FERMATA, x, yy)
+                else:
+                    clear = 4.2 if not up and stem else 2.2
+                    yy = max(self._ypos(s, si, min(lo - 3, -2)), self._ypos(s, si, lo) + clear * SP)
+                    self._glyph(p, G.FERMATA_BELOW, x, yy)
             elif a in ("staccato", "accent", "tenuto", "strong-accent"):
                 g = {"staccato": G.STACCATO, "accent": G.ACCENT, "tenuto": G.TENUTO, "strong-accent": G.ACCENT}[a]
                 yy = far + (1.3 * SP if up else -1.3 * SP)
@@ -1207,7 +1276,11 @@ class Engraver:
                   if o.voice != e.voice and not o.rest and o.print_object
                   and o.onset < end and o.onset + o.duration > e.onset for n in o.notes]
         if not others:
-            return 4
+            # another voice resting at the same time: the two rests apart, above and below
+            # the middle line (drawn in one place they read as one symbol)
+            resting = any(o.voice != e.voice and o.rest and o.print_object and not o.measure_rest
+                          and o.onset < end and o.onset + o.duration > e.onset for _, o in self._events(b, si))
+            return (8 if above else 0) if resting else 4
         if above:   # its bottom 1.5 steps over the highest note (a head reaches 1 step)
             need = max(others) + 1.5 + 2 * bottom
             return 4 + 2 * max(0, math.ceil((need - 4) / 2))
@@ -1333,11 +1406,14 @@ class Engraver:
                 below_y = self._below_y(s, si)
                 if d.kind == "words":
                     w = text_width(d.text or "", "Times-BoldItalic", 12) + SP
-                    y = above_y if d.placement != "below" else self._below_y_at(s, si, x, x + max(w, 3 * SP))
+                    below = d.placement == "below"
+                    y = above_y if not below else self._below_y_at(s, si, x, x + max(w, 3 * SP))
+                    y = self._clear_text(s, si, below, x, x + w, y)
                     p.text(x, y, d.text, "Times-Italic" if d.italic else "Times-Roman", 10)
                 elif d.kind == "dynamics":
                     w = text_width(d.text or "", "Times-BoldItalic", 12) + SP
-                    p.text(x, self._below_y_at(s, si, x, x + max(w, 3 * SP)), d.text, "Times-BoldItalic", 12)
+                    y = self._clear_text(s, si, True, x, x + max(w, 1.5 * SP), self._below_y_at(s, si, x, x + max(w, 3 * SP)))
+                    p.text(x, y, d.text, "Times-BoldItalic", 12)
                 elif d.kind == "tempo":
                     self._tempo_mark(p, x, above_y, d)
                 elif d.kind == "rehearsal":
@@ -1366,6 +1442,16 @@ class Engraver:
                                 p.line(x0, yc, x1, yc - hh, 0.6); p.line(x0, yc, x1, yc + hh, 0.6)
                             else:
                                 p.line(x0, yc - hh, x1, yc, 0.6); p.line(x0, yc + hh, x1, yc, 0.6)
+
+    def _clear_text(self, s, si, below: bool, x0: float, x1: float, y: float) -> float:
+        """y for a text from x0 to x1 that does not overprint the texts already beside the
+        staff on that side: a line further out while it would."""
+        placed = self._text_boxes.setdefault((id(s), si, below), [])
+        step = 12.0 if below else -12.0
+        while any(a < x1 and x0 < b and abs(y - yy) < 11 for a, b, yy in placed):
+            y += step
+        placed.append((x0, x1, y))
+        return y
 
     def _chord_y(self, s, si) -> float:
         return s.y[si] + self._metrics(s, si)["chord_y"]
@@ -1499,26 +1585,41 @@ class Engraver:
         s2, si2, b2, up2 = self._event_place[id(e2)]
         above = place == "above" or (place != "below" and not up)
         h1, h2 = self._heads[id(e)], self._heads[id(e2)]
-        def end_y(h, sys_, si_, up_):
+        def end_y(h, sys_, si_, up_, eid):
             stem_x, near_y, far_y, scale, x, color, typ = h
+            if above == up_ and typ not in ("whole", "breve"):
+                # on the stem side: past the stem's end (a slur crossing the stem hides the
+                # chord from a reader)
+                tip = self._stem_end(sys_, si_, near_y, up_, scale, sys_.y[si_] + 2 * SP)
+                bid = self._beam_of.get(eid)
+                if bid in self._beam_y:
+                    ya, yb, xa, xb, _ = self._beam_y[bid]
+                    tip = ya + (yb - ya) * (stem_x - xa) / max(xb - xa, 1)
+                return tip - 0.6 * SP if above else tip + 0.6 * SP
             return (min(near_y, far_y) - 1.0 * SP) if above else (max(near_y, far_y) + 1.0 * SP)
-        y0 = end_y(h1, s, si, up)
+        y0 = end_y(h1, s, si, up, id(e))
         if s2 is s:
-            y1 = end_y(h2, s, si, up2)
+            y1 = end_y(h2, s, si, up2, id(e2))
             x0, x1 = h1[4], h2[4]
             # clear the notes in between
-            inner = [self._heads[k] for k, v in self._event_place.items() if v[0] is s and v[1] == si
+            inner = [(k, v[3]) for k, v in self._event_place.items() if v[0] is s and v[1] == si
                      and x0 < self._heads[k][4] < x1]
             h = 1.2 * SP + (x1 - x0) * 0.04
-            for hh in inner:
-                yy = (min(hh[1], hh[2]) - 1.0 * SP) if above else (max(hh[1], hh[2]) + 1.0 * SP)
-                lin = y0 + (y1 - y0) * (hh[4] - x0) / max(x1 - x0, 1)
+            for k, up_k in inner:
+                hh = self._heads[k]
+                yy = end_y(hh, s, si, up_k, k)      # (their stems too, on the slur's side)
+                t = (hh[4] - x0) / max(x1 - x0, 1)
+                lin = y0 + (y1 - y0) * t
                 need = (lin - yy) if above else (yy - lin)
-                h = max(h, min(need / 0.9, 5 * SP))
-            self._arc(self.pages[s.page], x0, y0, x1, y1, not above, height=min(h, 4.0 * SP))
+                h = max(h, need / max(4 * t * (1 - t), 0.3))
+            # deeper than 3 spaces: the whole slur moves out instead (no closer anywhere)
+            deep = min(h, 8 * SP) - 3.0 * SP
+            if deep > 0:
+                y0, y1 = (y0 - deep, y1 - deep) if above else (y0 + deep, y1 + deep)
+            self._arc(self.pages[s.page], x0, y0, x1, y1, not above, height=min(h, 3.0 * SP))
         else:
             self._arc(self.pages[s.page], h1[4], y0, s.x1 - 0.5 * SP, y0, not above)
-            y1 = end_y(h2, s2, si2, up2)
+            y1 = end_y(h2, s2, si2, up2, id(e2))
             self._arc(self.pages[s2.page], s2.x0 + s2.header, y1, h2[4], y1, not above)
 
 
@@ -1526,6 +1627,7 @@ def engrave(score: Score, hide_empty: bool = False) -> Engraving:
     e = Engraver(score, hide_empty)
     e._heads, e._event_place, e._beam_y, e._beam_of = {}, {}, {}, {}
     e._lyric_pending, e._last_note_x, e._lyric_nums, e._metric_cache, e._wedges = {}, {}, {}, {}, {}
+    e._text_boxes = {}
     e.drawn = {}
     e._prepare_ottavas()
     # _draw_stem_flag needs the staff being drawn

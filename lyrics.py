@@ -9,15 +9,17 @@ Audiveris gets most syllables right but:
 - misreads some words ("mine" -> "mme", "butterflies" -> "But-tor-flies").
 Words that are not in the dictionary are re-read from the page image.
 """
-import difflib, os, re, unicodedata
+import difflib, gzip, os, re, unicodedata
 import xml.etree.ElementTree as ET
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
 import ocr
 from omr import Book, LyricItem
 
+BUNDLED = Path(__file__).resolve().parent / "words.txt.gz"   # SCOWL (see WORDS-LICENSE.txt): the same on every system
 DICTIONARIES = ["/usr/share/dict/words", "/usr/share/dict/american-english", "/usr/share/dict/british-english"]
 
 
@@ -32,9 +34,10 @@ SHORT_WORDS = {"a", "i", "o", "am", "an", "as", "at", "be", "by", "do", "go", "h
 def dictionary() -> frozenset[str]:
     """Lower-case English words, or empty if the system has no word list. Letter plurals
     ("t's") and short abbreviations are left out: they are what OCR slips look like."""
-    for path in DICTIONARIES:
+    for path in [BUNDLED] + DICTIONARIES:
         if os.path.exists(path):
-            with open(path, encoding="utf-8", errors="ignore") as f:
+            opener = gzip.open if str(path).endswith(".gz") else open
+            with opener(path, "rt", encoding="utf-8", errors="ignore") as f:
                 words = {w.strip().lower().replace("’", "'") for w in f}
             return frozenset(w for w in words
                              if (len(w) > 2 or w in SHORT_WORDS) and not re.fullmatch(r"[a-z]'s", w))
@@ -124,10 +127,34 @@ def ocr_box(book: Book, sheet: int, box: tuple[int, int, int, int], psm: int = 7
     return " ".join(_word(wd) for wd in ocr.read_line(crop))
 
 
+# (as read, as printed) pairs of letters that touch in print and read as something else
+LOOKALIKES = [("/i", "ft"), (")i", "ft"), ("/i", "fi"), (")i", "fi"), ("/l", "fl"), (")l", "fl"),
+              ("rn", "m"), ("vv", "w"), ("cl", "d"), ("li", "h"), ("I*", "i")]
+
+
+def _clean_word(t: str) -> bool:
+    """A dictionary word with no mark inside it ("le/i" is not "lei")."""
+    # (lyrics end in a hyphen or a held-note line: "me._")
+    return _norm(t) in dictionary() and not re.search(r"[^\w'’-]", t.strip(".,;:!?\"'’()[]_-"))
+
+
 def _word(w: ocr.Word) -> str:
-    if not dictionary() or is_word(w.text):
+    if not dictionary() or _clean_word(w.text):
         return w.text
-    return ocr.best([w], lambda t: _norm(t) in dictionary()) or w.text
+    found = ocr.best([w], _clean_word)
+    if found:
+        return found
+    t = w.text
+    # letters that print joined and read as other marks ("ft" in italics as "/i" or ")i"):
+    # one such swap that makes a dictionary word, and only one
+    swaps = {t.replace(a, b, 1) for a, b in LOOKALIKES if a in t}
+    swaps = {x for x in swaps if _norm(x) in dictionary()}
+    if len(swaps) == 1:
+        return swaps.pop()
+    # a note name run into the next word ("High Cposition"): the space was too narrow to see
+    if len(t) > 4 and t[0] in "ABCDEFG" and t[1].islower() and _norm(t[1:]) in dictionary():
+        return t[0] + " " + t[1:]
+    return t
 
 
 def _ocr_line(book: Book, sheet: int, box: tuple[int, int, int, int]) -> list[tuple[str, int, int, float]]:

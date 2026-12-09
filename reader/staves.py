@@ -419,4 +419,12 @@ def _head_at_end(ink: np.ndarray, x: int, top: float, bot: float, space: float, 
                 box = ink[max(ya, 0):yb, cols]
                 if box.size and box.mean() > 0.5:
                     return True
+                # a void head (half note): its hole filled, closed by the stem and the lines
+                pad = int(0.35 * space)
+                ra, rb = max(ya - pad, 0), min(yb + pad, ink.shape[0])
+                ca, cb = (max(xa, 0), x + 2) if side < 0 else (x - 1, min(xb, ink.shape[1]))
+                region = ndimage.binary_fill_holes(ink[ra:rb, ca:cb])
+                box = region[max(ya, 0) - ra:yb - ra, [c - ca for c in cols]]
+                if box.size and box.mean() > 0.5:
+                    return True
     return False
