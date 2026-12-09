@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import pdftext
 import tools
 from clean import erase_fretboards
 
@@ -90,6 +91,7 @@ class Book:
     heads: list[Head] = field(default_factory=list)
     texts: list[Mark] = field(default_factory=list)      # sentences other than lyrics/chord names
     dynamics: list[Mark] = field(default_factory=list)
+    text: object = None   # pdftext.PdfText: the words a born-digital PDF prints, else None
 
 
 def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
@@ -174,7 +176,12 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
         if any(workdir.glob("score.mvt*.mxl")):
             raise RuntimeError("Audiveris split the score into several movements; this tool reads one")
         raise RuntimeError("Audiveris found no music in the PDF")
-    return load(workdir / "score.mxl", workdir / "score.omr", pages)
+    book = load(workdir / "score.mxl", workdir / "score.omr", pages)
+    try:
+        book.text = pdftext.PdfText(pdf, DPI) or None
+    except Exception:   # no usable text layer: what was read from the page stands
+        book.text = None
+    return book
 
 
 def load(mxl: Path, omr: Path, pages: list[np.ndarray]) -> Book:

@@ -41,6 +41,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _zero_divisions(score)
     _drop_courtesy_slivers(score)
     _fix_text(score)
+    _use_pdf_text(score, book)
     _fix_credits(score)
     _fix_part_names(score)
     _drop_footer_lyrics(score, book)
@@ -689,6 +690,26 @@ def _fix_text(score: ET.Element):
         for el in score.iter(tag):
             if el.text:
                 el.text = _clean(_clean(el.text))
+
+
+def _use_pdf_text(score: ET.Element, book: Book):
+    """Titles, words and part names as a born-digital PDF prints them, in place of what
+    was read from its pixels ("Ma'or Scales" -> "Major Scales"), where the two are alike
+    (the reader's box may have caught something else)."""
+    if getattr(book, "text", None) is None:
+        return
+    norm = lambda t: " ".join((t or "").split())
+    fixes = {}
+    for mk in book.texts:
+        old = norm(_clean(mk.text))
+        new = norm(book.text.in_box(mk.sheet - 1, mk.box, pad=mk.box[3] / 4))
+        if old and new and new != old and \
+                difflib.SequenceMatcher(None, old.casefold(), new.casefold()).ratio() >= 0.5:
+            fixes[old] = new
+    for tag in ("credit-words", "words", "work-title", "movement-title", "part-name", "part-abbreviation"):
+        for el in score.iter(tag):
+            if norm(el.text) in fixes:
+                el.text = fixes[norm(el.text)]
 
 
 NOT_A_TITLE = re.compile(r"copyright|©|typeset|\(c\)|all rights|www\.|\.com\b|\bfor use\b|permission", re.I)

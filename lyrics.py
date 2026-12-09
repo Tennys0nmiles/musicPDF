@@ -118,6 +118,10 @@ def ocr_box(book: Book, sheet: int, box: tuple[int, int, int, int], psm: int = 7
     """Read a box of the page (x, y, w, h): each word the likeliest dictionary word its
     letters can be read as, else as read."""
     x, y, w, h = box
+    if getattr(book, "text", None) is not None:   # a born-digital PDF: its own words
+        printed = book.text.in_box(sheet - 1, box, pad=h / 4)
+        if printed:
+            return printed
     pad = max(h // 4, 3)
     page = book.pages[sheet - 1]
     # room below for descenders: Audiveris' box may end at the baseline
@@ -319,6 +323,15 @@ def fix(score: ET.Element, book: Book):
     for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
         for k in range(blk.size):
             match[blk.a + k] = syls[blk.b + k]
+
+    # A born-digital PDF prints each syllable as text: take it as printed.
+    if getattr(book, "text", None) is not None:
+        for i, s in match.items():
+            li = s["item"]
+            printed = book.text.in_box(li.sheet - 1, li.box, pad=li.box[3] / 4).strip("-_ ")
+            t = lyrics[i].find("text")
+            if printed and " " not in printed and printed != t.text:
+                t.text = printed
 
     # Extenders vs hyphens, from where the connector sits.
     for i, ly in enumerate(lyrics):
