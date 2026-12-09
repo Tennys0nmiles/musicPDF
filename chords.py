@@ -320,6 +320,10 @@ def _vote(words: list[_Word], book: Book) -> dict[int, str]:
             labels[i] = best
         elif w.label:
             labels[i] = w.label
+        # Read freely, a chord name starts with its root letter too; a word that only
+        # turns into a chord through unlikely runners-up ("One" -> C#2, "re" -> E#) does not.
+        if i in labels and w.plain.strip()[:1].upper() != labels[i][0]:
+            del labels[i]
     return labels
 
 

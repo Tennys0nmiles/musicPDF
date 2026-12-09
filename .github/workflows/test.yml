@@ -17,6 +17,9 @@ jobs:
       - name: Smoke test
         shell: cmd
         run: .venv\Scripts\python.exe tests\smoke.py
+      - name: Reader test
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\reader.py
       - name: Shortcuts and app mode
         shell: pwsh
         run: |
@@ -45,6 +48,7 @@ jobs:
       - run: sudo apt-get install -y python3-venv curl unzip libfontconfig1
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
+      - run: .venv/bin/python tests/reader.py
 
   macos:
     runs-on: macos-latest
@@ -53,6 +57,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
+      - run: .venv/bin/python tests/reader.py
       - name: App in ~/Applications
         run: |
           test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF

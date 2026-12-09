@@ -101,15 +101,17 @@ def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
 
 
 def _binarize(gray: np.ndarray) -> Image.Image:
-    """Black and white for Audiveris. Pages printed in black keep PIL's dithered conversion;
-    pages with colored or gray print (a purple title, a gray instrument name) are
-    thresholded instead, since dithering breaks those letters into speckles. Such print
-    shows as solid mid-tone areas; black print has mid-tones only on its antialiased edges."""
+    """Black and white for Audiveris. Black print is cut at a fixed gray level: PDFium's
+    smooth edges, dithered, read worse (bars and chords lost). Pages with colored or gray
+    print (a purple title, a gray instrument name) are cut lower, below the page's
+    typical gray, so those letters stay whole. Such print shows as solid mid-tone areas;
+    black print has mid-tones only on its antialiased edges."""
     ink = gray < 200
     solid = ndimage.binary_erosion((gray >= 25) & ink, np.ones((5, 5)))
     if solid.sum() <= 0.02 * max(ink.sum(), 1):
-        return Image.fromarray(gray).convert("1")
-    threshold = min(170.0, float(np.median(gray)) - 35)
+        threshold = 145.0
+    else:
+        threshold = min(158.0, float(np.median(gray)) - 35)   # 170 thickened PDFium's soft edges: bars lost
     return Image.fromarray(np.where(gray < threshold, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
 
 
