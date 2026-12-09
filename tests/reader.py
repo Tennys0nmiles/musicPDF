@@ -27,4 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
     }
     for name, ok in checks.items():
         print(("ok    " if ok else "FAIL  ") + name)
+    if not all(checks.values()):
+        print(f"space {page.space:.2f} thickness {page.thickness}")
+        for s in page.systems:
+            print(f"system x {s.x0}..{s.x1}  barlines", [[(round(b.x), b.width) for b in g] for g in s.barlines])
     sys.exit(0 if all(checks.values()) else 1)
