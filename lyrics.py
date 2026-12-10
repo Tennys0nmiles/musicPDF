@@ -259,6 +259,171 @@ def _note_for_head(measures: list[ET.Element], book: Book, head) -> ET.Element |
     return notes[k]
 
 
+def _chords_above(book: Book, measures: list[ET.Element], sheet: int, system_index: int, below_y: int):
+    """(centre x, note) of each chord of the voice staff (part 1, staff 1) on a line, left to
+    right, for the notes found in the MusicXML."""
+    system = book.systems[system_index]
+    il = system.interline
+    heads = sorted((h for h in book.heads if h.sheet == sheet and h.part == 0 and h.staff == 1
+                    and system.staves[0][0] - 6 * il < h.box[1] < below_y), key=lambda h: h.box[0])
+    out, last = [], None
+    for h in heads:
+        if last is not None and h.measure == last.measure and h.box[0] - last.box[0] <= 1.2 * h.box[2]:
+            continue  # another head of the same chord
+        note = _note_for_head(measures, book, h)
+        if note is not None:
+            out.append((h.box[0] + h.box[2] / 2, note))
+        last = h
+    return out
+
+
+def _unligature(text: str) -> str:
+    """"ﬂy" -> "fly": a PDF may print letter pairs as one ligature character."""
+    return re.sub("[\ufb00-\ufb06]", lambda m: unicodedata.normalize("NFKC", m.group()), text)
+
+
+def _split(score: ET.Element, book: Book, ly: ET.Element, li: LyricItem) -> bool:
+    """Spread the printed syllables of one lyric item over the notes above them. Audiveris
+    joins syllables set closer than its word space (tight lyrics under sixteenths) into one
+    ("heartbeau") on one note, which left the notes around it bare. The pieces: where the
+    PDF breaks words, and, inside a string that is no word, where each piece centres best
+    under its note. Done only if every piece finds a note of its own, bare or the item's."""
+    parts = score.findall("part")
+    if not parts or not 0 <= li.system < len(book.systems):
+        return False
+    own = next((n for n in parts[0].iter("note") if any(ly is x for x in n.findall("lyric"))), None)
+    chars = book.text.chars_in_box(li.sheet - 1, li.box, pad=li.box[3] / 4)
+    # Hyphens join the syllables either side; they are not themselves syllables.
+    cs: list[list] = []  # [char, left, right, break before, hyphen after]
+    for ch, a, b, brk in chars:
+        if re.fullmatch(r"[-_\u2010-\u2015]", ch):
+            if cs:
+                cs[-1][4] = True
+            continue
+        cs.append([ch, a, b, brk or (bool(cs) and cs[-1][4]), False])
+    if own is None or len(cs) < 2:
+        return False
+    il = book.systems[li.system].interline
+    x0, x1 = cs[0][1], cs[-1][2]
+    chords = [(x, n) for x, n in _chords_above(book, parts[0].findall("measure"), li.sheet, li.system, li.y)
+              if x0 - il <= x <= x1 + il and (n is own or n.find("lyric") is None)]
+    m = len(chords)
+    if m < 2:
+        return False
+    # Where to cut: where the PDF starts a word or a run, or letters stand well apart (wider
+    # than twice the usual gap between letters of the string); failing enough of those,
+    # anywhere in a string that is no word.
+    gaps = [cs[k][1] - cs[k - 1][2] for k in range(1, len(cs))]
+    usual = float(np.median(gaps))
+    allowed = [k for k in range(1, len(cs)) if cs[k][3] or gaps[k - 1] > max(2 * usual, usual + 2)]
+    anywhere = len(allowed) < m - 1
+    if anywhere:
+        if not dictionary() or is_word("".join(c[0] for c in cs)):
+            return False
+        allowed = list(range(2, len(cs) - 1))  # (pieces of two letters or more)
+    if len(allowed) < m - 1:
+        return False
+    # Cut into m pieces, each centred as near as can be under its chord.
+    def miss(a: int, b: int, j: int) -> float:
+        return abs((cs[a][1] + cs[b - 1][2]) / 2 - chords[j][0])
+    ends = [0] + allowed + [len(cs)]
+    best = {(0, 0): (0.0, [0])}  # (pieces so far, end) -> (cost, bounds)
+    for j in range(m):
+        nxt = {}
+        for (k, a), (cost, bounds) in best.items():
+            if k != j:
+                continue
+            for b in ends:
+                if b <= a or (j == m - 1) != (b == len(cs)):
+                    continue
+                c = cost + miss(a, b, j)
+                if (j + 1, b) not in nxt or c < nxt[j + 1, b][0]:
+                    nxt[j + 1, b] = (c, bounds + [b])
+        best = nxt
+    if (m, len(cs)) not in best:
+        return False
+    bounds = best[m, len(cs)][1]
+    pieces = [cs[bounds[j]:bounds[j + 1]] for j in range(m)]
+    if any(abs((p[0][1] + p[-1][2]) / 2 - chords[j][0]) > 1.5 * il for j, p in enumerate(pieces)):
+        return False  # a piece not under its note: not this layout
+    syl = ly.findtext("syllabic", "single")
+    if not any(own is n for _, n in chords):
+        own.remove(ly)
+    for j, piece in enumerate(pieces):
+        text = _unligature("".join(c[0] for c in piece))
+        before = syl in ("middle", "end") if j == 0 else pieces[j - 1][-1][4]
+        after = piece[-1][4] or (j == m - 1 and syl in ("begin", "middle"))
+        kind = {(False, False): "single", (False, True): "begin", (True, True): "middle", (True, False): "end"}[before, after]
+        note = chords[j][1]
+        if note is own:
+            ly.find("text").text = text
+            _set_syllabic(ly, kind)
+            continue
+        new = ET.SubElement(note, "lyric", {"number": ly.get("number", "1")})
+        ET.SubElement(new, "syllabic").text = kind
+        ET.SubElement(new, "text").text = text
+    return True
+
+
+def _recover_printed(score: ET.Element, book: Book) -> int:
+    """A born-digital PDF: put back printed syllables Audiveris did not see at all (a lone
+    "o" of "o-cean"), each on the bare voice note right above it."""
+    parts = score.findall("part")
+    if not parts:
+        return 0
+    measures = parts[0].findall("measure")
+    added = 0
+    for line in _lines(book):
+        syls = [li for li in line if li.kind == "Syllable"]
+        if len(syls) < 2 or not 0 <= syls[0].system < len(book.systems):
+            continue
+        sheet, si = syls[0].sheet, syls[0].system
+        system = book.systems[si]
+        il = system.interline
+        top = min(li.box[1] for li in syls)
+        bottom = max(li.box[1] + li.box[3] for li in syls)
+        left, right = system.stacks[0].left, system.stacks[-1].right
+        chords = _chords_above(book, measures, sheet, si, top)
+        hyphens = [li for li in line if li.kind != "Syllable"]
+        for text, a, b in book.text.words_in_box(sheet - 1, (left, top, right - left, bottom - top)):
+            word = text.strip("-_\u2010\u2011\u2012\u2013\u2014\u2015")
+            if not re.search(r"[^\W\d_]", word) or any(min(b, li.box[0] + li.box[2]) - max(a, li.box[0]) > 0 for li in syls):
+                continue
+            near = [(abs(x - (a + b) / 2), n) for x, n in chords if abs(x - (a + b) / 2) <= il]
+            if not near:
+                continue
+            note = min(near, key=lambda t: t[0])[1]
+            if note.find("lyric") is not None:
+                continue
+            joined = text.endswith(("-", "\u2010", "\u2013")) or any(0 <= h.box[0] - b <= 2 * il for h in hyphens)
+            ly = ET.SubElement(note, "lyric", {"number": "1"})
+            ET.SubElement(ly, "syllabic").text = "begin" if joined else "single"
+            ET.SubElement(ly, "text").text = _unligature(word)
+            added += 1
+    return added
+
+
+def _renumber(score: ET.Element, book: Book):
+    """Verses numbered from 1 on every line of music. Audiveris counts a line's lyric lines
+    from what it took for a first one (a line of text above them), so the only verse of a
+    line could come out as verse 2, shown under an empty verse 1."""
+    lines: dict[int, int] = {}  # measure -> line of music
+    for k, system in enumerate(book.systems):
+        for st in system.stacks:
+            lines.setdefault(st.measure, k)
+    for part in score.findall("part"):
+        by_line: dict[int, list[ET.Element]] = {}
+        for i, m in enumerate(part.findall("measure")):
+            by_line.setdefault(lines.get(i, -1), []).extend(m.iter("lyric"))
+        for lys in by_line.values():
+            numbers = sorted({int(n) for ly in lys if (n := ly.get("number", "1")).isdigit()})
+            if numbers and numbers[0] > 1:
+                shift = {n: str(k + 1) for k, n in enumerate(numbers)}
+                for ly in lys:
+                    if ly.get("number", "1").isdigit():
+                        ly.set("number", shift[int(ly.get("number", "1"))])
+
+
 # ---------------------------------------------------------------- MusicXML
 
 def _lyrics(score: ET.Element) -> list[ET.Element]:
@@ -324,14 +489,22 @@ def fix(score: ET.Element, book: Book):
         for k in range(blk.size):
             match[blk.a + k] = syls[blk.b + k]
 
-    # A born-digital PDF prints each syllable as text: take it as printed.
+    # A born-digital PDF prints each syllable as text: take it as printed. Where it prints
+    # several words in one item's box, Audiveris read them as one ("heartbeau"): give each
+    # word after the first to the note above it.
     if getattr(book, "text", None) is not None:
+        split = []
         for i, s in match.items():
             li = s["item"]
-            printed = book.text.in_box(li.sheet - 1, li.box, pad=li.box[3] / 4).strip("-_ ")
+            printed = _unligature(book.text.in_box(li.sheet - 1, li.box, pad=li.box[3] / 4).strip("-_ "))
             t = lyrics[i].find("text")
-            if printed and " " not in printed and printed != t.text:
+            if not s["extender"] and _split(score, book, lyrics[i], li):
+                split.append(i)
+            elif printed and " " not in printed and printed != t.text:
                 t.text = printed
+        for i in split:
+            del match[i]  # (its connector follows the last word, not this one)
+        _recover_printed(score, book)
 
     # Extenders vs hyphens, from where the connector sits.
     for i, ly in enumerate(lyrics):
@@ -347,6 +520,7 @@ def fix(score: ET.Element, book: Book):
                 nxt = lyrics[i + 1].findtext("syllabic", "single")
                 if nxt in ("middle", "end"):
                     _set_syllabic(lyrics[i + 1], "begin" if nxt == "middle" else "single")
+    _renumber(score, book)
     _relink(score)
     _recover_missing(score, book)
 

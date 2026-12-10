@@ -65,6 +65,53 @@ class PdfText:
     def __bool__(self) -> bool:
         return any(self.chars.values())
 
+    def chars_in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0) -> list[tuple[str, float, float, bool]]:
+        """The characters of one line of text in the box, left to right: (character, left,
+        right edge in page pixels, whether a word or text run starts with it)."""
+        x, y, w, h = box
+        cs = sorted((c for c in self.chars.get(page, [])
+                     if x - pad <= (c[0] + c[2]) / 2 <= x + w + pad and y - pad <= (c[1] + c[3]) / 2 <= y + h + pad),
+                    key=lambda c: (c[0] + c[2]) / 2)
+        if not cs:
+            return []
+        height = sorted(c[3] - c[1] for c in cs)[len(cs) // 2]
+        out, prev = [], None
+        for c in cs:
+            if prev is not None and _accent(c[4]):
+                ch, a, _, brk = out[-1]
+                out[-1] = (unicodedata.normalize("NFC", ch + COMBINING.get(c[4], c[4])), a, c[2], brk)
+                continue
+            # A break: a space, or a run of its own (not next in the PDF's text: lyrics are
+            # written syllable by syllable, in any order), or letters standing apart.
+            brk = prev is not None and (c[6] or c[7] != prev[5] or c[0] - prev[2] > 0.2 * height)
+            out.append((c[4], c[0], c[2], brk))
+            prev = c
+        return out
+
+    def words_in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0) -> list[tuple[str, float, float]]:
+        """The words of one line of text in the box (see in_box), left to right, each with
+        its left and right edge in page pixels."""
+        x, y, w, h = box
+        cs = sorted((c for c in self.chars.get(page, [])
+                     if x - pad <= (c[0] + c[2]) / 2 <= x + w + pad and y - pad <= (c[1] + c[3]) / 2 <= y + h + pad),
+                    key=lambda c: (c[0] + c[2]) / 2)
+        if not cs:
+            return []
+        height = sorted(c[3] - c[1] for c in cs)[len(cs) // 2]
+        words: list[list] = []
+        prev = None
+        for c in cs:
+            if prev is not None and _accent(c[4]):
+                words[-1][0] += COMBINING.get(c[4], c[4])
+                continue
+            if prev is None or (c[6] if c[7] == prev[5] else c[0] - prev[2] > 0.2 * height):
+                words.append([c[4], c[0], c[2]])
+            else:
+                words[-1][0] += c[4]
+                words[-1][2] = c[2]
+            prev = c
+        return [(unicodedata.normalize("NFC", t), a, b) for t, a, b in words]
+
     def in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0) -> str:
         """The text whose characters' centres lie in the box (page 0-based, box x, y, w, h
         in page pixels), line by line, with spaces where the letters part."""

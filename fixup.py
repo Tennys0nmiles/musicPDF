@@ -711,29 +711,33 @@ def _empty_staves(score: ET.Element) -> set[tuple[int, int]]:
 
 
 def _split_parts(score: ET.Element) -> set[tuple[int, int]]:
-    """Every part's bars on the lines where the reader split a part: two parts never shown
-    on the same line, one there only where the other is hidden. When it misses the brace
-    of a piano, or the barline joining its staves, on one line, that line's staves come out
-    as parts of their own (the piano hidden there, the new parts hidden everywhere else),
-    and its bars are lost from the piano. (Parts that a score hides when empty share some
-    line with the others.)"""
+    """Every part's bars on the lines where the reader split a part: a part of two or more
+    staves hidden there, and two or more parts shown there together that are never shown
+    with it. When it misses the brace of a piano, or the barline joining its staves, on one
+    line, that line's staves come out as parts of their own (the piano hidden there, the new
+    parts hidden everywhere else), and its bars are lost from the piano. (Parts a score
+    hides when empty share some line with the others; one-staff parts may take turns, a
+    hand per line.)"""
     parts = score.findall("part")
-    shown = []
+    shown, staves = [], []
     for part in parts:
-        vis, cur = [], True
+        vis, cur, n = [], True, 1
         for m in part.findall("measure"):
+            n = max(n, int(m.findtext("attributes/staves") or 1))
             for sd in m.iter("staff-details"):
                 if sd.get("print-object") in ("yes", "no"):
                     cur = sd.get("print-object") == "yes"
             vis.append(cur)
-        shown.append(vis)
+        shown.append({i for i, v in enumerate(vis) if v})
+        staves.append(n)
     out = set()
     for a in range(len(parts)):
-        for b in range(len(parts)):
-            on_a = {i for i, v in enumerate(shown[a]) if v}
-            on_b = {i for i, v in enumerate(shown[b]) if v}
-            if a != b and on_a and on_b and not on_a & on_b and len(on_a) <= len(on_b):
-                out |= {(pi, i) for i in on_a for pi in range(len(parts))}
+        if staves[a] < 2 or not shown[a]:
+            continue
+        others = [b for b in range(len(parts)) if b != a and shown[b] and not shown[b] & shown[a]]
+        for i in set().union(*(shown[b] for b in others)) if others else ():
+            if sum(i in shown[b] for b in others) >= 2:
+                out |= {(pi, i) for pi in range(len(parts))}
     return out
 
 
