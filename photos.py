@@ -41,9 +41,20 @@ def flatten(gray: np.ndarray) -> np.ndarray:
 
 
 def _sheet(paper: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Bounding box (left, top, right, bottom) of the paper, if the picture shows more."""
+    """Bounding box (left, top, right, bottom) of the paper, if the picture shows more.
+
+    The table round a sheet meets the paper at a sharp border; light falling off across
+    the page (a shadow, a lamp to one side) is a gentle slope, and cropping by it cut
+    lines' clefs and key signatures away. So the picture is cropped only where the
+    brightness has a step (in test photos: 60+ levels per smoothing width at a table's
+    edge, under 10 for uneven light)."""
     lo, hi = np.percentile(paper, [2, 98])
     if hi - lo < 40:  # evenly bright: a scan, or a photo filled by the page
+        return None
+    step = max(5, paper.shape[1] // 240)          # (the smoothing width, as in flatten)
+    sub = paper[::4, ::4]
+    gy, gx = np.gradient(sub)
+    if float(np.hypot(gx, gy).max()) * step < 25:
         return None
     mask = ndimage.binary_opening(paper > (lo + hi) / 2, iterations=3)
     labels, n = ndimage.label(mask)
