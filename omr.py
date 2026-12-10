@@ -233,15 +233,21 @@ def _read_book(omr: Path, book: Book):
             continue  # Audiveris skipped this page (no staves)
         root = ET.fromstring(z.read(name))
         page = root.find(".//page")
+        # Stack ids count a page's measures from 1, or from 0 when it opens with a pickup.
+        first = 0 if any(st.get("id") == "0" for st in root.iter("stack")) else 1
         for sysx in root.iter("system"):
             stacks = []
             for st in sysx.findall("stack"):
-                if st.get("special"):  # cautionary key/time "measure" at line end: merged on export
+                # A cautionary key/time "measure" at a line's end is merged on export. (A
+                # pickup, a measure's two halves across lines, a multi-measure rest are
+                # "special" too, but bars of their own: skipping the pickup put every
+                # chord name and note check of the piece one bar early.)
+                if st.get("special") == "CAUTIONARY":
                     continue
                 left = int(st.get("left"))
                 slots = [(left + int(sl.get("x-offset")), Fraction(sl.get("time-offset")))
                          for sl in st.findall("slot")]
-                stacks.append(Stack(offset + int(st.get("id")) - 1, left, int(st.get("right")), slots))
+                stacks.append(Stack(offset + int(st.get("id")) - first, left, int(st.get("right")), slots))
             staff_of = {}  # Audiveris staff id -> (part index, staff number in part)
             for pi, part in enumerate(sysx.findall("part")):
                 # A system's part names the score's part it belongs to (id 1 = the first):

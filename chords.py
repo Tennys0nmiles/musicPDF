@@ -253,9 +253,28 @@ def parse(text: str) -> str | None:
     return t
 
 
-def _to_time(word: _Word) -> tuple[int, Fraction]:
+def _start(word: _Word) -> float:
+    """Where a chord name printed from its note starts: its root letter."""
     il = word.system.interline
-    x = word.box[0] + 0.35 * (word.baseline - word.box[1]) if word.box[3] - word.box[1] > il else word.box[0]
+    return word.box[0] + 0.35 * (word.baseline - word.box[1]) if word.box[3] - word.box[1] > il else word.box[0]
+
+
+def _centered(words: list[_Word]) -> bool:
+    """Whether the edition centers chord names over their notes (MuseScore does) rather than
+    starting them at the note (most editions do): whichever puts the names nearer to where
+    notes are. Read from the start, a wide centered name ("C#maj7") begins before the
+    barline, and went to the bar before."""
+    def miss(x: float, word: _Word) -> float:
+        return min((abs(sx - x) for st in word.system.stacks for sx, _ in st.slots), default=0.0)
+    if len(words) < 3:
+        return False
+    start = np.median([miss(_start(w), w) for w in words])
+    middle = np.median([miss((w.box[0] + w.box[2]) / 2, w) for w in words])
+    return middle < start
+
+
+def _to_time(word: _Word, centered: bool = False) -> tuple[int, Fraction]:
+    x = (word.box[0] + word.box[2]) / 2 if centered else _start(word)
     stacks = word.system.stacks
     st = next((s for s in stacks if s.left <= x < s.right), stacks[0] if x < stacks[0].left else stacks[-1])
     if not st.slots:
@@ -357,6 +376,7 @@ def detect(book: Book, progress=None) -> list[Chord]:
     for i in _key_label_letters(words, labels, book):
         del labels[i]
     chords = []
+    centered = _centered([w for i, w in enumerate(words) if labels.get(i, "N.C.") != "N.C."])
     for system in book.systems:
         ws = [(w, labels[i]) for i, w in enumerate(words) if w.system is system and i in labels]
         if not ws:
@@ -367,5 +387,5 @@ def detect(book: Book, progress=None) -> list[Chord]:
         best = max(lines, key=lambda k: (lines[k], k)) if lines else None
         for w, p in ws:
             if p == "N.C." or best is None or abs(round(w.baseline / (1.2 * il)) - best) <= 1:
-                chords.append(Chord(*_to_time(w), p))
+                chords.append(Chord(*_to_time(w, centered), p))
     return chords
