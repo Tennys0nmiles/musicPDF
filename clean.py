@@ -1,4 +1,5 @@
-"""Page-image cleanup before OMR: erase guitar chord diagrams.
+"""Page-image cleanup before OMR: erase guitar chord diagrams. And finding staves in a
+page image, to check the reader missed none.
 
 Fretboard grids (and their x/o markers and "3fr" labels) sit between the chord
 names and the staff. Audiveris reads the "3" of "3fr" as a triplet and the grid
@@ -54,3 +55,66 @@ def erase_fretboards(gray: np.ndarray, dpi: int) -> tuple[np.ndarray, int]:
                 region = lab[s] == j
                 out[s][region] = 255
     return out, len(boxes)
+
+
+def find_staves(gray: np.ndarray, run: int) -> list[tuple[float, float, int, int]]:
+    """Staves in a page image (dark ink on light paper): (top line y, bottom line y, left x,
+    right x) for each, top to bottom. A staff is five long, thin, evenly spaced lines across;
+    `run` is the shortest piece of line looked for, about two staff spaces. Found in bands
+    `4 * run` wide, so a staff shorter than that, or slanted more than about a degree, can be
+    missed; nothing else on a page (text, beams, a page's edge) looks like one."""
+    band = 4 * run
+    out = []
+    for samples in staff_samples(gray, run, band):
+        top, bottom = samples[-1][1:]
+        out.append((top, bottom, int(samples[0][0] - band / 2), int(samples[-1][0] + band / 2)))
+    return sorted(out)
+
+
+def line_ink(gray: np.ndarray) -> np.ndarray:
+    """Pixels of thin dark lines (staff lines), faint ones included: dark ones, and ones
+    clearly darker than the paper a few rows above or below them. A blurred photo prints
+    staff lines in gray that a fixed cut misses (the staff, then the whole page's
+    straightening, was lost); a wide dark area, a shadow, has no lighter paper so near."""
+    around = ndimage.grey_closing(gray, size=(15, 1)).astype(np.int16)
+    return (gray < 128) | (around - gray.astype(np.int16) > 60)
+
+
+def staff_samples(gray: np.ndarray, run: int, band: int) -> list[list[tuple[float, float, float]]]:
+    """For each staff in a page image, where its top and bottom lines are along it:
+    (x, top line y, bottom line y) at the middle of each band `band` wide it was seen in,
+    left to right (see find_staves)."""
+    ink = ndimage.binary_dilation(line_ink(gray), structure=np.ones((3, 1)))  # (a slanted line stays one)
+    lines = ndimage.binary_opening(ink, structure=np.ones((1, run)))
+    found = []  # (top, bottom, x) per band where five lines were seen
+    for x in range(0, lines.shape[1] - band + 1, band // 2):
+        rows = np.flatnonzero(lines[:, x:x + band].mean(axis=1) > 0.6)
+        if len(rows) < 5:
+            continue
+        starts = np.r_[0, np.flatnonzero(np.diff(rows) > 1) + 1]
+        centers = [rows[a:b].mean() for a, b in zip(starts, np.r_[starts[1:], len(rows)])]
+        gaps = np.diff(centers)
+        k = 0
+        while k + 4 <= len(gaps):
+            g = gaps[k:k + 4]
+            if run / 6 <= g.min() and g.max() <= 1.3 * g.min() and g.max() <= run:
+                # a sixth line at the same spacing: guitar tablature, not a staff
+                more = k + 4 < len(gaps) and abs(gaps[k + 4] - g.mean()) <= 0.15 * g.mean()
+                if not more:
+                    found.append((centers[k], centers[k + 4], x + band / 2))
+                while k + 4 < len(gaps) and abs(gaps[k + 4] - g.mean()) <= 0.15 * g.mean():
+                    k += 1
+                k += 4
+            k += 1
+    staves: list[list] = []
+    for top, bottom, x in sorted(found, key=lambda f: (f[2], f[0])):
+        space = (bottom - top) / 4
+        # The same staff, seen in a band before: it may slant or bow a little, and dense
+        # notes (beams, chords) can hide its lines for a bar or so.
+        near = [st for st in staves if 0 < x - st[-1][0] <= 6 * run
+                and abs(st[-1][1] - top) < 1.5 * space + 0.05 * (x - st[-1][0])]
+        if near:
+            min(near, key=lambda st: abs(st[-1][1] - top)).append((x, top, bottom))
+        else:
+            staves.append([(x, top, bottom)])
+    return staves

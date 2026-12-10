@@ -10,6 +10,7 @@ from PIL import Image
 from scipy import ndimage
 
 import pdftext
+import photos
 import tools
 from clean import erase_fretboards
 
@@ -21,6 +22,13 @@ MUSIC_FONT = "org.audiveris.omr.ui.symbol.MusicFont.defaultMusicFamily"
 # gives them. MuseScore prints in Leland, whose whole notes are narrower against its
 # black noteheads than Bravura's: read with Bravura's shapes, every whole note was missed.
 FONT_FAMILIES = {"Leland": "Leland", "FinaleJazz": "FinaleJazz"}
+# A staff shorter than this many staff spaces, or than this share of a typical staff's
+# length, is dropped as noise. The defaults, 30 and 0.2, dropped a short last line (MuseScore
+# does not stretch the last line of a piece: two bars of half notes come to under 30, one bar
+# of a whole note to 0.15 of a full line), and with it the piece's last bars, silently.
+# 10 spaces still leaves out a chord diagram's grid (3-5).
+SHORT_STAFF = [("org.audiveris.omr.sheet.grid.LinesRetriever.minStaffLength", 10),
+               ("org.audiveris.omr.sheet.grid.ClustersRetriever.minClusterLengthRatio", 0.08)]
 STEPS = 20  # Audiveris logs 20 steps per page (LOAD ... PAGE)
 STEP_LINE = re.compile(r"\[\w+#(\d+)\]\s+StepMonitoring\b.*\|\s*([A-Z_]+)\s*$")
 
@@ -95,17 +103,37 @@ class Book:
     clefless: set[tuple[int, int]] = field(default_factory=set)  # (part, measure) on a line where a staff had no clef read
 
 
+CLEAN_SCANS = True  # pages that are a picture (a scan) go through the photo cleanup
+
+
 def rasterize(pdf: Path, workdir: Path) -> list[np.ndarray]:
-    """Page images at DPI, gray (PDFium, a library)."""
+    """Page images at DPI, gray (PDFium, a library). A page that is mostly one picture (a
+    scan, or a phone scanner app's PDF) is cleaned up as a photo is (photos.py: light evened
+    out, the page straightened), unless the PDF was made of photos already cleaned."""
     import pypdfium2
+    import pypdfium2.raw as raw
     try:
         doc = pypdfium2.PdfDocument(str(pdf))
     except pypdfium2.PdfiumError:
         raise RuntimeError("couldn't open that file as a PDF") from None
+    scans = CLEAN_SCANS and doc.get_metadata_dict().get("Creator") != photos.CREATOR
     for i, page in enumerate(doc, 1):
-        page.render(scale=DPI / 72, grayscale=True).to_pil().convert("L").save(workdir / f"page-{i:03d}.png")
+        im = page.render(scale=DPI / 72, grayscale=True).to_pil().convert("L")
+        if scans and _picture_share(page, raw) > 0.5:
+            im = Image.fromarray(photos.straighten(photos.flatten(np.asarray(im))))
+        im.save(workdir / f"page-{i:03d}.png")
     doc.close()
     return [np.array(Image.open(p).convert("L")) for p in sorted(workdir.glob("page-*.png"))]
+
+
+def _picture_share(page, raw) -> float:
+    """How much of a PDF page its pictures cover."""
+    w, h = page.get_size()
+    covered = 0.0
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]):
+        l, b, r, t = obj.get_bounds() if hasattr(obj, "get_bounds") else obj.get_pos()
+        covered += max(0.0, min(r, w) - max(l, 0)) * max(0.0, min(t, h) - max(b, 0))
+    return covered / max(w * h, 1)
 
 
 def _binarize(gray: np.ndarray) -> Image.Image:
@@ -158,6 +186,7 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     # at each indented system (common on scale and exercise sheets) and exports each alone.
     font = music_font(pdf)
     proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
+                             *[a for c in SHORT_STAFF for a in ("-constant", "%s=%s" % c)],
                              *(["-constant", f"{MUSIC_FONT}={font}"] if font else []),
                              "-output", str(workdir), "--", str(tif)],
                             # Its text OCR (titles, lyrics) reads the bundled English model.

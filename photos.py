@@ -2,14 +2,17 @@
 
 A phone photo is unevenly lit: one corner darker than another, a shadow from the hand.
 That gray would read as ink, so each photo is flattened first: the paper's brightness is
-estimated everywhere (the notes removed by a gray closing, then blurred) and divided out,
-leaving black ink on white paper. Each image becomes one Letter-width page.
+estimated everywhere (the notes removed by a gray closing, then smoothed a little) and
+divided out, leaving black ink on white paper. A picture showing the table round the page
+is cropped to the page, never cutting away a staff. Each image becomes one Letter-width page.
 """
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
 from scipy import ndimage
+
+from clean import line_ink, staff_samples
 
 try:  # iPhone photos (HEIC); optional
     import pillow_heif
@@ -18,6 +21,8 @@ except ImportError:
     pass
 
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp")
+CREATOR = "musicPDF photos"  # marks a PDF made here: its pages are cleaned already
+PAPER_SHARP = 4  # the paper-brightness blur is the closing size over this
 WIDTH = 2550  # pixels across a page: Letter width at 300 dpi, what the reader is tuned for
 
 
@@ -28,16 +33,44 @@ def flatten(gray: np.ndarray) -> np.ndarray:
     # Paper brightness: close over anything darker and smaller than a few staff spaces
     # (notes, stems, lines of text), then smooth.
     size = max(5, small.shape[1] // 60)
-    paper = ndimage.gaussian_filter(ndimage.grey_closing(small, size=(size, size)), size)
+    closed = ndimage.grey_closing(small, size=(size, size))
+    # Smoothed only a little: the closing keeps a hard shadow's edge where it is, and a blur
+    # as wide as the closing smeared it, leaving a pale streak along it that took ink away.
+    paper = ndimage.gaussian_filter(closed, size / PAPER_SHARP)
     paper = np.asarray(Image.fromarray(paper).resize((gray.shape[1], gray.shape[0]), Image.BILINEAR), dtype=np.float32)
     flat = gray.astype(np.float32) / np.maximum(paper, 1) * 255
     # Stretch: paper to white, the darkest ink to black.
     ink = np.percentile(flat, 0.5)
     flat = (flat - ink) / max(235 - ink, 1) * 255
     flat = np.clip(flat, 0, 255).astype(np.uint8)
-    # Only the sheet: a photo often shows the table around it (darker than paper).
-    box = _sheet(paper)
+    # Only the sheet: a photo often shows the table around it (darker than paper). Judged
+    # on the paper's brightness smoothed as wide as the closing (what _sheet is tuned to).
+    smooth = ndimage.gaussian_filter(closed, size)
+    box = _sheet(np.asarray(Image.fromarray(smooth).resize((gray.shape[1], gray.shape[0]), Image.BILINEAR),
+                            dtype=np.float32))
+    if box:
+        box = _keep_staves(flat, box)
     return flat[box[1]:box[3], box[0]:box[2]] if box else flat
+
+
+def _keep_staves(flat: np.ndarray, box: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+    """The crop box, grown to take in every staff with room around it: a shadow across the
+    page cut away the music in its shade with the table, and a cut through a staff, or just
+    before it, took its clef and key. Only that room: more table at the sides misleads the
+    reader."""
+    h, w = flat.shape
+    x0, y0, x1, y1 = box
+    run = max(8, w // 60)
+    for samples in staff_samples(flat, run, 2 * run):  # (narrow bands: the page may slant)
+        if len(samples) < 3:
+            continue
+        xs, tops, bottoms = np.asarray(samples).T
+        height = float(np.median(bottoms - tops))
+        x0 = min(x0, max(0, int(xs.min() - run - height)))       # its start, a brace
+        x1 = max(x1, min(w, int(xs.max() + run + height / 2)))
+        y0 = min(y0, max(0, int(tops.min() - 5 * height)))        # notes above, a title
+        y1 = max(y1, min(h, int(bottoms.max() + 3 * height)))
+    return (x0, y0, x1, y1) if (x0, y0, x1, y1) != (0, 0, w, h) else None
 
 
 def _sheet(paper: np.ndarray) -> tuple[int, int, int, int] | None:
@@ -68,6 +101,134 @@ def _sheet(paper: np.ndarray) -> tuple[int, int, int, int] | None:
     return xs.min() + pad, ys.min() + pad, xs.max() - pad, ys.max() - pad
 
 
+def straighten(page: np.ndarray) -> np.ndarray:
+    """The page turned and bent back so its staves run straight across: a photo taken at a
+    slant, of a page that curls, shows staff lines that tilt, bow and close in on one side.
+    The reader takes a stem or barline to be square to the staff lines and a staff to keep
+    one height; off by a few pixels down a system, it lost the barline joining a piano's two
+    staves, and with it the brace (the piano came out as two parts). Measured on the staff
+    lines themselves, so it needs no page edge in view. Unchanged if no staff is found."""
+    h, w = page.shape
+    run = max(8, w // 60)
+    # 1. Turn: the slope of the pieces of staff line, longest counting most.
+    ink = ndimage.binary_dilation(line_ink(page), structure=np.ones((3, 1)))
+    lines = ndimage.binary_opening(ink, structure=np.ones((1, run)))
+    lab, n = ndimage.label(lines)
+    slopes, weights = [], []
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        width = sl[1].stop - sl[1].start
+        if width < 3 * run:
+            continue
+        ys, xs = np.nonzero(lab[sl] == i)
+        if len(xs) > width * run / 5:  # thick: a beam, or lines run together; not one line
+            continue
+        slopes.append(np.polyfit(xs, ys, 1)[0])
+        weights.append(len(xs))
+    slope = 0.0
+    if len(slopes) >= 5:
+        order = np.argsort(slopes)
+        cum = np.cumsum(np.asarray(weights)[order])
+        slope = float(np.asarray(slopes)[order][np.searchsorted(cum, cum[-1] / 2)])
+    if abs(slope) > 0.002:
+        page = np.asarray(Image.fromarray(page).rotate(np.degrees(np.arctan(slope)), Image.BICUBIC, fillcolor=255))
+    # 2. Bend: each staff's top and bottom lines, followed along it, are moved to where they
+    # are on average; between and beyond staves each column of the page moves with them.
+    staves = []
+    for samples in staff_samples(page, run, 2 * run):
+        if len(samples) < 4:
+            continue
+        x, top, bottom = np.asarray(samples).T
+        deg = 2 if len(samples) >= 6 else 1
+        fits = []
+        for y in (top, bottom):
+            c = np.polyfit(x, y, deg)
+            keep = np.abs(np.polyval(c, x) - y) < (np.median(bottom - top) / 8)
+            fits.append(np.polyfit(x[keep], y[keep], deg) if keep.sum() > deg + 1 else c)
+        staves.append((x.min(), x.max(), fits[0], fits[1], float(np.median(top)), float(np.median(bottom - top))))
+    # Two pieces of one staff not joined up (or not a staff at all): keep the longer.
+    kept = []
+    for st in sorted(staves, key=lambda st: st[0] - st[1]):
+        if all(st[4] + st[5] < k[4] or k[4] + k[5] < st[4] for k in kept):
+            kept.append(st)
+    staves = sorted(kept, key=lambda st: st[4])
+    if not staves:
+        return page
+    target = np.array([y for st in staves for y in (st[4], st[4] + st[5])])
+    cols = np.arange(w, dtype=np.float64)
+    src = np.empty((len(target), w))
+    for i, (left, right, ftop, fbottom, _, _) in enumerate(staves):
+        xc = np.clip(cols, left, right)  # (past a staff's ends, as at its ends)
+        src[2 * i], src[2 * i + 1] = np.polyval(ftop, xc), np.polyval(fbottom, xc)
+    if np.any(np.diff(src, axis=0) <= 0):
+        return page
+    rows = np.arange(h, dtype=np.float64)
+    ysrc = np.empty((h, w))
+    for c in range(w):
+        s_ = src[:, c]
+        y = np.interp(rows, target, s_)
+        y[rows < target[0]] = rows[rows < target[0]] + (s_[0] - target[0])
+        y[rows > target[-1]] = rows[rows > target[-1]] + (s_[-1] - target[-1])
+        ysrc[:, c] = y
+    xsrc = np.broadcast_to(cols, (h, w))
+    out = ndimage.map_coordinates(page.astype(np.float32), [ysrc, xsrc], order=1, cval=255)
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    # 3. Stand up: a page seen at a slant from the side has its verticals leaning, more on
+    # one side than the other. Stems and barlines are upright on paper; their lean, measured
+    # across the page, gives how far each row is to move sideways.
+    space = float(np.median([st[5] for st in staves])) / 4
+    lean = _lean(out, space)
+    if lean is None:
+        return out
+    c0, c1, c2 = lean
+    mid = h / 2
+    rows = rows[:, None]
+    xsrc = cols[None, :] + (c0 + c1 * cols[None, :]) * (rows - mid) + c2 * (rows ** 2 - mid ** 2) / 2
+    if np.abs(xsrc - cols[None, :]).max() < 0.5:
+        return out
+    out = ndimage.map_coordinates(out.astype(np.float32), [np.broadcast_to(rows, (h, w)), xsrc], order=1, cval=255)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _lean(page: np.ndarray, space: float) -> tuple[float, float, float] | None:
+    """How stems and barlines lean (x moved per row) across a page: c0 + c1 x + c2 y, fitted
+    to every long thin upright stroke; None if there are too few to tell."""
+    tall = max(8, int(2.5 * space))
+    dark = page < 128
+    ink = ndimage.binary_dilation(dark, structure=np.ones((1, 3)))  # (a leaning stroke stays one)
+    # The strokes are found as what is left after an opening by an upright line, but that
+    # leaves them upright too: each one's lean is measured on the ink itself, row by row.
+    strokes = ndimage.binary_opening(ink, structure=np.ones((tall, 1)))
+    lab, _ = ndimage.label(strokes)
+    pts = []  # (x, y, lean, weight)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        height = sl[0].stop - sl[0].start
+        if height < tall or np.count_nonzero(lab[sl] == i) > height * space / 2:  # thick: not a stem or barline
+            continue
+        x0, x1 = max(0, sl[1].start - 4), sl[1].stop + 4
+        box = dark[sl[0], x0:x1]
+        width = box.sum(axis=1)
+        plain = (width > 0) & (width <= 1.5 * np.median(width[width > 0]))  # rows the stroke has alone
+        if plain.sum() < tall / 2:
+            continue
+        ys = np.flatnonzero(plain)
+        xs = (box[plain] * np.arange(x1 - x0)).sum(axis=1) / width[plain]
+        b = np.polyfit(ys, xs, 1)[0]
+        if abs(b) < 0.1:
+            pts.append((x0 + xs.mean(), sl[0].start + ys.mean(), b, plain.sum()))
+    if len(pts) < 20:
+        return None
+    x, y, b, wt = np.asarray(pts).T
+    keep = np.ones(len(b), bool)
+    for _ in range(3):
+        A = np.c_[np.ones(keep.sum()), x[keep], y[keep]] * np.sqrt(wt[keep])[:, None]
+        c = np.linalg.lstsq(A, b[keep] * np.sqrt(wt[keep]), rcond=None)[0]
+        resid = np.abs(c[0] + c[1] * x + c[2] * y - b)
+        keep = resid < max(0.01, 2.5 * np.median(resid[keep]))
+        if keep.sum() < 20:
+            return None
+    return float(c[0]), float(c[1]), float(c[2])
+
+
 def load(path: Path) -> Image.Image:
     """One page, upright (phones store the rotation separately), gray, flattened, WIDTH across."""
     try:
@@ -82,11 +243,12 @@ def load(path: Path) -> Image.Image:
     if gray.width > 2 * WIDTH:  # (a 48-megapixel photo: shrink before the slower steps)
         gray = gray.resize((2 * WIDTH, round(gray.height * 2 * WIDTH / gray.width)), Image.LANCZOS)
     page = Image.fromarray(flatten(np.asarray(gray)))
-    return page.resize((WIDTH, round(page.height * WIDTH / page.width)), Image.LANCZOS)
+    page = page.resize((WIDTH, round(page.height * WIDTH / page.width)), Image.LANCZOS)
+    return Image.fromarray(straighten(np.asarray(page)))
 
 
 def to_pdf(images: list[Path], out: Path) -> Path:
     """The pictures, in order, as the pages of one PDF at 300 dpi."""
     pages = [load(p) for p in images]
-    pages[0].save(out, "PDF", resolution=300.0, save_all=True, append_images=pages[1:])
+    pages[0].save(out, "PDF", resolution=300.0, save_all=True, append_images=pages[1:], creator=CREATOR)
     return out

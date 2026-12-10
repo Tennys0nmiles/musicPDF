@@ -20,6 +20,9 @@ jobs:
       - name: Reader test
         shell: cmd
         run: .venv\Scripts\python.exe tests\reader.py
+      - name: Photo cleanup
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\photo.py
       - name: Shortcuts and app mode
         shell: pwsh
         run: |
@@ -49,6 +52,7 @@ jobs:
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
       - run: .venv/bin/python tests/reader.py
+      - run: .venv/bin/python tests/photo.py
 
   macos:
     runs-on: macos-latest
@@ -58,6 +62,7 @@ jobs:
       - run: ./setup.sh
       - run: .venv/bin/python tests/smoke.py
       - run: .venv/bin/python tests/reader.py
+      - run: .venv/bin/python tests/photo.py
       - name: App in ~/Applications
         run: |
           test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF

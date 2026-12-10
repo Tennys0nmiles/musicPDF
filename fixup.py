@@ -17,7 +17,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import ndimage
 
-import keynames, lyrics, octaves
+import clean, keynames, lyrics, octaves
 from chords import Chord, CHORD_RE
 from omr import Book, Head
 
@@ -76,6 +76,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             if _pack_voices(m):
                 unsure.add((pi, i))
     unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | set(getattr(book, "clefless", ()))
+    unsure |= _split_parts(score)
+    unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -669,6 +671,29 @@ def _dropped_heads(score: ET.Element, book: Book, explained: set[int]) -> set[tu
     return out
 
 
+def _missed_staves(book: Book) -> set[int]:
+    """Measures (0-based) on either side of a staff the page shows but the reader did not
+    read: a whole line of music left out (it dropped a short last line, and a line too faint
+    or bent in a photo), which no bar's notes would show."""
+    if not book.pages:
+        return set()
+    systems = sorted(book.systems, key=lambda s: (s.sheet, s.staves[0][0]))
+    out = set()
+    for sheet, page in enumerate(book.pages, 1):
+        read = [st for s in systems if s.sheet == sheet for st in s.staves]
+        for top, bottom, _, _ in clean.find_staves(page, page.shape[1] // 60):
+            space = (bottom - top) / 4
+            if any(t - space <= bottom and top <= b + space for t, b in read):
+                continue
+            above = [s for s in systems if (s.sheet, s.staves[-1][1]) < (sheet, top)]
+            below = [s for s in systems if (s.sheet, s.staves[0][0]) > (sheet, bottom)]
+            if above:
+                out.add(above[-1].stacks[-1].measure)
+            if below:
+                out.add(below[0].stacks[0].measure)
+    return out
+
+
 def _empty_staves(score: ET.Element) -> set[tuple[int, int]]:
     """(part, measure) pairs where a staff has neither a note nor a rest. Printed music
     never leaves a bar bare (an empty one gets a rest), so the reader missed what was
@@ -682,6 +707,33 @@ def _empty_staves(score: ET.Element) -> set[tuple[int, int]]:
             have = {int(n.findtext("staff") or 1) for n in m.iter("note")}
             if any(st not in have for st in range(1, staves + 1)):
                 out.add((pi, i))
+    return out
+
+
+def _split_parts(score: ET.Element) -> set[tuple[int, int]]:
+    """Every part's bars on the lines where the reader split a part: two parts never shown
+    on the same line, one there only where the other is hidden. When it misses the brace
+    of a piano, or the barline joining its staves, on one line, that line's staves come out
+    as parts of their own (the piano hidden there, the new parts hidden everywhere else),
+    and its bars are lost from the piano. (Parts that a score hides when empty share some
+    line with the others.)"""
+    parts = score.findall("part")
+    shown = []
+    for part in parts:
+        vis, cur = [], True
+        for m in part.findall("measure"):
+            for sd in m.iter("staff-details"):
+                if sd.get("print-object") in ("yes", "no"):
+                    cur = sd.get("print-object") == "yes"
+            vis.append(cur)
+        shown.append(vis)
+    out = set()
+    for a in range(len(parts)):
+        for b in range(len(parts)):
+            on_a = {i for i, v in enumerate(shown[a]) if v}
+            on_b = {i for i, v in enumerate(shown[b]) if v}
+            if a != b and on_a and on_b and not on_a & on_b and len(on_a) <= len(on_b):
+                out |= {(pi, i) for i in on_a for pi in range(len(parts))}
     return out
 
 

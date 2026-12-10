@@ -247,16 +247,21 @@ found and how sure it was of them; the engraver's symbols are shaped with it.
 Optical music recognition is not perfect, so check the output against the
 original. Bars the reader was unsure of are **printed in red** and listed when
 the run finishes: their rhythm doesn't add up, Audiveris itself had low
-confidence in their noteheads, or it split one line into more voices than a
-staff holds. Fix those in the `.musicxml` file (it opens in any notation app,
-e.g. MuseScore, Dorico or Finale), or use `--keep DIR` to get the repaired,
-untransposed `score.musicxml` to edit.
+confidence in their noteheads, it split one line into more voices than a staff
+holds, it saw noteheads it left out of the score, a staff has neither a note
+nor a rest, no clef was read on the line, or a staff on the page was not read
+at all (the bars on either side of it are flagged). Fix those in the
+`.musicxml` file (it opens in any notation app, e.g. MuseScore, Dorico or
+Finale), or use `--keep DIR` to get the repaired, untransposed `score.musicxml`
+to edit.
 
 Known weak spot: small cue-size notes far above the staff on many ledger lines
 (e.g. a brass line written into the vocal staff) — Audiveris misreads them; they
-are flagged red. Clean printed scores work best. Phone photos work when the page
-is flat, photographed straight on and evenly lit (shadows and uneven light are
-evened out; perspective and curled pages are not corrected); handwriting won't.
+are flagged red. Clean printed scores work best. Phone photos work too: uneven
+light and shadows are evened out, the table around the page is cropped away,
+and the page is straightened (turned level, its curl and bowed staff lines
+flattened, a slant from shooting at an angle taken out). Sharp, well-lit photos
+taken from above read best; handwriting won't.
 
 The lyric spell-check uses the system word list (`/usr/share/dict/words`; on
 Ubuntu `sudo apt install wamerican`); without one (and on Windows) that step is
