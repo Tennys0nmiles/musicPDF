@@ -17,7 +17,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import ndimage
 
-import clean, keynames, lyrics, octaves
+import clean, keynames, lyrics, octaves, signs
 from chords import Chord, CHORD_RE
 from omr import Book, Head
 
@@ -39,6 +39,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     score = tree.getroot()
     _scale_durations(score)
     _zero_divisions(score)
+    guessed = signs.fix_clefless(score, book)   # (while bars are numbered as the reader's)
+    doubtful = signs.fix(score, book)
     _drop_courtesy_slivers(score)
     _fix_text(score)
     _use_pdf_text(score, book)
@@ -58,6 +60,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _key_labels(score, book)
     _text_to_played_part(score)
     for part in score.findall("part"):
+        if _thirds_wanted(part):
+            _scale_divisions(part, 3)
         state = {"div": 1, "time": Fraction(3, 4)}
         for m in part.findall("measure"):
             expected = _measure_len(m, state)
@@ -67,6 +71,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 _drop_tuplets(m)
                 continue
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
+            _implied_triplets(m, expected, state.get("meter", (3, 4)))
             _chain_voices(m, expected)
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
@@ -75,8 +80,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):
                 unsure.add((pi, i))
-    unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | set(getattr(book, "clefless", ()))
-    unsure |= _split_parts(score)
+    unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | guessed
+    unsure |= _split_parts(score) | doubtful
     unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
@@ -358,6 +363,69 @@ def _repair_tuplets(m: ET.Element, expected: int, meter: tuple[int, int]):
                 i += 4
             else:
                 i += 1
+
+
+def _triplet_groups(notes: list[tuple[int, ET.Element]]) -> list[list[ET.Element]]:
+    """Beamed groups of three like notes, no tuplet mark and no rest, in a voice's notes."""
+    out, i = [], 0
+    while i + 3 <= len(notes):
+        group = [n for _, n in notes[i:i + 3]]
+        if (len({n.findtext("duration") for n in group}) == 1 and int(group[0].findtext("duration") or 0) > 0
+                and len({n.findtext("type") for n in group}) == 1
+                and all(n.find("time-modification") is None and n.find("rest") is None for n in group)
+                and [n.findtext("beam") for n in group] == ["begin", "continue", "end"]):
+            out.append(group)
+            i += 3
+        else:
+            i += 1
+    return out
+
+
+def _thirds_wanted(part: ET.Element) -> bool:
+    """Whether a bar may hold implied triplets (see _implied_triplets) whose notes the part's
+    divisions cannot split in three."""
+    state = {"div": 1, "time": Fraction(3, 4)}
+    for m in part.findall("measure"):
+        expected = _measure_len(m, state)
+        meter = state.get("meter")
+        if not meter or (meter[1] == 8 and meter[0] % 3 == 0):
+            continue
+        for notes in _voices(m).values():
+            if _voice_end(notes) > expected and any(int(g[0].findtext("duration")) % 3 for g in _triplet_groups(notes)):
+                return True
+    return False
+
+
+def _scale_divisions(part: ET.Element, k: int):
+    """Count the part's time in k times finer divisions (every duration and offset with it)."""
+    for el in part.iter():
+        if el.tag in ("divisions", "duration", "offset") and el.text and el.text.strip().lstrip("-").isdigit():
+            el.text = str(int(el.text) * k)
+
+
+def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
+    """In a simple meter (2/4, 3/4, 4/4, 2/2), a voice too long for its bar whose beamed
+    groups of three like notes carry no tuplet mark: triplets whose "3" the engraver left
+    off after the first few, the figure going on (Minuit, chrétiens; Rimsky-Korsakov's
+    Impromptu: a bar of twelve eighths read in 4/4). Made triplets only when that makes the
+    voice fill its bar exactly; else it is left as read."""
+    if meter[1] == 8 and meter[0] % 3 == 0:
+        return  # compound meters: three eighths are the beat
+    for notes in _voices(m).values():
+        excess = _voice_end(notes) - expected
+        if excess <= 0:
+            continue
+        groups, saved = [], 0
+        for group in _triplet_groups(notes):
+            dur = int(group[0].findtext("duration"))
+            if dur % 3 == 0 and saved + dur <= excess:
+                groups.append((group, dur))
+                saved += dur        # three notes in the time of two: one note's length saved
+        if saved != excess:
+            continue
+        for group, dur in groups:
+            _make_tuplet(m, group, 3, 2)
+            _grow_backup_after(m, group[-1], -dur)
 
 
 def _make_tuplet(m: ET.Element, group: list[ET.Element], actual: int, normal: int):

@@ -23,6 +23,9 @@ jobs:
       - name: Photo cleanup
         shell: cmd
         run: .venv\Scripts\python.exe tests\photo.py
+      - name: Printed signs
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\signs.py
       - name: Shortcuts and app mode
         shell: pwsh
         run: |
@@ -53,6 +56,7 @@ jobs:
       - run: .venv/bin/python tests/smoke.py
       - run: .venv/bin/python tests/reader.py
       - run: .venv/bin/python tests/photo.py
+      - run: .venv/bin/python tests/signs.py
 
   macos:
     runs-on: macos-latest
@@ -63,6 +67,7 @@ jobs:
       - run: .venv/bin/python tests/smoke.py
       - run: .venv/bin/python tests/reader.py
       - run: .venv/bin/python tests/photo.py
+      - run: .venv/bin/python tests/signs.py
       - name: App in ~/Applications
         run: |
           test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF

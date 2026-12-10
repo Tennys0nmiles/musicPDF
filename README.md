@@ -180,8 +180,17 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
    superscripts are enlarged, each name is read as printed and enlarged, only
    readings that are real chord symbols are taken (from each letter's runners-up and
    each way of cutting touching letters apart), and identical-looking names across the
-   piece pool their readings.
-4. **Repair the MusicXML** (`fixup.py`, `lyrics.py`, `octaves.py`):
+   piece pool their readings. A PDF made by a notation program carries its chord names
+   as text: there each name is taken from the PDF itself, exactly (with its flats and
+   sharps, which MuseScore sets in its music font).
+4. **Repair the MusicXML** (`fixup.py`, `signs.py`, `lyrics.py`, `octaves.py`):
+   - clefs, keys, time signatures, accidentals and rests checked against the PDF,
+     where it was made by a notation program whose music font follows SMuFL
+     (MuseScore, Dorico, recent Finale): such a PDF names every sign at its place. A
+     small clef change in mid-line, a key change, a key of five flats read as one, a
+     6/8 in mid-line, a missed sharp, a 16th rest missed in a run of 16ths are put
+     right, with the pitches read under the wrong clef or key; a bar where a time
+     signature's digits were read as notes is flagged;
    - chord symbols restored;
    - an accidental touching its note, which Audiveris reads as an extra
      notehead (D♭ → a C+D chord), turned back into the accidental;

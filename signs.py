@@ -1,0 +1,877 @@
+"""Clefs, keys, times, accidentals and rests as a born-digital PDF prints them.
+
+A notation program prints its music signs as characters of a music font. In a font laid out
+by SMuFL (MuseScore's Leland, Bravura, Finale's Maestro...) each sign has a fixed character,
+so the PDF says exactly which sign stands where. The music reader misses some (a small clef
+change in mid-line, a key change of naturals, a 6/8 in mid-line whose digits it reads as
+whole notes, a sharp, a 16th rest in a run of 16ths) and misreads others (a key of five
+flats read as one); then the pitches under them, or the bar's rhythm, come out wrong. Here
+the reading is checked against the print and put right: the clef, key or time, with the
+pitches read under it; each note's alteration (its own accidental, one earlier in the bar,
+the key); a missed rest, where the bar then adds up. A bar where a time signature's digits
+were read as notes is flagged.
+
+Only when the print is clear: every line of music opens with a clef character on every staff
+(so the font is one this reads right), a sign is taken only where it sits on a staff, a key
+only in a key signature's order, and a note is matched to the reading by its bar, its time
+and its line or space; a note not matched is left as read.
+"""
+from fractions import Fraction
+import xml.etree.ElementTree as ET
+
+from omr import Book, System
+
+# SMuFL clefs: sign, line (None: where it sits), octave
+CLEFS = {0xE050: ("G", 2, 0), 0xE051: ("G", 2, -2), 0xE052: ("G", 2, -1), 0xE053: ("G", 2, 1),
+         0xE054: ("G", 2, 2), 0xE055: ("G", 2, -1), 0xE056: ("G", 2, -1), 0xE057: ("G", 2, -1),
+         0xE05C: ("C", None, 0), 0xE05D: ("C", None, -1),
+         0xE062: ("F", 4, 0), 0xE063: ("F", 4, -2), 0xE064: ("F", 4, -1), 0xE065: ("F", 4, 1),
+         0xE066: ("F", 4, 2),
+         0xE07A: ("G", 2, 0), 0xE07B: ("C", None, 0), 0xE07C: ("F", 4, 0)}  # (clef changes)
+FLAT, NATURAL, SHARP = 0xE260, 0xE261, 0xE262
+DIGITS = (0xE080, 0xE089)   # timeSig0 ... timeSig9
+COMMON, CUT = 0xE08A, 0xE08B
+HEADS = (0xE0A0, 0xE0FF)
+STEPS = "CDEFGAB"
+SHARPS_ORDER = "FCGDAEB"
+
+
+def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """Put right clefs, keys and times read wrong; return the (part, measure) to flag: where
+    a time signature's digits were read as notes."""
+    music = getattr(book.text, "music", None) if book.text else None
+    if not music or not book.systems or any(not music.get(s.sheet - 1) for s in book.systems):
+        return set()
+    clefs, keys, times = _printed(book, music)
+    if clefs is None:
+        return set()
+    for pi, part in enumerate(score.findall("part")):
+        _fix_part(part, clefs.get(pi, {}), keys.get(pi))
+        _fix_times(part, times.get(pi, []))
+    printed, dots = _printed_notes(book, music)
+    for pi, part in enumerate(score.findall("part")):
+        _fix_accidentals(part, pi, printed)
+        _fix_dots(part, pi, dots)
+    _fix_rests(score, _missed_rests(book, music))
+    digits = {}
+    for page, glyphs in music.items():
+        digits[page] = [g for g in glyphs if DIGITS[0] <= g[4] <= CUT]
+    return {(h.part, h.measure) for h in book.heads
+            if any(g[0] <= h.box[0] + h.box[2] / 2 <= g[2] and g[1] <= h.box[1] + h.box[3] / 2 <= g[3]
+                   for g in digits.get(h.sheet - 1, []))}
+
+
+def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """Notes on a line where the reader read no clef on their staff: it pitched them as under
+    a treble clef (up to a clef in the line), while its score goes on in the clef the staff
+    had, which printed music repeats at the head of every line. They are moved to that clef.
+    Return the (part, measure) where that is a guess: not confirmed by the print's clefs."""
+    missed = getattr(book, "clef_missed", None)
+    if missed is None:
+        return set(getattr(book, "clefless", ()))
+    music = getattr(book.text, "music", None) if book.text else None
+    printed = None
+    if music and book.systems and all(music.get(s.sheet - 1) for s in book.systems):
+        printed, _, _ = _printed(book, music)
+    parts = score.findall("part")
+    guessed = set()
+    treble = ("G", 2, 0)
+    for pi, part in enumerate(parts):
+        lines = [(st, ms) for p, st, ms in missed if p == pi and ms]
+        if not lines:
+            continue
+        walk = _walk(part)
+        clefs: dict[int, list] = {}
+        keys: list = []
+        for m, t, el in walk:
+            if el.tag != "attributes":
+                continue
+            for c in el.findall("clef"):
+                line = c.findtext("line")
+                clefs.setdefault(int(c.get("number", "1")), []).append(
+                    (m, t, (c.findtext("sign"), int(line) if line and line.isdigit() else {"G": 2, "F": 4, "C": 3}.get(c.findtext("sign"), 0),
+                            int(c.findtext("clef-octave-change") or 0))))
+            for k in el.findall("key"):
+                f = k.findtext("fifths")
+                if f is not None and f.lstrip("-").isdigit():
+                    keys.append((m, t, int(f)))
+        shifts: dict[int, int] = {}
+        for staff, ms in lines:
+            first, last = ms[0], ms[-1]
+            # a clef the reader did read in the line: the notes after it are pitched under it
+            changes = [(m, t) for m, t, _ in clefs.get(staff, []) if first <= m <= last and (m, t) > (first, Fraction(0))]
+            until = min(changes) if changes else (last + 1, Fraction(0))
+            for m, t, el in walk:
+                if (el.tag != "note" or el.find("pitch") is None or not first <= m <= last
+                        or int(el.findtext("staff") or 1) != staff or (m, t) >= until):
+                    continue
+                now = _at(clefs.get(staff, []), m, t)
+                if now and _middle(now) is not None and now != treble:
+                    shifts[id(el)] = _middle(now) - _middle(treble)
+            sure = printed is not None and staff in printed.get(pi, {})
+            if not sure:
+                guessed |= {(pi, m) for m in ms}
+        if shifts:
+            _repitch([(m, t, el) for m, t, el in walk if el.tag == "note" and el.find("pitch") is not None],
+                     shifts, set(), keys)
+    return guessed
+
+
+# ---------------------------------------------------------------- the print
+
+def _printed(book: Book, music: dict[int, list[tuple]]):
+    """Clef events per part and staff, key and time events per part: {part: {staff:
+    [(measure, time, clef)]}}, {part: [(measure, fifths)]}, {part: [(measure, (beats,
+    beat type))]}; Nones when the lines do not all open with clefs."""
+    clefs: dict[int, dict[int, list]] = {}
+    keys: dict[int, list] = {}
+    times: dict[int, dict[int, set]] = {}   # part -> measure -> times its staves show
+    staves = opened = 0
+    for system in book.systems:
+        il = system.interline
+        glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
+        first = system.stacks[0] if system.stacks else None
+        if first is None or not first.slots:
+            return None, None, None
+        head_end = first.slots[0][0] - il
+        heads = [g for g in glyphs if HEADS[0] <= g[4] <= HEADS[1]]
+        line_keys: dict[int, list] = {}  # part -> [(measure, fifths)] seen on its staves
+        for k, (top, bottom) in enumerate(system.staves):
+            if k >= len(system.staff_parts):
+                return None, None, None
+            part, staff = system.staff_parts[k]
+            mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
+            staves += 1
+            header = [g for g in mine if g[4] in CLEFS and (g[0] + g[2]) / 2 < head_end]
+            if not header:
+                continue
+            opened += 1
+            clef_end = max(g[2] for g in header)
+            for g in mine:
+                if g[4] in CLEFS:
+                    when = _when(system, (g[0] + g[2]) / 2, head_end)
+                    if when:
+                        clefs.setdefault(part, {}).setdefault(staff, []).append((*when, _clef(g, top, bottom, il), g[0]))
+            # key signatures: at the head of the line after the clef, or in a bar before its
+            # first note, leaving out a note's own accidental (just before its head)
+            clef_at = sorted((g for g in mine if g[4] in CLEFS), key=lambda g: g[0])
+            groups: dict[int, list[tuple]] = {}
+            for g in mine:
+                if g[4] not in (FLAT, NATURAL, SHARP) or _note_accidental(g, heads, il):
+                    continue
+                x = (g[0] + g[2]) / 2
+                if x < head_end:
+                    if x > clef_end:
+                        groups.setdefault(first.measure, []).append(g)
+                    continue
+                for st in system.stacks:
+                    if st.left <= x < st.right and st.slots and x < st.slots[0][0] - il and st is not first:
+                        groups.setdefault(st.measure, []).append(g)
+            groups.setdefault(first.measure, [])  # no accidentals at the head: no flats or sharps
+            # time signatures: at the head of the line, or in a bar before any note
+            tgroups: dict[int, list[tuple]] = {}
+            for g in mine:
+                if not DIGITS[0] <= g[4] <= CUT:
+                    continue
+                x = (g[0] + g[2]) / 2
+                if x < head_end:
+                    tgroups.setdefault(first.measure, []).append(g)
+                    continue
+                for st in system.stacks:
+                    if st.left <= x < st.right and not any(st.left <= (h[0] + h[2]) / 2 < g[0] for h in heads):
+                        tgroups.setdefault(st.measure, []).append(g)
+            for m, digits in tgroups.items():
+                ts = _time_of(digits, top, bottom)
+                if ts:
+                    times.setdefault(part, {}).setdefault(m, set()).add(ts)
+            for m, signs in groups.items():
+                signs.sort(key=lambda g: g[0])
+                before = [c for c in clef_at if c[0] < (signs[0][0] if signs else head_end)]
+                clef = _clef(before[-1], top, bottom, il) if before else None
+                # (None: signs that are no key in order, as a chord's accidentals set
+                # apart: the key from here to the next one printed is not known)
+                line_keys.setdefault(part, []).append((m, _key_of(signs, clef, top, il) if clef else None, k))
+        # A key change in mid-line is printed on every staff of the line; signs before a
+        # bar's first note on some staves only are notes' own accidentals set apart.
+        shown: dict[int, set] = {}
+        for events in line_keys.values():
+            for m, _, k in events:
+                shown.setdefault(m, set()).add(k)
+        for part, events in line_keys.items():
+            by_m: dict[int, set] = {}
+            for m, f, _ in events:
+                if m != first.measure and len(shown[m]) < len(system.staves):
+                    continue
+                by_m.setdefault(m, set()).add(f)
+            for m, fs in by_m.items():
+                known = fs - {None}
+                # (staves of one part that disagree: not known either)
+                keys.setdefault(part, []).append((m, known.pop() if len(known) == 1 else None))
+    if not staves or opened < staves:
+        return None, None, None
+    for part in clefs.values():
+        for staff, events in part.items():
+            # (two at once, as a line that opens with the old clef and changes it at once:
+            # the later one, to the right, holds)
+            part[staff] = [e[:3] for e in sorted(events, key=lambda e: (e[0], e[1], e[3]))]
+    for events in keys.values():
+        events.sort()
+    # (staves of a part that show different times: none taken)
+    return clefs, keys, {p: sorted((m, ts.pop()) for m, ts in by_m.items() if len(ts) == 1) for p, by_m in times.items()}
+
+
+def _time_of(digits: list[tuple], top: float, bottom: float) -> tuple[int, int] | None:
+    """(beats, beat type) of a time signature's glyphs: digits over digits, or C or cut C."""
+    if len(digits) == 1 and digits[0][4] in (COMMON, CUT):
+        return (4, 4) if digits[0][4] == COMMON else (2, 2)
+    mid = (top + bottom) / 2
+    if any(g[4] > DIGITS[1] for g in digits):
+        return None
+    up = sorted((g for g in digits if (g[1] + g[3]) / 2 < mid), key=lambda g: g[0])
+    down = sorted((g for g in digits if (g[1] + g[3]) / 2 > mid), key=lambda g: g[0])
+    if not up or not down or len(up) + len(down) != len(digits):
+        return None
+    beats = int("".join(str(g[4] - DIGITS[0]) for g in up))
+    kind = int("".join(str(g[4] - DIGITS[0]) for g in down))
+    return (beats, kind) if 1 <= beats <= 64 and kind in (1, 2, 4, 8, 16, 32, 64) else None
+
+
+def _on_system(book: Book, system: System, g: tuple) -> bool:
+    """Whether a glyph's middle is nearer this system's staves than any other's on the page."""
+    y = (g[1] + g[3]) / 2
+    def dist(s):
+        return min(abs(y - (t + b) / 2) for t, b in s.staves)
+    best = min((s for s in book.systems if s.sheet == system.sheet), key=dist)
+    return best is system and dist(system) < 3 * system.interline + (system.staves[0][1] - system.staves[0][0]) / 2
+
+
+def _staff_of(system: System, y: float, reach: float = 1) -> int | None:
+    """The staff a sign whose middle is at y sits on (within `reach` spaces of its lines)."""
+    il = system.interline
+    near = [(abs(y - (t + b) / 2), k) for k, (t, b) in enumerate(system.staves) if t - reach * il <= y <= b + reach * il]
+    return min(near)[1] if near else None
+
+
+def _when(system: System, x: float, head_end: float):
+    """(measure, time in whole notes) a sign at x takes effect from."""
+    first = system.stacks[0]
+    if x < head_end:
+        return first.measure, Fraction(0)
+    for st in system.stacks:
+        if st.left <= x < st.right:
+            later = [t for sx, t in st.slots if sx > x]
+            return (st.measure, min(later)) if later else (st.measure + 1, Fraction(0))
+    return None   # past the line's last barline: a courtesy sign for the next line
+
+
+def _clef(g: tuple, top: float, bottom: float, il: float) -> tuple[str, int, int]:
+    sign, line, octave = CLEFS[g[4]]
+    if line is None:  # a C clef: on the line through its middle
+        line = max(1, min(5, round((bottom - (g[1] + g[3]) / 2) / il) + 1))
+    return sign, line, octave
+
+
+def _pitch_y(g: tuple, il: float) -> float:
+    """Where on the staff an accidental stands: a flat by its bowl, 0.7 space above its foot
+    (SMuFL draws it so), a sharp or natural by its middle."""
+    return g[3] - 0.7 * il if g[4] == FLAT else (g[1] + g[3]) / 2
+
+
+def _note_accidental(g: tuple, heads: list[tuple], il: float) -> bool:
+    y = _pitch_y(g, il)
+    return any(-0.3 * il <= h[0] - g[2] <= 0.6 * il and abs((h[1] + h[3]) / 2 - y) < 0.5 * il for h in heads)
+
+
+def _key_of(signs: list[tuple], clef: tuple, top: float, il: float) -> int | None:
+    """The key a key signature's accidentals make (sharps > 0, flats < 0), or None unless they
+    stand in a key signature's order: sharps on F C G D A E B, flats on B E A D G C F."""
+    middle = _middle(clef)
+    if middle is None:
+        return None
+    kinds = [g[4] for g in signs if g[4] != NATURAL]
+    if not kinds:
+        return 0
+    if len(set(kinds)) > 1:
+        return None
+    letters = [STEPS[(middle + 4 - round((_pitch_y(g, il) - top) / (il / 2))) % 7] for g in signs if g[4] != NATURAL]
+    order = SHARPS_ORDER if kinds[0] == SHARP else SHARPS_ORDER[::-1]
+    if letters != list(order[:len(letters)]) or len(letters) > 7:
+        return None
+    return len(letters) if kinds[0] == SHARP else -len(letters)
+
+
+ALTERS = {FLAT: -1, NATURAL: 0, SHARP: 1, 0xE263: 2, 0xE264: -2}
+ACCIDENTALS = {-1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp", -2: "flat-flat"}
+
+
+def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dict]:
+    """Each notehead the PDF prints, by (part, staff, measure, time, diatonic number): the
+    alteration its accidental gives (None: it has none; "?" when two heads share the key),
+    and whether an augmentation dot follows it."""
+    out: dict[tuple, object] = {}
+    dotted: dict[tuple, object] = {}
+    for system in book.systems:
+        il = system.interline
+        glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
+        head_end = system.stacks[0].slots[0][0] - il
+        for k, (top, bottom) in enumerate(system.staves):
+            part, staff = system.staff_parts[k]
+            mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
+            # (notes and their accidentals: on ledger lines too)
+            heads = [g for g in glyphs if HEADS[0] <= g[4] <= HEADS[1] and _staff_of(system, (g[1] + g[3]) / 2, 6) == k]
+            dots = [g for g in glyphs if g[4] == AUGMENTATION_DOT]
+            accs = [g for g in glyphs if g[4] in ALTERS and _staff_of(system, _pitch_y(g, il), 6) == k]
+            clef_at = sorted((g for g in mine if g[4] in CLEFS), key=lambda g: g[0])
+            for h in heads:
+                xc, yc = (h[0] + h[2]) / 2, (h[1] + h[3]) / 2
+                before = [c for c in clef_at if c[2] <= h[0]]
+                st = next((st for st in system.stacks if st.left <= xc < st.right), None)
+                if xc < head_end or not before or st is None or not st.slots:
+                    continue
+                middle = _middle(_clef(before[-1], top, bottom, il))
+                sx, t = min(st.slots, key=lambda sl: abs(sl[0] - xc))
+                if middle is None or abs(sx - xc) > 1.5 * il:
+                    continue
+                diatonic = middle + 4 - round((yc - top) / (il / 2))
+                # its accidental: on its line or space, to its left, no other head between
+                near = [a for a in accs if abs(_pitch_y(a, il) - yc) < 0.4 * il and -0.3 * il <= h[0] - a[2] <= 4 * il
+                        and not any(o is not h and abs((o[1] + o[3]) / 2 - yc) < 0.4 * il and a[2] <= o[0] < h[0]
+                                    for o in heads)]
+                acc = max(near, key=lambda a: a[2]) if near else None
+                key = (part, staff, st.measure, t, diatonic)
+                out[key] = "?" if key in out else ALTERS[acc[4]] if acc else None
+                # its dot: just right of it, in its space or (on a line) the space above
+                dot = any(0 <= d[0] - h[2] <= 1.5 * il and yc - 0.8 * il <= (d[1] + d[3]) / 2 <= yc + 0.3 * il
+                          for d in dots)
+                dotted[key] = "?" if key in dotted else dot
+    return out, dotted
+
+
+def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]):
+    """A dot the reader lost or made up (a dotted eighth read as an eighth), where the chord
+    is found in print and its voice then fills the bar exactly."""
+    div, meter = 1, None
+    for mi, m in enumerate(part.findall("measure")):
+        for a in m.findall("attributes"):
+            d = a.findtext("divisions")
+            if d and d.isdigit() and int(d) > 0:
+                div = int(d)
+            b, k = a.findtext("time/beats"), a.findtext("time/beat-type")
+            if b and k and b.isdigit() and k.isdigit():
+                meter = Fraction(int(b), int(k))
+        if meter is None:
+            continue
+        full = meter * 4 * div
+        chords: list[list] = []   # [onset, notes] per chord, in the stream's order
+        for _, t, el in _walk_measure(m, div):
+            if el.find("grace") is not None or el.find("rest") is not None:
+                continue
+            if el.find("chord") is not None and chords:
+                chords[-1][1].append(el)
+            elif el.find("chord") is None:
+                chords.append([t, [el]])
+        for t, notes in chords:
+            staff = int(notes[0].findtext("staff") or 1)
+            seen = [dotted.get((pi, staff, mi, t, int(n.findtext("pitch/octave") or 4) * 7 + STEPS.index(n.findtext("pitch/step"))), "?")
+                    for n in notes if n.find("pitch") is not None]
+            if not seen or "?" in seen:
+                continue
+            want, have = any(seen), len(notes[0].findall("dot"))
+            if have > 1 or want == bool(have):
+                continue
+            dur = int(notes[0].findtext("duration") or 0)
+            new = Fraction(dur * 3, 2) if want else Fraction(dur * 2, 3)
+            if new.denominator != 1 or any(int(n.findtext("duration") or 0) != dur for n in notes):
+                continue
+            staff_s, voice = notes[0].findtext("staff") or "1", notes[0].findtext("voice") or "1"
+            if _voice_end(m, staff_s, voice, div) == full:
+                continue   # the bar adds up as read
+            last = list(m).index(notes[-1])
+            back = next((el for el in list(m)[last + 1:] if el.tag == "backup"), None)
+            old_back = back.findtext("duration") if back is not None else None
+            for n in notes:
+                n.find("duration").text = str(int(new))
+                if want:
+                    after = n.find("type")
+                    n.insert(list(n).index(after) + 1 if after is not None else len(n), ET.Element("dot"))
+                else:
+                    n.remove(n.find("dot"))
+            if back is not None:
+                back.find("duration").text = str(int(old_back) + int(new) - dur)
+            if _voice_end(m, staff_s, voice, div) != full:   # does not add up: as read
+                for n in notes:
+                    n.find("duration").text = str(dur)
+                    if want:
+                        n.remove(n.find("dot"))
+                    else:
+                        after = n.find("type")
+                        n.insert(list(n).index(after) + 1 if after is not None else len(n), ET.Element("dot"))
+                if back is not None:
+                    back.find("duration").text = old_back
+
+
+RESTS = {0xE4E4: Fraction(1, 2), 0xE4E5: Fraction(1, 4), 0xE4E6: Fraction(1, 8), 0xE4E7: Fraction(1, 16),
+         0xE4E8: Fraction(1, 32)}
+REST_TYPES = {Fraction(1, 2): "half", Fraction(1, 4): "quarter", Fraction(1, 8): "eighth",
+              Fraction(1, 16): "16th", Fraction(1, 32): "32nd"}
+AUGMENTATION_DOT = 0xE1E7
+
+
+def _missed_rests(book: Book, music: dict[int, list[tuple]]) -> list[tuple]:
+    """Rests the PDF prints where the reader has no chord at all (in no staff):
+    (part, staff, measure, time of the next chord in the bar, value, dotted)."""
+    out = []
+    for system in book.systems:
+        il = system.interline
+        glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
+        dots = [g for g in glyphs if g[4] == AUGMENTATION_DOT]
+        for g in glyphs:
+            if g[4] not in RESTS:
+                continue
+            k = _staff_of(system, (g[1] + g[3]) / 2, 2)
+            xc = (g[0] + g[2]) / 2
+            st = next((st for st in system.stacks if st.left <= xc < st.right), None)
+            if k is None or k >= len(system.staff_parts) or st is None or not st.slots \
+                    or any(abs(sx - xc) < 0.8 * il for sx, _ in st.slots):
+                continue
+            later = sorted(t for sx, t in st.slots if sx > xc)
+            if not later:
+                continue
+            dotted = any(0 <= d[0] - g[2] <= il and g[1] - il / 2 <= (d[1] + d[3]) / 2 <= g[3] for d in dots)
+            out.append((*system.staff_parts[k], st.measure, later[0], RESTS[g[4]], dotted))
+    return out
+
+
+def _fix_rests(score: ET.Element, missed: list[tuple]):
+    """Put in the rests the reader missed (a 16th rest in a run of 16ths): each before the
+    next note of its staff, in that note's voice, where the voices then fill their bar
+    exactly."""
+    parts = score.findall("part")
+    groups: dict[tuple, list] = {}
+    for part, staff, m, t, value, dotted in missed:
+        groups.setdefault((part, m), []).append((staff, t, value * (Fraction(3, 2) if dotted else 1), value, dotted))
+    for (pi, mi), rests in groups.items():
+        if pi >= len(parts):
+            continue
+        measures = parts[pi].findall("measure")
+        if mi >= len(measures):
+            continue
+        div, meter = 1, None
+        for m in measures[:mi + 1]:
+            for a in m.findall("attributes"):
+                d = a.findtext("divisions")
+                if d and d.isdigit() and int(d) > 0:
+                    div = int(d)
+                b, k = a.findtext("time/beats"), a.findtext("time/beat-type")
+                if b and k and b.isdigit() and k.isdigit():
+                    meter = Fraction(int(b), int(k))
+        m = measures[mi]
+        if meter is None:
+            continue
+        kept = list(m)
+        rewinds = []   # (backup element, its duration as read)
+        inserted = []
+        for staff, t, length, value, dotted in rests:
+            dur = length * 4 * div
+            if dur.denominator != 1:
+                continue
+            onsets = {id(el): tt for mm, tt, el in _walk_measure(m, div)}
+            nxt = [el for el in m if el.tag == "note" and el.find("chord") is None and el.find("grace") is None
+                   and int(el.findtext("staff") or 1) == staff and onsets.get(id(el)) == t]
+            if len({el.findtext("voice") for el in nxt}) != 1:
+                continue
+            before = nxt[0]
+            rest = ET.Element("note")
+            ET.SubElement(rest, "rest")
+            ET.SubElement(rest, "duration").text = str(int(dur))
+            ET.SubElement(rest, "voice").text = before.findtext("voice") or "1"
+            ET.SubElement(rest, "type").text = REST_TYPES[value]
+            if dotted:
+                ET.SubElement(rest, "dot")
+            if before.find("staff") is not None:
+                ET.SubElement(rest, "staff").text = str(staff)
+            i = list(m).index(before)
+            m.insert(i, rest)
+            back = next((el for el in list(m)[i + 1:] if el.tag == "backup"), None)
+            if back is not None:   # the voice's run now ends later: rewind further
+                rewinds.append((back, back.findtext("duration")))
+                back.find("duration").text = str(int(back.findtext("duration") or 0) + int(dur))
+            inserted.append((rest, before.findtext("staff") or "1", before.findtext("voice") or "1"))
+        full = meter * 4 * div
+        if inserted and all(_voice_end(m, sv[1], sv[2], div) == full for sv in inserted):
+            continue
+        m[:] = kept   # it does not add up: leave the bar as read
+        for back, text in reversed(rewinds):
+            back.find("duration").text = text
+
+
+def _walk_measure(m: ET.Element, div: int):
+    t = Fraction(0)
+    last = Fraction(0)
+    for el in m:
+        if el.tag == "note":
+            dur = Fraction(int(el.findtext("duration") or 0), 4 * div)
+            if el.find("chord") is not None:
+                yield 0, last, el
+                continue
+            yield 0, t, el
+            last = t
+            if el.find("grace") is None:
+                t += dur
+        elif el.tag == "backup":
+            t -= Fraction(int(el.findtext("duration") or 0), 4 * div)
+        elif el.tag == "forward":
+            t += Fraction(int(el.findtext("duration") or 0), 4 * div)
+
+
+def _voice_end(m: ET.Element, staff: str, voice: str, div: int) -> Fraction:
+    """Where a voice's last note ends, in divisions."""
+    end = Fraction(0)
+    for _, t, el in _walk_measure(m, div):
+        if (el.findtext("staff") or "1") == staff and (el.findtext("voice") or "1") == voice and el.find("grace") is None:
+            end = max(end, t * 4 * div + int(el.findtext("duration") or 0))
+    return end
+
+
+def _set_alter(note: ET.Element, alter: int, printed: bool):
+    pitch = note.find("pitch")
+    a = pitch.find("alter")
+    if alter:
+        if a is None:
+            a = ET.Element("alter")
+            pitch.insert(1, a)
+        a.text = str(alter)
+    elif a is not None:
+        pitch.remove(a)
+    acc = note.find("accidental")
+    if printed:
+        if acc is None:
+            acc = ET.Element("accidental")
+            later = ("time-modification", "stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play")
+            i = next((i for i, el in enumerate(note) if el.tag in later), len(note))
+            note.insert(i, acc)
+        acc.text = ACCIDENTALS[alter]
+
+
+def _fix_accidentals(part: ET.Element, pi: int, printed: dict[tuple, object]):
+    """Alterations as printed: a note's own accidental, then one earlier in the bar on its
+    line or space, then a tie into the bar, then the key. Notes not found in print are left
+    as read (their accidentals still count for the notes after them)."""
+    walk = _walk(part)
+    keys = [(m, t, int(f)) for m, t, el in walk if el.tag == "attributes"
+            for k in el.findall("key") if (f := k.findtext("fifths")) and f.lstrip("-").isdigit()]
+    by_measure: dict[int, list] = {}
+    for m, t, el in walk:
+        if el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None:
+            by_measure.setdefault(m, []).append((t, el))
+    held: dict[tuple, int] = {}
+    for m in sorted(by_measure):
+        carry: dict[tuple, int] = {}
+        for t, el in sorted(by_measure[m], key=lambda e: e[0]):
+            staff = int(el.findtext("staff") or 1)
+            pitch = el.find("pitch")
+            step, octave = pitch.findtext("step"), int(pitch.findtext("octave") or 4)
+            alter = int(float(pitch.findtext("alter") or 0))
+            where = (staff, step, octave)
+            seen = printed.get((pi, staff, m, t, octave * 7 + STEPS.index(step)), "?")
+            if seen == "?":           # not found in print: as read
+                if el.find("accidental") is not None:
+                    carry[where] = alter
+            elif seen is not None:    # its own accidental
+                carry[where] = seen
+                if alter != seen or el.find("accidental") is None:
+                    _set_alter(el, seen, True)
+                alter = seen
+            elif el.find("accidental") is not None:   # none seen in print: as read
+                carry[where] = alter
+            else:
+                tied = any(tie.get("type") == "stop" for tie in el.findall("tie")) and where in held
+                want = carry[where] if where in carry else held[where] if tied else _key_alter(_at(keys, m, t) or 0, step)
+                if want != alter:
+                    _set_alter(el, want, False)
+                    alter = want
+            held[where] = alter
+
+def _middle(clef: tuple[str, int, int]) -> int:
+    """Diatonic number (C0 = 0) of the middle line under a clef."""
+    sign, line, octave = clef
+    base = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7 + 0}.get(sign)
+    return None if base is None else base + 2 * (3 - line) + 7 * octave
+
+
+def _key_alter(fifths: int, step: str) -> int:
+    if fifths > 0:
+        return 1 if step in SHARPS_ORDER[:fifths] else 0
+    if fifths < 0:
+        return -1 if step in SHARPS_ORDER[::-1][:-fifths] else 0
+    return 0
+
+
+def _walk(part: ET.Element):
+    """Notes and attributes of a part in time: (measure, time in whole notes, element)."""
+    div = 1
+    out = []
+    for i, m in enumerate(part.findall("measure")):
+        t = Fraction(0)
+        last = Fraction(0)
+        for el in m:
+            if el.tag == "attributes":
+                d = el.findtext("divisions")
+                if d and d.strip().isdigit() and int(d) > 0:
+                    div = int(d)
+                out.append((i, t, el))
+            elif el.tag == "note":
+                dur = Fraction(int(el.findtext("duration") or 0), 4 * div)
+                if el.find("chord") is not None:
+                    out.append((i, last, el))
+                    continue
+                out.append((i, t, el))
+                last = t
+                if el.find("grace") is None:
+                    t += dur
+            elif el.tag == "backup":
+                t -= Fraction(int(el.findtext("duration") or 0), 4 * div)
+            elif el.tag == "forward":
+                t += Fraction(int(el.findtext("duration") or 0), 4 * div)
+    return out
+
+
+def _at(events: list, m: int, t: Fraction):
+    """The value of the last (measure, time, value) event at or before (m, t)."""
+    v = None
+    for em, et, val in events:
+        if (em, et) <= (m, t):
+            v = val
+        else:
+            break
+    return v
+
+
+def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: list | None) -> set[int]:
+    walk = _walk(part)
+    read_clefs: dict[int, list] = {}
+    read_keys: list = []
+    for m, t, el in walk:
+        if el.tag != "attributes":
+            continue
+        for c in el.findall("clef"):
+            line = c.findtext("line")
+            read_clefs.setdefault(int(c.get("number", "1")), []).append(
+                (m, t, (c.findtext("sign"), int(line) if line and line.isdigit() else {"G": 2, "F": 4, "C": 3}.get(c.findtext("sign"), 0),
+                        int(c.findtext("clef-octave-change") or 0))))
+        for k in el.findall("key"):
+            f = k.findtext("fifths")
+            if f is not None and f.lstrip("-").isdigit():
+                read_keys.append((m, t, int(f)))
+    pkeys = [(m, Fraction(0), f) for m, f in printed_keys] if printed_keys else None
+    # which staves and keys to put right
+    clef_staves = {s for s, ev in printed_clefs.items()
+                   if s in read_clefs and all(_middle(c) is not None for _, _, c in ev)}
+    notes = [(m, t, el) for m, t, el in walk if el.tag == "note" and el.find("pitch") is not None]
+    shifts: dict[int, int] = {}     # id(note) -> diatonic shift
+    rekey: set[int] = set()         # id(note) whose key was read wrong
+    changed: set[int] = set()
+    clef_wrong: set[int] = set()
+    key_wrong = False
+    for m, t, el in notes:
+        staff = int(el.findtext("staff") or 1)
+        if staff in clef_staves:
+            p, r = _at(printed_clefs[staff], m, t), _at(read_clefs[staff], m, t)
+            if p and r and p != r and _middle(r) is not None:
+                shifts[id(el)] = _middle(p) - _middle(r)
+                clef_wrong.add(staff)
+                changed.add(m)
+        if pkeys is not None:
+            p, r = _at(pkeys, m, t), _at(read_keys, m, t)
+            if p is not None and p != (r or 0):
+                rekey.add(id(el))
+                key_wrong = True
+                changed.add(m)
+    if not changed:
+        return set()
+    keyed = _merged_keys(pkeys, read_keys) if key_wrong else read_keys
+    _repitch(notes, shifts, rekey, keyed)
+    # the signs
+    measures = part.findall("measure")
+    for staff in clef_wrong:
+        _rewrite_clefs(part, measures, staff, printed_clefs[staff], walk)
+    if key_wrong:
+        _rewrite_keys(measures, keyed)
+    return changed
+
+
+def _merged_keys(printed: list, read: list) -> list:
+    """Key events (measure, time, fifths): the printed ones, and where the print's key is not
+    known (None), the reading's keys there."""
+    out = []
+    for k, (m, t, f) in enumerate(printed):
+        if f is not None:
+            out.append((m, t, f))
+            continue
+        end = printed[k + 1][:2] if k + 1 < len(printed) else (float("inf"), 0)
+        held = _at(read, m, t)
+        out.append((m, t, held if held is not None else 0))
+        out += [(rm, rt, rf) for rm, rt, rf in read if (m, t) < (rm, rt) < end]
+    return out
+
+
+def _repitch(notes: list, shifts: dict[int, int], rekey: set[int], keyed: list):
+    """Move notes (measure, time, note) by their diatonic shift, and spell again the
+    alteration of each note moved or under a key put right: its own accidental, one earlier
+    in the bar on that line or space, a tie, else the key."""
+    held: dict[tuple, int] = {}    # (staff, step, octave) -> alter, carried by a tie
+    by_measure: dict[int, list] = {}
+    for m, t, el in notes:
+        by_measure.setdefault(m, []).append((t, el))
+    for m in sorted(by_measure):
+        local: dict[tuple, int] = {}
+        for t, el in sorted(by_measure[m], key=lambda e: e[0]):
+            staff = int(el.findtext("staff") or 1)
+            pitch = el.find("pitch")
+            step, octave = pitch.findtext("step"), int(pitch.findtext("octave") or 4)
+            if id(el) in shifts:
+                n = octave * 7 + STEPS.index(step) + shifts[id(el)]
+                step, octave = STEPS[n % 7], n // 7
+                pitch.find("step").text, pitch.find("octave").text = step, str(octave)
+            if id(el) not in shifts and id(el) not in rekey:
+                alter = int(float(pitch.findtext("alter") or 0))
+                if el.find("accidental") is not None:
+                    local[(staff, step, octave)] = alter
+                held[(staff, step, octave)] = alter
+                continue
+            if el.find("accidental") is not None:
+                alter = int(float(pitch.findtext("alter") or 0))
+                local[(staff, step, octave)] = alter
+            elif (staff, step, octave) in local:
+                alter = local[(staff, step, octave)]
+            elif any(tie.get("type") == "stop" for tie in el.findall("tie")) and (staff, step, octave) in held:
+                alter = held[(staff, step, octave)]
+            else:
+                alter = _key_alter(_at(keyed, m, t) or 0, step)
+            a = pitch.find("alter")
+            if alter:
+                if a is None:
+                    a = ET.Element("alter")
+                    pitch.insert(1, a)
+                a.text = str(alter)
+            elif a is not None:
+                pitch.remove(a)
+            held[(staff, step, octave)] = alter
+
+
+def _attributes_at_start(m: ET.Element) -> ET.Element:
+    """The measure's <attributes> at its start, made if it has none."""
+    for i, el in enumerate(m):
+        if el.tag == "attributes":
+            return el
+        if el.tag in ("note", "backup", "forward"):
+            a = ET.Element("attributes")
+            m.insert(i, a)
+            return a
+    a = ET.Element("attributes")
+    m.append(a)
+    return a
+
+
+def _put(attrs: ET.Element, child: ET.Element):
+    """Into an <attributes>, in MusicXML's order (divisions, key, time, staves, ..., clef)."""
+    order = ["footnote", "level", "divisions", "key", "time", "staves", "part-symbol",
+             "instruments", "clef", "staff-details", "transpose", "directive", "measure-style"]
+    rank = order.index(child.tag)
+    pos = len(attrs)
+    for i, el in enumerate(attrs):
+        if el.tag in order and order.index(el.tag) > rank:
+            pos = i
+            break
+    attrs.insert(pos, child)
+
+
+def _clef_el(clef: tuple, staff: int) -> ET.Element:
+    c = ET.Element("clef", number=str(staff))
+    ET.SubElement(c, "sign").text = clef[0]
+    ET.SubElement(c, "line").text = str(clef[1])
+    if clef[2]:
+        ET.SubElement(c, "clef-octave-change").text = str(clef[2])
+    return c
+
+
+def _rewrite_clefs(part: ET.Element, measures: list, staff: int, events: list, walk: list):
+    """The staff's clefs as printed: the first, then each change."""
+    single = len({int(n.findtext("staff") or 1) for n in part.iter("note")}) <= 1
+    for m in measures:
+        for a in m.findall("attributes"):
+            for c in a.findall("clef"):
+                if int(c.get("number", "1")) == staff:
+                    a.remove(c)
+    times = {id(el): (mi, t) for mi, t, el in walk}
+    prev = None
+    for mi, t, clef in events:
+        if clef == prev or mi >= len(measures):
+            prev = clef
+            continue
+        prev = clef
+        m = measures[mi]
+        c = _clef_el(clef, staff)
+        if single:
+            del c.attrib["number"]
+        if t == 0:
+            _put(_attributes_at_start(m), c)
+            continue
+        # mid-bar: before the first note of the staff from then on
+        for i, el in enumerate(list(m)):
+            if (el.tag == "note" and el.find("chord") is None and int(el.findtext("staff") or 1) == staff
+                    and id(el) in times and times[id(el)][1] >= t):
+                a = ET.Element("attributes")
+                a.append(c)
+                m.insert(i, a)
+                break
+        else:
+            a = ET.Element("attributes")
+            a.append(c)
+            m.append(a)
+    for m in measures:
+        for a in m.findall("attributes"):
+            if len(a) == 0:
+                m.remove(a)
+
+
+def _fix_times(part: ET.Element, events: list):
+    """A time signature printed where the reading has another (or none): put in."""
+    measures = part.findall("measure")
+    read = []
+    for i, m in enumerate(measures):
+        for t in m.iter("time"):
+            b, k = t.findtext("beats"), t.findtext("beat-type")
+            if b and k and b.isdigit() and k.isdigit():
+                read.append((i, Fraction(0), (int(b), int(k))))
+    for mi, ts in events:
+        if mi >= len(measures) or _at(read, mi, Fraction(0)) == ts:
+            continue
+        m = measures[mi]
+        for a in m.findall("attributes"):
+            for t in a.findall("time"):
+                a.remove(t)
+        t = ET.Element("time")
+        ET.SubElement(t, "beats").text = str(ts[0])
+        ET.SubElement(t, "beat-type").text = str(ts[1])
+        _put(_attributes_at_start(m), t)
+        read = sorted([e for e in read if e[0] != mi] + [(mi, Fraction(0), ts)], key=lambda e: (e[0], e[1]))
+
+
+def _rewrite_keys(measures: list, events: list):
+    for m in measures:
+        for a in m.findall("attributes"):
+            for k in a.findall("key"):
+                a.remove(k)
+    prev = None
+    for mi, _, fifths in events:
+        if fifths == prev or mi >= len(measures):
+            continue
+        prev = fifths
+        k = ET.Element("key")
+        ET.SubElement(k, "fifths").text = str(fifths)
+        _put(_attributes_at_start(measures[mi]), k)
+    for m in measures:
+        for a in m.findall("attributes"):
+            if len(a) == 0:
+                m.remove(a)

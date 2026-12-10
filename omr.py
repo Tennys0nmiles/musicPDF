@@ -101,6 +101,8 @@ class Book:
     dynamics: list[Mark] = field(default_factory=list)
     text: object = None   # pdftext.PdfText: the words a born-digital PDF prints, else None
     clefless: set[tuple[int, int]] = field(default_factory=set)  # (part, measure) on a line where a staff had no clef read
+    # (part, staff, measures of the line): that staff's notes were pitched as in a treble clef
+    clef_missed: list[tuple[int, int, list[int]]] = field(default_factory=list)
 
 
 CLEAN_SCANS = True  # pages that are a picture (a scan) go through the photo cleanup
@@ -277,6 +279,7 @@ def _read_book(omr: Path, book: Book):
                 if (lines is not None and len(lines.findall("line")) == 5 and staff.get("id") in staff_of
                         and staff.get("id") not in with_clef):
                     book.clefless |= {(staff_of[staff.get("id")][0], st.measure) for st in stacks}
+                    book.clef_missed.append((*staff_of[staff.get("id")], sorted({st.measure for st in stacks})))
             for cn in sysx.iter("chord-name"):
                 b = cn.find("bounds")
                 if b is None:

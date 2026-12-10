@@ -1,0 +1,130 @@
+"""Check signs.py on a made-up page: the print shows a key of two flats and a small treble
+clef in the bass staff before bar 2; the reading has one flat and no clef change. The bass
+notes of bar 2 must be read again under the treble clef, and every note keyed to B and E
+flat. Then a bar of 16ths where the print shows a sharp and a 16th rest the reading lacks
+(no Audiveris needed). And a line whose bass clef the reader missed.
+
+    .venv/bin/python tests/signs.py          (Windows: .venv\\Scripts\\python.exe tests\\signs.py)
+"""
+import sys
+import xml.etree.ElementTree as ET
+from fractions import Fraction
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import signs  # noqa: E402
+from omr import Book, Head, Stack, System  # noqa: E402
+
+IL = 20.0
+TREBLE, BASS = (100.0, 180.0), (300.0, 380.0)   # staff top and bottom lines
+
+
+class Print:
+    """What PdfText gives signs.py: SMuFL glyphs by page."""
+    def __init__(self, music):
+        self.music = music
+
+    def __bool__(self):
+        return True
+
+
+def glyph(x, y_mid, cp, w=20.0, h=40.0):
+    return (x, y_mid - h / 2, x + w, y_mid + h / 2, cp)
+
+
+def flat_at(x, pitch_y):   # a flat's bowl, 0.7 space above its foot
+    foot = pitch_y + 0.7 * IL
+    return (x, foot - 2.5 * IL, x + 14, foot, signs.FLAT)
+
+
+music = [
+    glyph(20, 150, 0xE050, h=150), glyph(20, 320, 0xE062, h=70),          # treble, bass clefs
+    flat_at(70, 140), flat_at(90, 110),                                    # B4, E5 (treble)
+    flat_at(70, 360), flat_at(90, 330),                                    # B2, E3 (bass)
+    glyph(450, 340, 0xE050, w=16, h=110),                                  # small treble clef, bass staff
+    glyph(200, 340, 0xE0A4), glyph(560, 340, 0xE0A4),                      # noteheads
+]
+system = System(sheet=1, staves=[TREBLE, BASS],
+                stacks=[Stack(0, 10, 480, [(200, Fraction(0))]), Stack(1, 480, 900, [(560, Fraction(0))])],
+                staff_parts=[(0, 1), (0, 2)])
+book = Book(mxl=Path("x"), pages=[], systems=[system], text=Print({0: music}),
+            heads=[Head(1, 0, 0, 2, 0, 0.9, (200, 330, 20, 20)), Head(1, 1, 0, 2, 0, 0.9, (560, 330, 20, 20))])
+
+reading = """<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>-1</fifths></key>
+<time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves>
+<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+<note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>4</duration></backup>
+<note><pitch><step>B</step><alter>-1</alter><octave>2</octave></pitch><duration>4</duration><voice>5</voice><staff>2</staff></note>
+</measure>
+<measure number="2">
+<note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>4</duration></backup>
+<note><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration><voice>5</voice><staff>2</staff></note>
+</measure></part></score-partwise>"""
+score = ET.fromstring(reading)
+signs.fix(score, book)
+
+ms = score.find("part").findall("measure")
+def pitch(m, staff):
+    n = next(n for n in ms[m].findall("note") if n.findtext("staff") == str(staff))
+    return n.findtext("pitch/step") + {"-1": "b", "1": "#"}.get(n.findtext("pitch/alter") or "", "") + n.findtext("pitch/octave")
+clefs2 = [(i + 1, c.findtext("sign")) for i, m in enumerate(ms) for c in m.iter("clef") if c.get("number") == "2"]
+checks = {
+    f"key of two flats ({ms[0].findtext('attributes/key/fifths')})": ms[0].findtext("attributes/key/fifths") == "-2",
+    f"bar 1 treble E flat ({pitch(0, 1)})": pitch(0, 1) == "Eb5",
+    f"bar 1 bass B flat, under the bass clef ({pitch(0, 2)})": pitch(0, 2) == "Bb2",
+    f"bar 2 bass under the treble clef: B flat 4 ({pitch(1, 2)})": pitch(1, 2) == "Bb4",
+    f"bass clefs F then G ({clefs2})": clefs2 == [(1, "F"), (2, "G")],
+}
+
+# A bar of 2/4 on one treble staff: C#5 D5 (16th rest) E5 16ths, F5 quarter. The reader
+# missed the sharp and the rest: its chords stand at 0, 1/16, 2/16, 3/16.
+music2 = [glyph(20, 150, 0xE050, h=150),
+          glyph(176, 130, signs.SHARP, w=16, h=50),                     # sharp before C5
+          glyph(200, 130, 0xE0A4), glyph(260, 120, 0xE0A4),            # C5, D5
+          glyph(320, 140, 0xE4E7, w=14, h=50),                          # 16th rest
+          glyph(380, 110, 0xE0A4), glyph(440, 100, 0xE0A4)]            # E5, F5
+system2 = System(sheet=1, staves=[TREBLE], staff_parts=[(0, 1)],
+                 stacks=[Stack(0, 10, 500, [(210, Fraction(0)), (270, Fraction(1, 16)),
+                                            (390, Fraction(2, 16)), (450, Fraction(3, 16))])])
+book2 = Book(mxl=Path("x"), pages=[], systems=[system2], text=Print({0: music2}))
+note = "<note><pitch><step>%s</step><octave>5</octave></pitch><duration>%d</duration><voice>1</voice><type>%s</type></note>"
+score2 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key>
+<time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+%s</measure></part></score-partwise>""" % "".join(note % n for n in [("C", 1, "16th"), ("D", 1, "16th"), ("E", 1, "16th"), ("F", 4, "quarter")]))
+signs.fix(score2, book2)
+got = [("r" if n.find("rest") is not None else n.findtext("pitch/step") + {"1": "#"}.get(n.findtext("pitch/alter") or "", ""))
+       + n.findtext("duration") for n in score2.iter("note")]
+checks[f"sharp and rest put in ({' '.join(got)})"] = got == ["C#1", "D1", "r1", "E1", "F4"]
+
+# A line where the reader read no clef on the bass staff (bar 2): it pitched that staff's
+# notes as under a treble clef (the middle line's D3 as B4, flat by the key) while its score
+# goes on in the bass clef. No print to go by: they move to the bass clef, and stay flagged.
+score3 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>-1</fifths></key>
+<time><beats>2</beats><beat-type>4</beat-type></time><staves>2</staves>
+<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>2</duration></backup>
+<note><pitch><step>F</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note>
+</measure>
+<measure number="2">
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>2</duration></backup>
+<note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+</measure></part></score-partwise>""")
+book3 = Book(mxl=Path("x"), pages=[], clef_missed=[(0, 2, [1])], clefless={(0, 1)})
+guessed = signs.fix_clefless(score3, book3)
+got = [n.findtext("pitch/step") + {"-1": "b"}.get(n.findtext("pitch/alter") or "", "") + n.findtext("pitch/octave")
+       for n in score3.findall("part/measure")[1].findall("note")]
+checks[f"clefless bass line moved to the bass clef ({' '.join(got)}), flagged {sorted(guessed)}"] = \
+    got == ["A4", "D3", "Bb2"] and guessed == {(0, 1)}
+
+for name, ok in checks.items():
+    print(("ok    " if ok else "FAIL  ") + name)
+sys.exit(0 if all(checks.values()) else 1)

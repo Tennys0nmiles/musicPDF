@@ -139,7 +139,7 @@ def apply(score: ET.Element, book: Book, ottavas: list[Ottava], staff_part) -> i
         (m0, t0), (m1, t1) = _span(system, o.x0, o.x1)
         shift = 1 if o.size == 8 else 2
         first = last = None
-        for mi in range(m0, m1 + 1):
+        for mi in range(m0, min(m1 + 1, len(measures))):   # (a part the reader cut short)
             m, pos, onset, div = measures[mi], 0, 0, None
             for el in m:
                 if el.tag == "attributes" and el.find("divisions") is not None:

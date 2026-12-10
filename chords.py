@@ -42,6 +42,7 @@ class _Word:
     img: np.ndarray                 # normalized (superscripts enlarged), ink=True
     raw: np.ndarray                 # original word pixels, ink=True
     reads: list = None              # chord parses from several OCR variants (None = unreadable)
+    printed: bool = False           # read from the PDF's own text, not its pixels
     plain: str = ""                 # unrestricted OCR, to spot ordinary words ("Free time")
     label: str | None = None        # consensus of `reads`
 
@@ -154,6 +155,28 @@ def _chord(img: np.ndarray) -> str | None:
     words = ocr.read_line(np.pad(img, 6), allowed=CHORD_CHARS, space=0.9)
     text = ocr.best(words, lambda t: parse(t.replace("♯", "#").replace("♭", "b")) is not None) if words else None
     return parse(text.replace("♯", "#").replace("♭", "b")) if text else None
+
+
+# How a PDF's text spells what a chord name's signs say
+PRINTED = {"♭": "b", "♯": "#", "Δ": "maj", "°": "dim", "ø": "m7b5", "−": "m", "-": "m"}
+
+
+def _from_print(word: _Word, book: Book):
+    """A born-digital PDF's own text for the word, where it prints text there: exact, so it
+    stands in for reading the pixels (a chord name if it is one, else no chord)."""
+    if not book.text:
+        return
+    x0, y0, x1, y1 = word.box
+    text = book.text.in_box(word.sheet - 1, (x0, y0, x1 - x0, y1 - y0)).strip()
+    if not text:
+        return
+    t = text.replace(" ", "")
+    for sign, spelt in PRINTED.items():
+        t = t.replace(sign, spelt)
+    t = re.sub(r"ma(?=\d)", "maj", t).replace("M7", "maj7")
+    label = "N.C." if re.fullmatch(r"N\.?C\.?", t) else t if CHORD_RE.match(t) and t.count("(") == t.count(")") else None
+    word.printed, word.plain, word.label = True, text, label
+    word.reads = [label] * 4
 
 
 def _ocr(word: _Word, tmp: Path, n: int):
@@ -288,8 +311,10 @@ def _read_words(book: Book, progress=None) -> list[_Word]:
     for system in book.systems:
         words += _words(book.pages[system.sheet - 1], system, prev)
         prev = system
+    for w in words:
+        _from_print(w, book)
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(min(os.cpu_count() or 4, 8)) as ex:
-        futures = [ex.submit(_ocr, w, Path(tmp), i) for i, w in enumerate(words)]
+        futures = [ex.submit(_ocr, w, Path(tmp), i) for i, w in enumerate(words) if not w.printed]
         for k, f in enumerate(as_completed(futures), 1):
             f.result()
             if progress:
@@ -329,6 +354,10 @@ def _vote(words: list[_Word], book: Book) -> dict[int, str]:
             pooled.setdefault(find(i), []).extend(w.reads)
     labels = {}
     for i, w in enumerate(words):
+        if w.printed:
+            if w.label:
+                labels[i] = w.label
+            continue
         if _is_prose(w.plain) or not any(w.reads):
             continue
         group = pooled.get(find(i))
