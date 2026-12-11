@@ -168,6 +168,8 @@ class PdfText:
                         continue
                     out.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ch, j, gap, last))
                     gap, last = False, j
+                if music:
+                    music += _dropped_twins(page, music, left, top, k, raw, ctypes, lily)
                 if lily:
                     music = _octave_clefs(music, out)
                 self.chars[i] = out
@@ -282,4 +284,38 @@ def _octave_clefs(music: list[tuple], chars: list[tuple]) -> list[tuple]:
                         g = (*g[:4], OCTAVE_CLEFS[g[4]][1])
                         break
         out.append(g)
+    return out
+
+
+def _dropped_twins(page, music: list[tuple], left: float, top: float, k: float, raw, ctypes, lily) -> list[tuple]:
+    """PDFium's text layer drops a character that repeats one just before it close by (it
+    takes it for text printed twice, as some PDFs fake bold): the lower 4 of a 4/4, a
+    third's second head. Each such text object of a music font is still there, its text
+    empty: it is the sign of the same size printed nearest it."""
+    out = []
+    tp = None
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT]):
+        font = raw.FPDFTextObj_GetFont(obj.raw)
+        n = raw.FPDFFont_GetBaseFontName(font, None, 0)
+        buf = ctypes.create_string_buffer(max(n, 1))
+        raw.FPDFFont_GetBaseFontName(font, buf, n)
+        name = buf.value.decode("latin-1").split("+", 1)[-1].replace(" ", "")
+        if name not in SMUFL_FONTS and not (lily and re.search(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name)):
+            continue
+        if tp is None:
+            tp = page.get_textpage()
+        if raw.FPDFTextObj_GetText(obj.raw, tp.raw, None, 0) > 2:
+            continue   # its text kept: already read
+        l, b, r, t = obj.get_bounds()
+        box = ((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k)
+        w, h = box[2] - box[0], box[3] - box[1]
+        if w <= 0 or h <= 0:
+            continue
+        if any(abs(g[0] - box[0]) < 0.2 * w and abs(g[1] - box[1]) < 0.2 * h for g in music):
+            continue   # read already (LilyPond's signs have no text to give)
+        twins = [g for g in music if abs((g[2] - g[0]) - w) < 0.05 * w + 1 and abs((g[3] - g[1]) - h) < 0.05 * h + 1
+                 and abs(g[0] - box[0]) < 0.5 * w and abs(g[1] - box[1]) < 3 * h]
+        if twins:
+            g = min(twins, key=lambda g: abs(g[1] - box[1]))
+            out.append((*box, g[4]))
     return out
