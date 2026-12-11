@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 # Our music reader: musicPDF-omr, our own copy of Audiveris 5.11 (AGPL-3.0), built by that
 # repository's release workflow. Changing OMR_RELEASE makes setup replace an older copy.
-OMR_RELEASE=mp5
+OMR_RELEASE=mp7
 AUDIVERIS=https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OMR_RELEASE/Audiveris-5.11.0
 UV=https://github.com/astral-sh/uv/releases/download/0.13.13
 TESSDATA_URL=https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata

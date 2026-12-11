@@ -63,11 +63,12 @@ OCTAVE_LABEL = re.compile(r"^\(?(8|15)(va|vb|ma|mb|a|b|alta|bassa)?\)?\.?$", re.
 
 
 def _printed_word(book: Book, page: int, x0: int, x1: int, cy: int, il: float) -> bool:
-    """Whether the PDF's text layer has a word other than an octave label ("8va", "(8)",
-    as LilyPond sets them in text) where a dashed line's label stands."""
-    box = (int(x0 - 0.5 * il), int(cy - 2.2 * il), int(x1 - x0 + 0.5 * il), int(4.6 * il))
+    """Whether the PDF's text layer has a word where a dashed line's label stands (dim.,
+    or lyrics with their extender line), not an octave label: a letter no octave label
+    has ("8va", "15ma", "8vb", "8 alta", "8 bassa", in part when one overruns the box)."""
+    box = (int(x0 - il), int(cy - 2.2 * il), int(x1 - x0 + 1.5 * il), int(4.6 * il))
     text = "".join(book.text.in_box(page, box).split())
-    return any(ch.isalpha() for ch in text) and not OCTAVE_LABEL.match(text)
+    return not OCTAVE_LABEL.match(text) and any(ch.isalpha() and ch.lower() not in "vambltso" for ch in text)
 
 
 def find(book: Book) -> list[Ottava]:
