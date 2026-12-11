@@ -196,8 +196,11 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
    - an accidental touching its note, which Audiveris reads as an extra
      notehead (D♭ → a C+D chord), turned back into the accidental;
    - rhythm: quadruplets in 6/8, invented triplets (the "3" of "Play 3 times"),
-     triplets whose "3" the engraver left off after the first few, lost or extra
-     dots, whole-bar rests — each applied only when it makes the bar add up exactly;
+     triplets whose "3" the engraver left off after the first few (beamed in threes
+     or sixes, across the staves too, or a quarter and an eighth over triplet
+     eighths), lost or extra dots, whole-bar rests — each applied only when it makes
+     the bar add up exactly;
+   - ties the reader took for slurs (a chord held over the barline) made ties again;
    - notes our reader saw but could not place in time (dense piano writing): it
      writes them where the page puts them, after the notes they follow or under
      the notes they stand under, and marks them; their bars are flagged, since the
