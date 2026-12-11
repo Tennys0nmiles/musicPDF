@@ -153,6 +153,26 @@ for el in m:
         t += int(el.findtext("duration"))
 checks[f"a rest read a beat early in a voice of its own put after its line ({got[-1]})"] = got[-1] == ("r", 6, "5")
 
+# The right hand's two halves with the left hand's whole-bar chord read between them, all
+# as one voice: each hand plays from the start of the bar, the left in a voice of its own.
+def hn(step, d, staff, chord=False):
+    return (f"<note>{'<chord/>' if chord else ''}<pitch><step>{step}</step><octave>3</octave></pitch>"
+            f"<duration>{d}</duration><voice>1</voice><staff>{staff}</staff></note>")
+m = ET.fromstring("<measure>" + hn("D", 4, 1) + hn("G", 8, 2) + hn("B", 8, 2, True) + hn("E", 4, 1)
+                  + "<backup><duration>16</duration></backup></measure>")
+fixup._split_staves(m, 8)
+t, got = 0, []
+for el in m:
+    if el.tag in ("backup", "forward"):
+        t += int(el.findtext("duration")) * (-1 if el.tag == "backup" else 1)
+    elif el.tag == "note":
+        if el.find("chord") is None:
+            start = t
+            t += int(el.findtext("duration"))
+        got.append((el.findtext("pitch/step"), start, el.findtext("voice")))
+checks[f"a voice run from one hand to the other and back split, each from the bar's start ({got})"] = \
+    sorted(got) == [("B", 0, "5"), ("D", 0, "1"), ("E", 4, "1"), ("G", 0, "5")]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

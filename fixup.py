@@ -72,6 +72,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 # to repair towards, and a lone "3" there is a fingering, not a triplet.
                 _drop_tuplets(m)
                 continue
+            _split_staves(m, expected)
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
             _implied_triplets(m, expected, state.get("meter", (3, 4)))
             _beat_triplets(m, expected, state.get("meter", (3, 4)), state["div"])
@@ -301,6 +302,59 @@ def _chain_voices(m: ET.Element, expected: int) -> bool:
                         el.find("voice").text = order[0][1]
         moved = True
     return moved
+
+
+def _split_staves(m: ET.Element, expected: int) -> bool:
+    """A voice the reader ran from one staff to the other, its notes one after another and
+    past the end of the bar, where each staff's notes on their own fill the bar exactly
+    (Mahler: the left hand's whole-bar chord read between the right hand's two halves):
+    each staff's notes play from the start of the bar, the other staff's in a voice of its
+    own. True if anything moved."""
+    changed = False
+    for (_, v), notes in _voices(m, by_staff=False).items():
+        staves = list(dict.fromkeys(n.findtext("staff", "1") for _, n in notes))
+        if len(staves) != 2 or notes[0][0] != 0 or _voice_end(notes) <= expected or not all(
+                notes[i + 1][0] == _voice_end(notes[:i + 1]) for i in range(len(notes) - 1)):
+            continue
+        desired, fills = {}, True
+        for st in staves:
+            t = 0
+            for _, n in notes:
+                if n.findtext("staff", "1") == st:
+                    desired[id(n)] = t
+                    t += int(n.findtext("duration", "0"))
+            fills = fills and t == expected
+        if not fills:
+            continue
+        mine = {id(n) for _, n in notes}
+        other = staves[1]
+        relabel, owner = [], None   # (in note order) the other staff's notes, chord notes too
+        for el in m.iter("note"):
+            if el.find("chord") is None:
+                owner = el
+            relabel.append(owner is not None and id(owner) in mine and el.findtext("staff", "1") == other)
+        added = []
+        for el in list(m):
+            if id(el) in mine:
+                i = list(m).index(el)
+                if i == 0 or m[i - 1].tag not in ("backup", "forward"):
+                    b = ET.Element("backup")
+                    ET.SubElement(b, "duration").text = "0"
+                    m.insert(i, b)
+                    added.append(b)
+        if not _move_notes(m, desired):
+            for b in added:
+                m.remove(b)
+            continue
+        used = {el.findtext("voice") for el in m.iter("note")}
+        base = 4 * (int(other) - 1) if other.isdigit() else 4
+        new = next((str(base + k) for k in range(1, 5) if str(base + k) not in used),
+                   str(max(int(u) for u in used if u and u.isdigit()) + 1))
+        for el, flip in zip(m.iter("note"), relabel):   # (_move_notes put copies in m)
+            if flip and el.find("voice") is not None:
+                el.find("voice").text = new
+        changed = True
+    return changed
 
 
 def _pack_voices(m: ET.Element) -> bool:
