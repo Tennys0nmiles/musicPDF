@@ -2,7 +2,8 @@
 clef in the bass staff before bar 2; the reading has one flat and no clef change. The bass
 notes of bar 2 must be read again under the treble clef, and every note keyed to B and E
 flat. Then a bar of 16ths where the print shows a sharp and a 16th rest the reading lacks
-(no Audiveris needed). And a line whose bass clef the reader missed.
+(no Audiveris needed). And a line whose bass clef the reader missed, and a clef change
+and its return the reader wrote at one time.
 
     .venv/bin/python tests/signs.py          (Windows: .venv\\Scripts\\python.exe tests\\signs.py)
 """
@@ -124,6 +125,49 @@ got = [n.findtext("pitch/step") + {"-1": "b"}.get(n.findtext("pitch/alter") or "
        for n in score3.findall("part/measure")[1].findall("note")]
 checks[f"clefless bass line moved to the bass clef ({' '.join(got)}), flagged {sorted(guessed)}"] = \
     got == ["A4", "D3", "Bb2"] and guessed == {(0, 1)}
+
+# The print changes the bass staff to a small treble clef in mid-bar and back to the bass
+# clef further on; the reader pitched each note under its clef, but wrote both clefs before
+# the first of them (Schumann, "Zum Schluss"). Pitches stay; the clefs go where printed.
+music4 = [
+    glyph(20, 150, 0xE050, h=150), glyph(20, 320, 0xE062, h=70),          # treble, bass clefs
+    glyph(470, 340, 0xE050, w=16, h=110),                                  # small treble clef
+    glyph(700, 320, 0xE062, w=16, h=50),                                   # small bass clef
+    glyph(200, 340, 0xE0A4), glyph(500, 340, 0xE0A4), glyph(760, 340, 0xE0A4),
+]
+system4 = System(sheet=1, staves=[TREBLE, BASS],
+                 stacks=[Stack(0, 10, 420, [(200, Fraction(0))]),
+                         Stack(1, 420, 900, [(500, Fraction(0)), (760, Fraction(1, 4))])],
+                 staff_parts=[(0, 1), (0, 2)])
+book4 = Book(mxl=Path("x"), pages=[], systems=[system4], text=Print({0: music4}),
+             heads=[Head(1, 0, 0, 2, 0, 0.9, (200, 330, 20, 20)), Head(1, 1, 0, 2, 0, 0.9, (500, 330, 20, 20)),
+                    Head(1, 1, 0, 2, 0, 0.9, (760, 330, 20, 20))])
+score4 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+<time><beats>2</beats><beat-type>4</beat-type></time><staves>2</staves>
+<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>2</duration></backup>
+<note><pitch><step>D</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note>
+</measure>
+<measure number="2">
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>2</duration></backup>
+<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>
+<attributes><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+<note><pitch><step>D</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+</measure></part></score-partwise>""")
+signs.fix(score4, book4)
+m2 = score4.findall("part/measure")[1]
+seq = []
+for el in m2:
+    if el.tag == "attributes":
+        seq += [c.findtext("sign") for c in el.findall("clef") if c.get("number") == "2"]
+    elif el.tag == "note" and el.findtext("staff") == "2":
+        seq.append(el.findtext("pitch/step") + el.findtext("pitch/octave"))
+checks[f"two clefs read at one time: pitches kept, clefs as printed ({' '.join(seq)})"] = \
+    seq == ["G", "B4", "F", "D3"]
 
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)

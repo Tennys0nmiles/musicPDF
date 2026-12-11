@@ -673,9 +673,15 @@ def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: li
     changed: set[int] = set()
     clef_wrong: set[int] = set()
     key_wrong = False
+    # The reader may write two clefs of a staff at one time (a clef change in mid-bar and
+    # the one back, both before the notes between them): it pitched those notes under the
+    # first, so which one held is not known from the score; that staff's clefs are written
+    # again as printed, its pitches left as read.
+    doubled = {s for s, ev in read_clefs.items() if s in clef_staves
+               and len({(m, t) for m, t, _ in ev}) < len({(m, t, c) for m, t, c in ev})}
     for m, t, el in notes:
         staff = int(el.findtext("staff") or 1)
-        if staff in clef_staves:
+        if staff in clef_staves and staff not in doubled:
             p, r = _at(printed_clefs[staff], m, t), _at(read_clefs[staff], m, t)
             if p and r and p != r and _middle(r) is not None:
                 shifts[id(el)] = _middle(p) - _middle(r)
@@ -687,13 +693,13 @@ def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: li
                 rekey.add(id(el))
                 key_wrong = True
                 changed.add(m)
-    if not changed:
+    if not changed and not doubled:
         return set()
     keyed = _merged_keys(pkeys, read_keys) if key_wrong else read_keys
     _repitch(notes, shifts, rekey, keyed)
     # the signs
     measures = part.findall("measure")
-    for staff in clef_wrong:
+    for staff in clef_wrong | doubled:
         _rewrite_clefs(part, measures, staff, printed_clefs[staff], walk)
     if key_wrong:
         _rewrite_keys(measures, keyed)

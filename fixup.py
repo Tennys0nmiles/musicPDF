@@ -81,6 +81,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             if _pack_voices(m):
                 unsure.add((pi, i))
     unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | guessed
+    unsure |= _untimed(score)
     unsure |= _split_parts(score) | doubtful
     unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
     flagged = set()
@@ -736,6 +737,21 @@ def _dropped_heads(score: ET.Element, book: Book, explained: set[int]) -> set[tu
             notes = sum(1 for n in m.iter("note") if n.find("rest") is None)
             if heads.get((pi, i), 0) > notes:
                 out.add((pi, i))
+    return out
+
+
+def _untimed(score: ET.Element) -> set[tuple[int, int]]:
+    """(part, measure) pairs holding notes the reader saw but could not place in time: it
+    writes them where their place on the page suggests (after the voice they follow, or
+    under the notes they stand under), marked with an id "mp-untimed-N", taken off here.
+    Their pitches are read; their rhythm is a guess."""
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        for i, m in enumerate(part.findall("measure")):
+            for n in m.iter("note"):
+                if n.get("id", "").startswith("mp-untimed-"):
+                    out.add((pi, i))
+                    del n.attrib["id"]
     return out
 
 
