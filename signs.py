@@ -511,6 +511,7 @@ def _drop_rests(score: ET.Element, printed: dict[tuple, Counter]):
                         if not dur or _voice_end(m, staff, voice, div) != full + dur:
                             continue
                         kids = list(m)
+                        others = _other_onsets(m, el, div)
                         i = kids.index(el)
                         back = next((e for e in kids[i + 1:] if e.tag in ("backup", "forward")), None)
                         was = back.findtext("duration") if back is not None else None
@@ -523,8 +524,7 @@ def _drop_rests(score: ET.Element, printed: dict[tuple, Counter]):
                                 m.remove(back)
                         elif back is not None:
                             back.find("duration").text = str(int(back.findtext("duration") or 0) + dur)
-                        if _voice_end(m, staff, voice, div) != full or any(
-                                _voice_end(m, *sv, div) > full for sv in _staff_voices(m)):
+                        if _voice_end(m, staff, voice, div) != full or _other_onsets(m, None, div, staff, voice) != others:
                             m[:] = kids   # the other voices no longer line up: leave the bar
                             if back is not None:
                                 back.find("duration").text = was
@@ -533,8 +533,12 @@ def _drop_rests(score: ET.Element, printed: dict[tuple, Counter]):
                         break
 
 
-def _staff_voices(m: ET.Element) -> set[tuple[str, str]]:
-    return {(el.findtext("staff") or "1", el.findtext("voice") or "1") for el in m.findall("note")}
+def _other_onsets(m: ET.Element, el: ET.Element | None, div: int, staff: str = "", voice: str = "") -> list:
+    """The onsets of the notes of every voice but el's (or but staff/voice's), in order."""
+    if el is not None:
+        staff, voice = el.findtext("staff") or "1", el.findtext("voice") or "1"
+    return [(id(n), t) for _, t, n in _walk_measure(m, div)
+            if ((n.findtext("staff") or "1"), (n.findtext("voice") or "1")) != (staff, voice)]
 
 
 def _fix_rests(score: ET.Element, missed: list[tuple]):
