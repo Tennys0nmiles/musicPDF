@@ -105,6 +105,22 @@ checks[f"beamed threes off the beat, or after marked ones, made triplets ({a}; {
     a == [(2 * i, 2) for i in range(6)] and b == [(2 * i, 2) for i in range(6)] \
     and [el.findtext("duration") for el in m if el.tag == "backup"] == ["12"]
 
+# A chord held over the barline whose ties the reader took for slurs: ties again; a slur
+# to a note of another pitch, or to the same one carrying a syllable, stays a slur.
+def sl(step, kind, d=4, lyric=""):
+    return (f"<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>{d}</duration><voice>1</voice>"
+            f"<type>half</type>{lyric}<notations><slur type=\"{kind}\" number=\"1\"/></notations></note>")
+score = ET.fromstring("<score-partwise><part id=\"P1\"><measure number=\"1\">"
+                      "<attributes><divisions>2</divisions></attributes>" + sl("D", "start") + sl("D", "stop")
+                      + "</measure><measure number=\"2\">" + sl("D", "start", 4) + sl("E", "stop", 4)
+                      + "</measure><measure number=\"3\">" + sl("E", "start", 8) + "</measure><measure number=\"4\">"
+                      + sl("E", "stop", 8, "<lyric><text>la</text></lyric>") + "</measure></part></score-partwise>")
+fixup._slurs_to_ties(score)
+got = [(n.findtext("pitch/step"), [t.get("type") for t in n.findall("tie")], [x.get("type") for x in n.findall("notations/slur")])
+       for n in score.iter("note")]
+checks[f"a slur from a note to the same one after it is a tie ({got})"] = got == [
+    ("D", ["start"], []), ("D", ["stop"], []), ("D", [], ["start"]), ("E", [], ["stop"]), ("E", [], ["start"]), ("E", [], ["stop"])]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

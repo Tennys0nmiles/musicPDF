@@ -54,6 +54,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _drop_symbols_in_text(score, book)     # again: a re-read text may have grown over one
     _add_tempo(score, book)
     _repeat_counts(score)
+    _slurs_to_ties(score)
     used = _fix_glued_accidentals(score, book)
     octaves.apply(score, book, octaves.find(book),
                   lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
@@ -102,6 +103,65 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 flagged.add(i + 1)
     _even_bars(score)
     return tree, sorted(flagged)
+
+
+def _slurs_to_ties(score: ET.Element):
+    """The reader takes some ties for slurs (a chord held over the barline, each of its
+    notes tied: Mahler's "Nun seh' ich wohl"). A slur from a note to the next one of the
+    same pitch on the same staff is a tie, the note going on: in one bar the second starts
+    as the first ends; over a barline the first ends its voice's bar and the second starts
+    the next bar. Not when the second has a syllable of its own or either is marked
+    (staccato under a slur: played again)."""
+    for part in score.findall("part"):
+        at: dict[int, tuple] = {}   # id(note) -> (bar, onset, end, voice key)
+        ends: dict[tuple, int] = {}  # (bar, voice key) -> where the voice's last note ends
+        order = []
+        for i, m in enumerate(part.findall("measure")):
+            pos = last = 0
+            for el in m:
+                if el.tag in ("backup", "forward"):
+                    d = int(el.findtext("duration") or 0)
+                    pos += -d if el.tag == "backup" else d
+                elif el.tag == "note" and el.find("grace") is None:
+                    d = int(el.findtext("duration") or 0)
+                    if el.find("chord") is None:
+                        last = pos
+                        pos += d
+                    key = (el.findtext("staff", "1"), el.findtext("voice", "1"))
+                    at[id(el)] = (i, last, last + d, key)
+                    ends[(i, key)] = max(ends.get((i, key), 0), last + d)
+                    order.append(el)
+        open_: dict[str, tuple] = {}
+        pairs = []
+        for n in order:
+            for nots in n.findall("notations"):
+                for sl in nots.findall("slur"):
+                    num = sl.get("number", "1")
+                    if sl.get("type") == "start":
+                        open_[num] = (n, nots, sl)
+                    elif sl.get("type") == "stop" and num in open_:
+                        pairs.append((open_.pop(num), (n, nots, sl)))
+        for (a, a_nots, a_sl), (b, b_nots, b_sl) in pairs:
+            if a.find("pitch") is None or b.find("pitch") is None or a is b:
+                continue
+            same = all(a.findtext(f"pitch/{k}", "0") == b.findtext(f"pitch/{k}", "0") for k in ("step", "octave", "alter"))
+            if not same or a.findtext("staff", "1") != b.findtext("staff", "1"):
+                continue
+            (bar_a, _, end_a, key_a), (bar_b, on_b, _, _) = at[id(a)], at[id(b)]
+            if not ((bar_b == bar_a and on_b == end_a)
+                    or (bar_b == bar_a + 1 and on_b == 0 and end_a == ends[(bar_a, key_a)])):
+                continue
+            if any(t.get("type") == "start" for t in a.findall("tie")) or any(t.get("type") == "stop" for t in b.findall("tie")):
+                continue
+            if b.find("lyric") is not None or a.find("notations/articulations") is not None \
+                    or b.find("notations/articulations") is not None:
+                continue   # a new syllable, or notes marked (portato): played again
+            for note, nots, sl, kind in ((a, a_nots, a_sl, "start"), (b, b_nots, b_sl, "stop")):
+                nots.remove(sl)
+                ET.SubElement(nots, "tied", {"type": kind})
+                kids = list(note)
+                at_ = max(i for i, c in enumerate(kids) if c.tag in ("duration", "tie", "chord", "pitch", "rest", "unpitched", "grace", "cue")) + 1
+                note.insert(at_, ET.Element("tie", {"type": kind}))
 
 
 def _double_heads(m: ET.Element):
