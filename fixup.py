@@ -239,7 +239,9 @@ def _chain_voices(m: ET.Element, expected: int) -> bool:
     other hand: when it lost a dot there, the pieces come out overlapping or apart by a
     note or two. Where some of a staff's voices, each without gaps, add up to exactly one
     bar and each starts within an eighth of the bar of where the one before ends, play
-    them one after another as one voice. True if anything moved."""
+    them one after another as one voice. A voice that is only a rest may have been put
+    anywhere (Mahler's quarter rest read a beat early, under its voice's last note): it
+    may be moved any distance. True if anything moved."""
     t, info = 0, {}
     for el in m:
         if el.tag in ("backup", "forward"):
@@ -254,10 +256,11 @@ def _chain_voices(m: ET.Element, expected: int) -> bool:
                 continue
             d = int(el.findtext("duration") or 0)
             if v is None:
-                v = info[key] = {"start": t, "end": t, "len": 0, "first": el, "last": el, "gaps": False}
+                v = info[key] = {"start": t, "end": t, "len": 0, "first": el, "last": el, "gaps": False, "rests": True}
             elif t != v["end"]:
                 v["gaps"] = True
             v["end"], v["len"], v["last"] = t + d, v["len"] + d, el
+            v["rests"] = v["rests"] and el.find("rest") is not None
             t += d
     moved = False
     for staff in sorted({k[0] for k in info}):
@@ -270,7 +273,7 @@ def _chain_voices(m: ET.Element, expected: int) -> bool:
                     continue
                 cum, shifts = 0, []
                 for k in order:
-                    if abs(cum - info[k]["start"]) > expected / 8:
+                    if abs(cum - info[k]["start"]) > expected / 8 and not (info[k]["rests"] and k != order[0]):
                         break
                     shifts.append(cum - info[k]["start"])
                     cum += info[k]["len"]

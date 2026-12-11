@@ -135,6 +135,24 @@ got = [(n.findtext("pitch/step"), [t.get("type") for t in n.findall("tie")], len
 checks[f"a tie hung on a chord's other note moved to the note it ties ({got})"] = \
     got == [("C", ["start"], 0), ("E", [], 0), ("C", ["stop"], 0)]
 
+# A quarter rest the reader put a beat early, in a voice of its own, under the last note of
+# a line one beat short: it goes after that note, and the line's eighths keep no dots.
+def bn(step, d, v="5", rest=False):
+    body = "<rest/>" if rest else f"<pitch><step>{step}</step><octave>3</octave></pitch>"
+    return f"<note>{body}<duration>{d}</duration><voice>{v}</voice><staff>2</staff></note>"
+m = ET.fromstring("<measure>" + "".join(bn(s, 1) for s in "GGDF") + bn("B", 2)
+                  + "<backup><duration>6</duration></backup><forward><duration>4</duration></forward>"
+                  + bn("", 2, "6", True) + "<backup><duration>6</duration></backup></measure>")
+fixup._chain_voices(m, 8)
+t, got = 0, []
+for el in m:
+    if el.tag in ("backup", "forward"):
+        t += int(el.findtext("duration")) * (-1 if el.tag == "backup" else 1)
+    elif el.tag == "note":
+        got.append((el.findtext("pitch/step") or "r", t, el.findtext("voice")))
+        t += int(el.findtext("duration"))
+checks[f"a rest read a beat early in a voice of its own put after its line ({got[-1]})"] = got[-1] == ("r", 6, "5")
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
