@@ -460,6 +460,9 @@ def _thirds_wanted(part: ET.Element) -> bool:
             groups = _beat_groups(notes, expected, meter, state["div"])
             if groups and any(int(n.findtext("duration")) % 3 for g in groups for n in g):
                 return True
+            plan = _offbeat_groups(notes, expected, meter) if _voice_end(notes) <= expected else None
+            if plan and any(int(g[0].findtext("duration")) % 3 for g in plan[0]):
+                return True
         if state["div"] % 3 and _stretched_chains(m, expected, meter, state["div"]):
             return True
     return False
@@ -483,6 +486,13 @@ def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
     for notes in _lines(m):
         excess = _voice_end(notes) - expected
         if excess <= 0:
+            plan = _offbeat_groups(notes, expected, meter)
+            if plan and all(int(g[0].findtext("duration")) % 3 == 0 for g in plan[0]):
+                groups, end = plan
+                old_end = _voice_end(notes)
+                for group in groups:
+                    _make_tuplet(m, group, len(group), 2 * len(group) // 3)
+                _grow_backup_after(m, notes[-1][1], end - old_end)
             continue
         groups, saved = [], 0
         for group in _triplet_groups(notes):
@@ -500,6 +510,40 @@ def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
             _make_tuplet(m, group, len(group), 2 * len(group) // 3)
         _grow_backup_after(m, notes[-1][1], -saved)
         _follow_line(m, before, line, old_on, expected)
+
+
+def _offbeat_groups(notes: list[tuple[int, ET.Element]], expected: int,
+                    meter: tuple[int, int]) -> tuple[list[list[ET.Element]], int] | None:
+    """A voice that fits its bar but whose beamed groups of three eighths (see
+    _triplet_groups) stand off the beat as read (or follow triplets marked so), and each
+    on a beat as triplets: in a meter of quarters three eighths beamed together are a
+    triplet, its "3" left off (Strauss's Cäcilie: a left hand of triplets, one voice of
+    the reader's from beat 1, read as plain eighths, ending at beat 4). The groups and
+    where the voice then ends."""
+    if meter[1] != 4 or not notes:
+        return None
+    beat = expected // meter[0]
+    groups = _triplet_groups(notes)
+    if not groups or any(2 * int(g[0].findtext("duration")) != beat for g in groups):
+        return None
+    members = {id(n) for g in groups for n in g}
+    new, pos = {}, notes[0][0]
+    for o, n in notes:
+        if o != pos and not new:
+            return None
+        if new and o != old_end:
+            return None   # a gap in the voice: left as read
+        new[id(n)] = pos
+        d = int(n.findtext("duration", "0"))
+        old_end = o + d
+        pos += d * 2 // 3 if id(n) in members else d
+    old = {id(n): o for o, n in notes}
+    # (the voice's own triplets, their "3" printed, say so too: the figure goes on unmarked)
+    marked = any(n.findtext("time-modification/actual-notes") == "3" for _, n in notes)
+    if pos > expected or not (marked or any(old[id(g[0])] % beat for g in groups)) \
+            or any(new[id(g[0])] % beat for g in groups):
+        return None
+    return groups, pos
 
 
 def _follow_line(m: ET.Element, before: dict, line: set, old_on: dict, expected: int):

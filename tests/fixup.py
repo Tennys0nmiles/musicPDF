@@ -87,6 +87,24 @@ got = {k: [(o, int(n.findtext("duration"))) for o, n in v] for k, v in fixup._vo
 checks[f"a figure beamed across the staves made triplets, its bass following ({got})"] = got == {
     ("*", "5"): [(2 * i, 2) for i in range(12)], ("*", "6"): [(0, 12)], ("*", "7"): [(12, 12)]}
 
+# 4/4, a voice of two groups of three eighths beamed, from beat 1, read as plain eighths:
+# it fits the bar, but its second group starts off the beat; as triplets both are on beats.
+# And a group with no "3" after one marked a triplet, in the same voice.
+def beamed(i, d, tm=""):
+    beam = ("begin", "continue", "end")[i % 3]
+    return (f"<note><pitch><step>C</step><octave>3</octave></pitch><duration>{d}</duration><voice>5</voice>"
+            f"<type>eighth</type>{tm}<staff>2</staff><beam number=\"1\">{beam}</beam></note>")
+m = ET.fromstring("<measure>" + "".join(beamed(i, 3) for i in range(6)) + "<backup><duration>18</duration></backup></measure>")
+fixup._implied_triplets(m, 24, (4, 4))
+a = [(o, int(n.findtext("duration"))) for o, n in list(fixup._voices(m).values())[0]]
+m = ET.fromstring("<measure>" + "".join(beamed(i, 2, TM) for i in range(3)) + "".join(beamed(i, 3) for i in range(3))
+                  + "<backup><duration>15</duration></backup></measure>")
+fixup._implied_triplets(m, 24, (4, 4))
+b = [(o, int(n.findtext("duration"))) for o, n in list(fixup._voices(m).values())[0]]
+checks[f"beamed threes off the beat, or after marked ones, made triplets ({a}; {b})"] = \
+    a == [(2 * i, 2) for i in range(6)] and b == [(2 * i, 2) for i in range(6)] \
+    and [el.findtext("duration") for el in m if el.tag == "backup"] == ["12"]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
