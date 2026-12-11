@@ -69,6 +69,24 @@ got = {k[1]: [(o, int(n.findtext("duration"))) for o, n in v] for k, v in fixup.
 checks[f"a line on a triplet grid with no 3 printed, put on it ({got})"] = got == {
     "1": [(0, 4), (4, 2), (6, 4)], "2": [(i, 2) for i in range(0, 12, 2)], "3": [(10, 2)], "4": [(2, 4), (8, 4)]}
 
+# 4/4, twelve eighths beamed six at a time, crossing between the staves, no "3" printed,
+# and a bass half note the reader put under the figure's seventh note (Minuit, chrétiens):
+# the figure becomes triplets and the half note goes where that note went (beat 3).
+def eighth(i):
+    beam = "begin" if i % 6 == 0 else "end" if i % 6 == 5 else "continue"
+    return (f"<note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration><voice>5</voice>"
+            f"<type>eighth</type><staff>{1 + i % 2}</staff><beam number=\"1\">{beam}</beam></note>")
+def half(v):
+    return (f"<note><pitch><step>C</step><octave>2</octave></pitch><duration>12</duration><voice>{v}</voice>"
+            f"<type>half</type><staff>2</staff></note>")
+m = ET.fromstring("<measure>" + "".join(eighth(i) for i in range(12)) + "<backup><duration>36</duration></backup>"
+                  + half(6) + "<backup><duration>12</duration></backup><forward><duration>18</duration></forward>"
+                  + half(7) + "</measure>")
+fixup._implied_triplets(m, 24, (4, 4))
+got = {k: [(o, int(n.findtext("duration"))) for o, n in v] for k, v in fixup._voices(m, by_staff=False).items()}
+checks[f"a figure beamed across the staves made triplets, its bass following ({got})"] = got == {
+    ("*", "5"): [(2 * i, 2) for i in range(12)], ("*", "6"): [(0, 12)], ("*", "7"): [(12, 12)]}
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

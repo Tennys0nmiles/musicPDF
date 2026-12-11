@@ -346,8 +346,9 @@ def _measure_len(m: ET.Element, state: dict) -> int:
     return int(state["time"] * 4 * state["div"])
 
 
-def _voices(m: ET.Element) -> dict[tuple, list[tuple[int, ET.Element]]]:
-    """(staff, voice) -> [(onset, note)] for non-chord, non-grace notes, in order."""
+def _voices(m: ET.Element, by_staff: bool = True) -> dict[tuple, list[tuple[int, ET.Element]]]:
+    """(staff, voice) -> [(onset, note)] for non-chord, non-grace notes, in order ("*" for
+    the staff when not by_staff)."""
     pos, out = 0, {}
     for el in m:
         if el.tag == "backup":
@@ -357,10 +358,22 @@ def _voices(m: ET.Element) -> dict[tuple, list[tuple[int, ET.Element]]]:
         elif el.tag == "note" and el.find("grace") is None:
             if el.find("chord") is not None:
                 continue
-            key = (el.findtext("staff", "1"), el.findtext("voice", "1"))
+            key = (el.findtext("staff", "1") if by_staff else "*", el.findtext("voice", "1"))
             out.setdefault(key, []).append((pos, el))
             pos += int(el.findtext("duration", "0"))
     return out
+
+
+def _lines(m: ET.Element) -> list[list[tuple[int, ET.Element]]]:
+    """The voices as _voices gives them, but a voice that crosses between the staves, its
+    notes one after another without a gap (a piano figure beamed across), as one line."""
+    joined, used = [], set()
+    for (_, v), notes in _voices(m, by_staff=False).items():
+        staves = {n.findtext("staff", "1") for _, n in notes}
+        if len(staves) > 1 and all(notes[i + 1][0] == _voice_end(notes[:i + 1]) for i in range(len(notes) - 1)):
+            joined.append(notes)
+            used |= {(st, v) for st in staves}
+    return joined + [notes for k, notes in _voices(m).items() if k not in used]
 
 
 def _usual_length(measures: list[ET.Element]) -> Fraction | None:
@@ -413,16 +426,20 @@ def _repair_tuplets(m: ET.Element, expected: int, meter: tuple[int, int]):
 
 
 def _triplet_groups(notes: list[tuple[int, ET.Element]]) -> list[list[ET.Element]]:
-    """Beamed groups of three like notes, no tuplet mark and no rest, in a voice's notes."""
+    """Beamed groups of three like notes, no tuplet mark and no rest, in a voice's notes;
+    or of six, two such triplets under one beam (Minuit, chrétiens)."""
     out, i = [], 0
     while i + 3 <= len(notes):
-        group = [n for _, n in notes[i:i + 3]]
-        if (len({n.findtext("duration") for n in group}) == 1 and int(group[0].findtext("duration") or 0) > 0
-                and len({n.findtext("type") for n in group}) == 1
-                and all(n.find("time-modification") is None and n.find("rest") is None for n in group)
-                and [n.findtext("beam") for n in group] == ["begin", "continue", "end"]):
-            out.append(group)
-            i += 3
+        for k in (3, 6):
+            group = [n for _, n in notes[i:i + k]]
+            if (len(group) == k and len({n.findtext("duration") for n in group}) == 1
+                    and int(group[0].findtext("duration") or 0) > 0
+                    and len({n.findtext("type") for n in group}) == 1
+                    and all(n.find("time-modification") is None and n.find("rest") is None for n in group)
+                    and [n.findtext("beam") for n in group] == ["begin"] + ["continue"] * (k - 2) + ["end"]):
+                out.append(group)
+                i += k
+                break
         else:
             i += 1
     return out
@@ -437,7 +454,7 @@ def _thirds_wanted(part: ET.Element) -> bool:
         meter = state.get("meter")
         if not meter or (meter[1] == 8 and meter[0] % 3 == 0):
             continue
-        for notes in _voices(m).values():
+        for notes in _lines(m):
             if _voice_end(notes) > expected and any(int(g[0].findtext("duration")) % 3 for g in _triplet_groups(notes)):
                 return True
             groups = _beat_groups(notes, expected, meter, state["div"])
@@ -463,21 +480,78 @@ def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
     voice fill its bar exactly; else it is left as read."""
     if meter[1] == 8 and meter[0] % 3 == 0:
         return  # compound meters: three eighths are the beat
-    for notes in _voices(m).values():
+    for notes in _lines(m):
         excess = _voice_end(notes) - expected
         if excess <= 0:
             continue
         groups, saved = [], 0
         for group in _triplet_groups(notes):
-            dur = int(group[0].findtext("duration"))
-            if dur % 3 == 0 and saved + dur <= excess:
+            # three notes in the time of two: one note's length saved a triplet
+            dur = int(group[0].findtext("duration")) * len(group) // 3
+            if dur % len(group) == 0 and saved + dur <= excess:
                 groups.append((group, dur))
-                saved += dur        # three notes in the time of two: one note's length saved
+                saved += dur
         if saved != excess:
             continue
+        before = _voices(m)
+        line = {id(n) for _, n in notes}
+        old_on = {id(n): o for o, n in notes}
         for group, dur in groups:
-            _make_tuplet(m, group, 3, 2)
-            _grow_backup_after(m, group[-1], -dur)
+            _make_tuplet(m, group, len(group), 2 * len(group) // 3)
+        _grow_backup_after(m, notes[-1][1], -saved)
+        _follow_line(m, before, line, old_on, expected)
+
+
+def _follow_line(m: ET.Element, before: dict, line: set, old_on: dict, expected: int):
+    """The reader times a voice's notes by the line they stand over: when that line was
+    retimed (made triplets), a voice that ran past the bar's end and started only where
+    the line's notes started goes where those notes went (Minuit, chrétiens: a bass chord
+    on beat 3, under the arpeggio's seventh note, read as on beat 4)."""
+    now = {id(n): o for notes in _voices(m).values() for o, n in notes}
+    moved = {old_on[i]: now[i] for i in old_on if i in now}
+    desired = {}
+    for key, notes in before.items():
+        if any(id(n) in line for _, n in notes) or _voice_end(notes) <= expected:
+            continue
+        if not all(o in moved for o, _ in notes):
+            continue
+        last_o, last = notes[-1]
+        if moved[last_o] + int(last.findtext("duration", "0")) > expected:
+            continue
+        desired.update({id(n): moved[o] for o, n in notes})
+    if desired:
+        _move_notes(m, desired)
+
+
+def _move_notes(m: ET.Element, desired: dict[int, int]) -> bool:
+    """Put the notes named (by id) at the onsets given, every other note staying where it
+    is, by changing the measure's <backup>/<forward>s. False (and nothing changed) if its
+    layout does not allow it."""
+    cur = _onsets(m)
+    trial = copy.deepcopy(m)
+    kids, orig = list(trial), list(m)
+    pos = 0
+    for i, el in enumerate(kids):
+        if el.tag in ("backup", "forward"):
+            nxt = next((j for j in range(i + 1, len(kids)) if kids[j].tag in ("note", "backup", "forward")), None)
+            target = cur[i + 1] if i + 1 < len(kids) else pos
+            if nxt is not None and kids[nxt].tag == "note" and id(orig[nxt]) in desired:
+                target = desired[id(orig[nxt])]
+            delta = target - pos
+            el.tag = "forward" if delta > 0 else "backup"
+            el.find("duration").text = str(abs(delta))
+            pos = target
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            pos += int(el.findtext("duration", "0"))
+    new = _onsets(trial)
+    for i, el in enumerate(orig):
+        if el.tag == "note" and el.find("chord") is None and new[i] != desired.get(id(el), cur[i]):
+            return False
+    for el in list(trial):
+        if el.tag in ("backup", "forward") and el.findtext("duration") == "0":
+            trial.remove(el)
+    m[:] = list(trial)
+    return True
 
 
 def _beat_groups(notes: list[tuple[int, ET.Element]], expected: int, meter: tuple[int, int],
