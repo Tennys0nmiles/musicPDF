@@ -64,6 +64,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _scale_divisions(part, 3)
         state = {"div": 1, "time": Fraction(3, 4)}
         for m in part.findall("measure"):
+            _double_heads(m)
             expected = _measure_len(m, state)
             if "meter" not in state:
                 # No time signature (scale and exercise sheets): bars have no set length
@@ -72,6 +73,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 continue
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
             _implied_triplets(m, expected, state.get("meter", (3, 4)))
+            _beat_triplets(m, expected, state.get("meter", (3, 4)), state["div"])
             _chain_voices(m, expected)
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
@@ -99,6 +101,49 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 flagged.add(i + 1)
     _even_bars(score)
     return tree, sorted(flagged)
+
+
+def _double_heads(m: ET.Element):
+    """A chord holding the same pitch twice on one staff: one notehead read twice (two
+    voices sharing a stem, both given the head). The second goes, keeping a tie if only
+    it had one."""
+    def pitch(n):
+        p = n.find("pitch")
+        return None if p is None else (p.findtext("step"), float(p.findtext("alter") or 0),
+                                       p.findtext("octave"), n.findtext("staff"))
+    chord: list[ET.Element] = []
+    groups = []
+    for el in m:
+        if el.tag != "note":
+            continue
+        if el.find("chord") is None:
+            chord = [el]
+            groups.append(chord)
+        else:
+            chord.append(el)
+    for chord in groups:
+        seen: dict = {}
+        for n in chord:
+            k = pitch(n)
+            if k is None or n.find("grace") is not None:
+                continue
+            if k not in seen:
+                seen[k] = n
+                continue
+            if n.find("chord") is None:
+                continue
+            first = seen[k]
+            if first.find("tie") is None and n.find("tie") is not None:
+                for t in n.findall("tie"):
+                    first.insert(list(first).index(first.find("duration")) + 1 if first.find("duration") is not None else 0, t)
+                nt = n.find("notations")
+                if nt is not None:
+                    for t in nt.findall("tied"):
+                        fn = first.find("notations")
+                        if fn is None:
+                            fn = ET.SubElement(first, "notations")
+                        fn.append(t)
+            m.remove(n)
 
 
 def _chain_voices(m: ET.Element, expected: int) -> bool:
@@ -394,6 +439,9 @@ def _thirds_wanted(part: ET.Element) -> bool:
         for notes in _voices(m).values():
             if _voice_end(notes) > expected and any(int(g[0].findtext("duration")) % 3 for g in _triplet_groups(notes)):
                 return True
+            groups = _beat_groups(notes, expected, meter, state["div"])
+            if groups and any(int(n.findtext("duration")) % 3 for g in groups for n in g):
+                return True
     return False
 
 
@@ -427,6 +475,44 @@ def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
         for group, dur in groups:
             _make_tuplet(m, group, 3, 2)
             _grow_backup_after(m, group[-1], -dur)
+
+
+def _beat_groups(notes: list[tuple[int, ET.Element]], expected: int, meter: tuple[int, int],
+                 div: int) -> list[list[ET.Element]] | None:
+    """A voice of a simple meter in quarters, read half as long again as its bar, that
+    splits at every three eighths into figures of two notes or more with no tuplet mark: a
+    triplet on every beat, its "3" left unprinted, of unlike notes (a quarter and an
+    eighth: Rimsky-Korsakov's Impromptu). The figures, or None."""
+    if meter[1] != 4 or not notes or notes[0][0] != 0 or 2 * _voice_end(notes) != 3 * expected:
+        return None
+    third = 3 * div  # three eighths, in half-divisions (an eighth may be an odd count)
+    groups, cur, end = [], [], 0
+    for onset, n in notes:
+        if onset != end or n.find("time-modification") is not None:
+            return None
+        cur.append(n)
+        end = onset + int(n.findtext("duration", "0"))
+        if 2 * end % third == 0:
+            if len(cur) < 2:
+                return None
+            groups.append(cur)
+            cur = []
+        elif 2 * end // third != 2 * onset // third:
+            return None  # a note across a beat's end
+    return groups if not cur and len(groups) == meter[0] else None
+
+
+def _beat_triplets(m: ET.Element, expected: int, meter: tuple[int, int], div: int):
+    """Triplets on every beat of a voice (see _beat_groups), applied when its notes' lengths
+    split in three; the voice then fills its bar."""
+    for notes in _voices(m).values():
+        groups = _beat_groups(notes, expected, meter, div)
+        if not groups or any(int(n.findtext("duration")) % 3 for g in groups for n in g):
+            continue
+        end = _voice_end(notes)
+        for group in groups:
+            _make_tuplet(m, group, 3, 2)
+        _grow_backup_after(m, notes[-1][1], expected - end)
 
 
 def _make_tuplet(m: ET.Element, group: list[ET.Element], actual: int, normal: int):

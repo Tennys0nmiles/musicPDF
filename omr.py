@@ -271,9 +271,17 @@ def _read_book(omr: Path, book: Book):
                 staff_parts.append(staff_of.get(staff.get("id"), (0, 1)))
             if staves and stacks:
                 book.systems.append(System(sheet, staves, stacks, staff_parts))
-            # A staff with no clef read (a photo's shaded edge can take the line's start):
-            # its notes' pitches are a guess.
-            with_clef = {c.get("staff") for c in sysx.iter("clef")}
+            # A staff with no clef read at the line's start (a photo's shaded edge can take
+            # it; some prints' clefs go unread): its notes' pitches are a guess, up to a clef
+            # read further on the line. A clef counts here when it stands before the line's
+            # first note.
+            head = min(stacks, key=lambda st: st.left) if stacks else None
+            start = (min(x for x, _ in head.slots) if head.slots else head.right) if head else None
+            with_clef = set()
+            for c in sysx.iter("clef"):
+                b = c.find("bounds")
+                if c.get("staff") and b is not None and (start is None or int(b.get("x")) < start):
+                    with_clef.add(c.get("staff"))
             for staff in sysx.iter("staff"):
                 lines = staff.find("lines")
                 if (lines is not None and len(lines.findall("line")) == 5 and staff.get("id") in staff_of

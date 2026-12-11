@@ -59,6 +59,17 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> tuple[str, int] 
     return ocr.read_text(np.pad(crop, 8), allowed="0123456789vabm()").replace(" ", ""), max(x0, 0) + xa
 
 
+OCTAVE_LABEL = re.compile(r"^\(?(8|15)(va|vb|ma|mb|a|b|alta|bassa)?\)?\.?$", re.I)
+
+
+def _printed_word(book: Book, page: int, x0: int, x1: int, cy: int, il: float) -> bool:
+    """Whether the PDF's text layer has a word other than an octave label ("8va", "(8)",
+    as LilyPond sets them in text) where a dashed line's label stands."""
+    box = (int(x0 - 0.5 * il), int(cy - 2.2 * il), int(x1 - x0 + 0.5 * il), int(4.6 * il))
+    text = "".join(book.text.in_box(page, box).split())
+    return any(ch.isalpha() for ch in text) and not OCTAVE_LABEL.match(text)
+
+
 def find(book: Book) -> list[Ottava]:
     """Long dashed lines just above a staff that start with a short label (8va, (8), 15ma)."""
     found = []
@@ -99,6 +110,11 @@ def find(book: Book) -> list[Ottava]:
                 start, end = dashes[chain[0]][1], dashes[chain[-1]][2]
                 found_label = _label(page, int(start), cy, il)
                 if found_label is None or DASHED_WORDS.search(found_label[0]):
+                    continue
+                # A PDF made by a notation program names its words: a dashed line led by
+                # one ("dim. - - -", which the OCR may read "15") is no octave line, whose
+                # label it draws in its music font.
+                if book.text and _printed_word(book, system.sheet - 1, found_label[1], int(start), cy, il):
                     continue
                 label, left = found_label
                 # A hook: ink going straight down from the line's end.
