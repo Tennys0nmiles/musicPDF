@@ -144,14 +144,15 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
             part, staff = system.staff_parts[k]
             mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
             staves += 1
-            header = [g for g in mine if g[4] in CLEFS and (g[0] + g[2]) / 2 < head_end]
+            # (by its left edge: the reader may put a chord on the clef itself)
+            header = [g for g in mine if g[4] in CLEFS and g[0] < head_end]
             if not header:
                 continue
             opened += 1
             clef_end = max(g[2] for g in header)
             for g in mine:
                 if g[4] in CLEFS:
-                    when = _when(system, (g[0] + g[2]) / 2, head_end)
+                    when = (first.measure, Fraction(0)) if g in header else _when(system, (g[0] + g[2]) / 2, head_end)
                     if when:
                         clefs.setdefault(part, {}).setdefault(staff, []).append((*when, _clef(g, top, bottom, il), g[0]))
             # key signatures: at the head of the line after the clef, or in a bar before its
@@ -763,6 +764,11 @@ def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: li
             if f is not None and f.lstrip("-").isdigit():
                 read_keys.append((m, t, int(f)))
     pkeys = [(m, Fraction(0), f) for m, f in printed_keys] if printed_keys else None
+    # A staff the reader read no clef on at all (arioso's left hand): it pitched its notes
+    # as under a treble clef, which is what MusicXML takes when none is written.
+    noted = {int(el.findtext("staff") or 1) for _, _, el in walk if el.tag == "note" and el.find("pitch") is not None}
+    for s in set(printed_clefs) & noted - set(read_clefs):
+        read_clefs[s] = [(0, Fraction(0), ("G", 2, 0))]
     # which staves and keys to put right
     clef_staves = {s for s, ev in printed_clefs.items()
                    if s in read_clefs and all(_middle(c) is not None for _, _, c in ev)}
