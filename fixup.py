@@ -735,10 +735,13 @@ def _move_notes(m: ET.Element, desired: dict[int, int]) -> bool:
     for i, el in enumerate(orig):
         if el.tag == "note" and el.find("chord") is None and new[i] != desired.get(id(el), cur[i]):
             return False
-    for el in list(trial):
-        if el.tag in ("backup", "forward") and el.findtext("duration") == "0":
-            trial.remove(el)
-    m[:] = list(trial)
+    # Change the measure in place (its notes stay the same elements: callers hold them).
+    for el, new_el in zip(orig, kids):
+        if el.tag in ("backup", "forward"):
+            el.tag = new_el.tag
+            el.find("duration").text = new_el.findtext("duration")
+            if el.findtext("duration") == "0":
+                m.remove(el)
     return True
 
 

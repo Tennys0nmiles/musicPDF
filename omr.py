@@ -181,12 +181,40 @@ def music_font(pdf: Path) -> str | None:
 def run(pdf: Path, workdir: Path, progress=None) -> Book:
     """`progress(fraction, message)` is called as Audiveris works through the pages."""
     pages = [erase_fretboards(g, DPI)[0] for g in rasterize(pdf, workdir)]
-    tif = workdir / "score.tif"
     imgs = [_binarize(p) for p in pages]
+    font = music_font(pdf)
+    sheets = list(range(1, len(pages) + 1))
+    try:
+        _audiveris(imgs, workdir, font, progress)
+    except RuntimeError:
+        # Audiveris gives up on the whole score when one page has no staff (a page of the
+        # song's words, a title page): try again without such pages.
+        from clean import find_staves
+        music = [i for i, g in enumerate(pages) if find_staves(g, g.shape[1] // 60)]
+        if not music or len(music) == len(pages):
+            raise
+        for f in workdir.glob("score*.mxl"):
+            f.unlink()
+        sheets = [i + 1 for i in music]
+        _audiveris([imgs[i] for i in music], workdir, font, progress)
+    if not (workdir / "score.mxl").exists():
+        if any(workdir.glob("score.mvt*.mxl")):
+            raise RuntimeError("Audiveris split the score into several movements; this tool reads one")
+        raise RuntimeError("Audiveris found no music in the PDF")
+    book = load(workdir / "score.mxl", workdir / "score.omr", pages, sheets)
+    try:
+        book.text = pdftext.PdfText(pdf, DPI) or None
+    except Exception:   # no usable text layer: what was read from the page stands
+        book.text = None
+    return book
+
+
+def _audiveris(imgs: list, workdir: Path, font, progress=None):
+    """Run Audiveris on the page images (as one TIFF); RuntimeError if it fails."""
+    tif = workdir / "score.tif"
     imgs[0].save(tif, save_all=True, append_images=imgs[1:], compression="group4", dpi=(DPI, DPI))
     # One score even when systems are indented: Audiveris otherwise starts a new "movement"
     # at each indented system (common on scale and exercise sheets) and exports each alone.
-    font = music_font(pdf)
     proc = subprocess.Popen([str(AUDIVERIS), "-batch", "-export", "-constant", f"{SWITCHES}.indentations=false",
                              *[a for c in SHORT_STAFF for a in ("-constant", "%s=%s" % c)],
                              *(["-constant", f"{MUSIC_FONT}={font}"] if font else []),
@@ -200,25 +228,17 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
         if m and progress:
             page = int(m.group(1))
             done[page] = done.get(page, 0) + 1
-            progress(min(sum(done.values()) / (STEPS * len(pages)), 1.0),
-                     f"Reading the music: page {page} of {len(pages)}")
+            progress(min(sum(done.values()) / (STEPS * len(imgs)), 1.0),
+                     f"Reading the music: page {page} of {len(imgs)}")
     if proc.wait():
         raise RuntimeError(f"Audiveris failed (exit code {proc.returncode})")
-    if not (workdir / "score.mxl").exists():
-        if any(workdir.glob("score.mvt*.mxl")):
-            raise RuntimeError("Audiveris split the score into several movements; this tool reads one")
-        raise RuntimeError("Audiveris found no music in the PDF")
-    book = load(workdir / "score.mxl", workdir / "score.omr", pages)
-    try:
-        book.text = pdftext.PdfText(pdf, DPI) or None
-    except Exception:   # no usable text layer: what was read from the page stands
-        book.text = None
-    return book
 
 
-def load(mxl: Path, omr: Path, pages: list[np.ndarray]) -> Book:
+def load(mxl: Path, omr: Path, pages: list[np.ndarray], sheets: list[int] | None = None) -> Book:
+    """`sheets`: the page number (1-based) of each sheet Audiveris read, when it was given
+    only some of the pages."""
     book = Book(mxl=mxl, pages=pages)
-    _read_book(omr, book)
+    _read_book(omr, book, sheets)
     return book
 
 
@@ -226,11 +246,12 @@ def _text(s: str) -> str:
     return unicodedata.normalize("NFKC", s)
 
 
-def _read_book(omr: Path, book: Book):
+def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
     z = zipfile.ZipFile(omr)
     offset = 0
-    for sheet in range(1, len(book.pages) + 1):
-        name = f"sheet#{sheet}/sheet#{sheet}.xml"
+    sheets = sheets or list(range(1, len(book.pages) + 1))
+    for k, sheet in enumerate(sheets, 1):
+        name = f"sheet#{k}/sheet#{k}.xml"
         if name not in z.namelist():
             continue  # Audiveris skipped this page (no staves)
         root = ET.fromstring(z.read(name))
