@@ -141,7 +141,7 @@ class PdfText:
                 for j in range(tp.count_chars()):
                     if lily and not raw.FPDFText_IsGenerated(tp.raw, j):
                         raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
-                        if re.match(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
+                        if re.search(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
                             sign = LILY.get(lily_names(tp, j).get(raw.FPDFText_GetUnicode(tp.raw, j), ""))
                             if sign:
                                 l, b, r, t = tp.get_charbox(j)
