@@ -191,6 +191,21 @@ got = pdftext._octave_clefs([clef, lone], [eight])
 checks[f"a treble clef with a small 8 under it: an octave down ({[hex(g[4]) for g in got]})"] = \
     [g[4] for g in got] == [0xE052, 0xE050]
 
+# A bar of 2/4 on one treble staff: a quarter rest, then a quarter C5. The reader saw an
+# eighth rest too, which the print does not show, and put the C5 an eighth late.
+music5 = [glyph(20, 150, 0xE050, h=150), glyph(200, 140, 0xE4E5, w=14, h=60), glyph(330, 130, 0xE0A4)]
+system5 = System(sheet=1, staves=[TREBLE], staff_parts=[(0, 1)],
+                 stacks=[Stack(0, 10, 500, [(205, Fraction(0)), (270, Fraction(1, 4)), (340, Fraction(3, 8))])])
+book5 = Book(mxl=Path("x"), pages=[], systems=[system5], text=Print({0: music5}))
+rest = "<note><rest/><duration>%d</duration><voice>1</voice><type>%s</type></note>"
+score5 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>2</divisions><key><fifths>0</fifths></key>
+<time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+%s%s%s</measure></part></score-partwise>""" % (rest % (2, "quarter"), rest % (1, "eighth"), note % ("C", 2, "quarter")))
+signs.fix(score5, book5)
+got = [("r" if n.find("rest") is not None else n.findtext("pitch/step")) + n.findtext("duration") for n in score5.iter("note")]
+checks[f"a rest the print does not show, which made the bar run over, taken out ({' '.join(got)})"] = got == ["r2", "C2"]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

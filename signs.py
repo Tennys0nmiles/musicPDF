@@ -16,6 +16,7 @@ Only when the print is clear: every line of music opens with a clef character on
 only in a key signature's order, and a note is matched to the reading by its bar, its time
 and its line or space; a note not matched is left as read.
 """
+from collections import Counter
 from fractions import Fraction
 import xml.etree.ElementTree as ET
 
@@ -53,6 +54,7 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
         _fix_accidentals(part, pi, printed)
         _fix_dots(part, pi, dots)
     _fix_rests(score, _missed_rests(book, music))
+    _drop_rests(score, _printed_rests(book, music))
     digits = {}
     for page, glyphs in music.items():
         digits[page] = [g for g in glyphs if DIGITS[0] <= g[4] <= CUT]
@@ -455,6 +457,84 @@ def _missed_rests(book: Book, music: dict[int, list[tuple]]) -> list[tuple]:
             dotted = any(0 <= d[0] - g[2] <= il and g[1] - il / 2 <= (d[1] + d[3]) / 2 <= g[3] for d in dots)
             out.append((*system.staff_parts[k], st.measure, later[0], RESTS[g[4]], dotted))
     return out
+
+
+def _printed_rests(book: Book, music: dict[int, list[tuple]]) -> dict[tuple, Counter]:
+    """How many rests of each value the PDF prints on each staff of each bar:
+    {(part, staff, measure): Counter(value)}."""
+    out: dict[tuple, Counter] = {}
+    for system in book.systems:
+        for st in system.stacks:
+            for k in range(len(system.staff_parts)):
+                out.setdefault((*system.staff_parts[k], st.measure), Counter())
+        glyphs = [g for g in music[system.sheet - 1] if g[4] in RESTS and _on_system(book, system, g)]
+        for g in glyphs:
+            k = _staff_of(system, (g[1] + g[3]) / 2, 2)
+            xc = (g[0] + g[2]) / 2
+            st = next((st for st in system.stacks if st.left <= xc < st.right), None)
+            if k is not None and k < len(system.staff_parts) and st is not None:
+                out[(*system.staff_parts[k], st.measure)][RESTS[g[4]]] += 1
+    return out
+
+
+def _drop_rests(score: ET.Element, printed: dict[tuple, Counter]):
+    """Take out a rest the PDF does not print (more rests of its value on its staff than
+    the bar shows) where it makes its voice run past the bar by exactly its length: the
+    reader saw one where there is none, and timed the notes after it late."""
+    inverse = {v: k for k, v in REST_TYPES.items()}
+    for pi, part in enumerate(score.findall("part")):
+        div, meter = 1, None
+        for mi, m in enumerate(part.findall("measure")):
+            for a in m.findall("attributes"):
+                d = a.findtext("divisions")
+                if d and d.isdigit() and int(d) > 0:
+                    div = int(d)
+                b, k = a.findtext("time/beats"), a.findtext("time/beat-type")
+                if b and k and b.isdigit() and k.isdigit():
+                    meter = Fraction(int(b), int(k))
+            if meter is None:
+                continue
+            full = meter * 4 * div
+            read: dict[str, Counter] = {}
+            for el in m.findall("note"):
+                if el.find("rest") is not None and el.findtext("type") in inverse:
+                    read.setdefault(el.findtext("staff") or "1", Counter())[inverse[el.findtext("type")]] += 1
+            for staff, counts in read.items():
+                shown = printed.get((pi, int(staff) if staff.isdigit() else 1, mi))
+                if shown is None:
+                    continue
+                for value in [v for v in counts if counts[v] > shown[v]]:
+                    for el in [el for el in m.findall("note") if el.find("rest") is not None
+                               and el.findtext("type") == REST_TYPES[value] and (el.findtext("staff") or "1") == staff]:
+                        voice = el.findtext("voice") or "1"
+                        dur = int(el.findtext("duration") or 0)
+                        if not dur or _voice_end(m, staff, voice, div) != full + dur:
+                            continue
+                        kids = list(m)
+                        i = kids.index(el)
+                        back = next((e for e in kids[i + 1:] if e.tag in ("backup", "forward")), None)
+                        was = back.findtext("duration") if back is not None else None
+                        m.remove(el)
+                        if back is not None and back.tag == "backup":
+                            left = int(back.findtext("duration") or 0) - dur
+                            if left > 0:
+                                back.find("duration").text = str(left)
+                            else:
+                                m.remove(back)
+                        elif back is not None:
+                            back.find("duration").text = str(int(back.findtext("duration") or 0) + dur)
+                        if _voice_end(m, staff, voice, div) != full or any(
+                                _voice_end(m, *sv, div) > full for sv in _staff_voices(m)):
+                            m[:] = kids   # the other voices no longer line up: leave the bar
+                            if back is not None:
+                                back.find("duration").text = was
+                            continue
+                        counts[value] -= 1
+                        break
+
+
+def _staff_voices(m: ET.Element) -> set[tuple[str, str]]:
+    return {(el.findtext("staff") or "1", el.findtext("voice") or "1") for el in m.findall("note")}
 
 
 def _fix_rests(score: ET.Element, missed: list[tuple]):
