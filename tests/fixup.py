@@ -121,6 +121,20 @@ got = [(n.findtext("pitch/step"), [t.get("type") for t in n.findall("tie")], [x.
 checks[f"a slur from a note to the same one after it is a tie ({got})"] = got == [
     ("D", ["start"], []), ("D", ["stop"], []), ("D", [], ["start"]), ("E", [], ["stop"]), ("E", [], ["start"]), ("E", [], ["stop"])]
 
+# A level tie the reader hung on the wrong note of a chord (on E flat, not C): the chord's C
+# is tied to the C after it.
+score = ET.fromstring("""<score-partwise><part id="P1"><measure number="1"><attributes><divisions>2</divisions></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>half</type></note>
+<note><chord/><pitch><step>E</step><alter>-1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>half</type>
+<notations><slur type="start" number="4" default-y="-41"/></notations></note>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>half</type>
+<notations><slur type="stop" number="4" default-y="-41"/></notations></note>
+</measure></part></score-partwise>""")
+fixup._slurs_to_ties(score)
+got = [(n.findtext("pitch/step"), [t.get("type") for t in n.findall("tie")], len(n.findall("notations/slur"))) for n in score.iter("note")]
+checks[f"a tie hung on a chord's other note moved to the note it ties ({got})"] = \
+    got == [("C", ["start"], 0), ("E", [], 0), ("C", ["stop"], 0)]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

@@ -141,27 +141,54 @@ def _slurs_to_ties(score: ET.Element):
                         open_[num] = (n, nots, sl)
                     elif sl.get("type") == "stop" and num in open_:
                         pairs.append((open_.pop(num), (n, nots, sl)))
+        chord_of: dict[int, list[ET.Element]] = {}
+        for n in order:
+            if n.find("chord") is None or not chord_of:
+                group = [n]
+            else:
+                group = chord_of[id(prev)]
+                group.append(n)
+            chord_of[id(n)] = group
+            prev = n
+        def pitch(n):
+            return tuple(n.findtext(f"pitch/{k}", "0") for k in ("step", "octave", "alter")) if n.find("pitch") is not None else None
         for (a, a_nots, a_sl), (b, b_nots, b_sl) in pairs:
-            if a.find("pitch") is None or b.find("pitch") is None or a is b:
+            if pitch(a) is None or pitch(b) is None or a is b:
                 continue
-            same = all(a.findtext(f"pitch/{k}", "0") == b.findtext(f"pitch/{k}", "0") for k in ("step", "octave", "alter"))
-            if not same or a.findtext("staff", "1") != b.findtext("staff", "1"):
-                continue
-            (bar_a, _, end_a, key_a), (bar_b, on_b, _, _) = at[id(a)], at[id(b)]
-            if not ((bar_b == bar_a and on_b == end_a)
-                    or (bar_b == bar_a + 1 and on_b == 0 and end_a == ends[(bar_a, key_a)])):
-                continue
-            if any(t.get("type") == "start" for t in a.findall("tie")) or any(t.get("type") == "stop" for t in b.findall("tie")):
-                continue
-            if b.find("lyric") is not None or a.find("notations/articulations") is not None \
-                    or b.find("notations/articulations") is not None:
-                continue   # a new syllable, or notes marked (portato): played again
-            for note, nots, sl, kind in ((a, a_nots, a_sl, "start"), (b, b_nots, b_sl, "stop")):
-                nots.remove(sl)
-                ET.SubElement(nots, "tied", {"type": kind})
-                kids = list(note)
-                at_ = max(i for i, c in enumerate(kids) if c.tag in ("duration", "tie", "chord", "pitch", "rest", "unpitched", "grace", "cue")) + 1
-                note.insert(at_, ET.Element("tie", {"type": kind}))
+            cands = [(a, b)]
+            if pitch(a) != pitch(b):
+                # a level curve hung on the wrong note of a chord: the chord's note of the
+                # other end's pitch is the one it ties
+                try:
+                    level = abs(float(a_sl.get("default-y")) - float(b_sl.get("default-y"))) <= 4
+                except (TypeError, ValueError):
+                    level = False
+                if not level:
+                    continue
+                cands = ([(x, b) for x in chord_of[id(a)] if pitch(x) == pitch(b)]
+                         + [(a, y) for y in chord_of[id(b)] if pitch(y) == pitch(a)])
+            for x, y in cands[:1]:
+                if x.findtext("staff", "1") != y.findtext("staff", "1"):
+                    continue
+                (bar_x, _, end_x, key_x), (bar_y, on_y, _, _) = at[id(x)], at[id(y)]
+                if not ((bar_y == bar_x and on_y == end_x)
+                        or (bar_y == bar_x + 1 and on_y == 0 and end_x == ends[(bar_x, key_x)])):
+                    continue
+                if any(t.get("type") == "start" for t in x.findall("tie")) or any(t.get("type") == "stop" for t in y.findall("tie")):
+                    continue
+                if y.find("lyric") is not None or x.find("notations/articulations") is not None \
+                        or y.find("notations/articulations") is not None:
+                    continue   # a new syllable, or notes marked (portato): played again
+                a_nots.remove(a_sl)
+                b_nots.remove(b_sl)
+                for note, kind in ((x, "start"), (y, "stop")):
+                    nots = note.find("notations")
+                    if nots is None:
+                        nots = ET.SubElement(note, "notations")
+                    ET.SubElement(nots, "tied", {"type": kind})
+                    kids = list(note)
+                    at_ = max(i for i, c in enumerate(kids) if c.tag in ("duration", "tie", "chord", "pitch", "rest", "unpitched", "grace", "cue")) + 1
+                    note.insert(at_, ET.Element("tie", {"type": kind}))
 
 
 def _double_heads(m: ET.Element):
