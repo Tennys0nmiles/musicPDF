@@ -52,6 +52,23 @@ durs = [int(n.findtext("duration")) for n in m.findall("note")]
 checks[f"unlike notes made triplets on each beat ({durs}, backup {m.findtext('backup/duration')})"] = \
     groups is not None and durs == [4, 2, 4, 2, 12] and m.findtext("backup/duration") == "12"
 
+# The same over triplet eighths in another voice, the melody split by the reader into two
+# voices (the last eighth apart) and a held note in a third after an unprinted rest:
+# every onset and length of those becomes two thirds of what it was.
+TM = "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+def note(step, d, v, tm=""):
+    return (f"<note><pitch><step>{step}</step><octave>5</octave></pitch><duration>{d}</duration><voice>{v}</voice>"
+            f"<type>x</type>{tm}<staff>{2 if v == 4 else 1}</staff></note>")
+m = ET.fromstring("<measure>" + note("F", 6, 1) + note("E", 3, 1) + note("A", 6, 1) + "<backup><duration>15</duration></backup>"
+                  + "".join(note("B", 2, 2, TM) for _ in range(6)) + "<backup><duration>12</duration></backup>"
+                  + "<forward><duration>15</duration></forward>" + note("G", 3, 3) + "<backup><duration>18</duration></backup>"
+                  + "<forward><duration>3</duration></forward>" + note("C", 6, 4) + "<forward><duration>3</duration></forward>"
+                  + note("D", 6, 4) + "</measure>")
+fixup._stretched_lines(m, 12, (2, 4), 6)
+got = {k[1]: [(o, int(n.findtext("duration"))) for o, n in v] for k, v in fixup._voices(m).items()}
+checks[f"a line on a triplet grid with no 3 printed, put on it ({got})"] = got == {
+    "1": [(0, 4), (4, 2), (6, 4)], "2": [(i, 2) for i in range(0, 12, 2)], "3": [(10, 2)], "4": [(2, 4), (8, 4)]}
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

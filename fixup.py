@@ -10,7 +10,7 @@
 - flag measures whose voices still don't add up, or whose notes Audiveris was
   unsure of (colored red, reported back)
 """
-import difflib, itertools, re, unicodedata, zipfile
+import copy, difflib, itertools, re, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
@@ -74,6 +74,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
             _implied_triplets(m, expected, state.get("meter", (3, 4)))
             _beat_triplets(m, expected, state.get("meter", (3, 4)), state["div"])
+            _stretched_lines(m, expected, state.get("meter", (3, 4)), state["div"])
             _chain_voices(m, expected)
             _repair_rhythm(m, expected)
     _set_harmony(score, chords)
@@ -442,6 +443,8 @@ def _thirds_wanted(part: ET.Element) -> bool:
             groups = _beat_groups(notes, expected, meter, state["div"])
             if groups and any(int(n.findtext("duration")) % 3 for g in groups for n in g):
                 return True
+        if state["div"] % 3 and _stretched_chains(m, expected, meter, state["div"]):
+            return True
     return False
 
 
@@ -513,6 +516,106 @@ def _beat_triplets(m: ET.Element, expected: int, meter: tuple[int, int], div: in
         for group in groups:
             _make_tuplet(m, group, 3, 2)
         _grow_backup_after(m, notes[-1][1], expected - end)
+
+
+def _stretched_chains(m: ET.Element, expected: int, meter: tuple[int, int],
+                      div: int) -> list[list[ET.Element]]:
+    """Lines of a simple-meter bar that run on a triplet grid with no "3" printed on them:
+    the bar holds triplets elsewhere (another voice in triplet eighths), and the line,
+    a voice or voices on one staff that follow on without a gap (the reader may split
+    it), runs on the plain eighth grid to half as long again as the bar. Rimsky-Korsakov's
+    Impromptu: a melody of quarter + eighth over triplet eighths, and a left hand's held
+    notes (apart, between them, by an unprinted rest). Every such voice of the staff
+    joins the line, and none may overlap another. The lines' notes, in order."""
+    if meter[1] != 4 or div % 2 or not any(
+            n.findtext("time-modification/actual-notes") == "3" for n in m.iter("note")):
+        return []
+    eighth = div // 2
+    pieces: dict[str, list[list[tuple[int, ET.Element]]]] = {}
+    for (staff, _), notes in _voices(m).items():
+        if any(n.find("time-modification") is not None for _, n in notes):
+            continue
+        if any(o % eighth or int(n.findtext("duration", "0")) % eighth or int(n.findtext("duration", "0")) <= 0
+               for o, n in notes):
+            continue
+        pieces.setdefault(staff, []).append(notes)
+    out = []
+    for staff, ps in pieces.items():
+        ps.sort(key=lambda notes: notes[0][0])
+        chain = ps[0]
+        for notes in ps[1:]:
+            if notes[0][0] < _voice_end(chain):
+                chain = None
+                break
+            chain = chain + notes
+        if chain and 2 * _voice_end(chain) == 3 * expected:
+            out.append([n for _, n in chain])
+    return out
+
+
+def _stretched_lines(m: ET.Element, expected: int, meter: tuple[int, int], div: int):
+    """Put the lines _stretched_chains finds on the triplet grid: every onset and length
+    two thirds of what it was, as 3:2 notes."""
+    chains = _stretched_chains(m, expected, meter, div)
+    if not chains or div % 3:
+        return
+    before = _onsets(m)
+    members = {id(c) for chain in chains for n in chain for c in _chord_of(m, n)}
+    trial = copy.deepcopy(m)
+    kids = list(trial)
+    old_onset = _onsets(m)
+    scaled = {i for i, el in enumerate(m) if id(el) in members}
+    for i in scaled:
+        n = kids[i]
+        d = n.find("duration")
+        d.text = str(int(d.text) * 2 // 3)
+        tm = ET.Element("time-modification")
+        ET.SubElement(tm, "actual-notes").text = "3"
+        ET.SubElement(tm, "normal-notes").text = "2"
+        after = [j for j, c in enumerate(n) if c.tag in ("type", "dot", "accidental")]
+        n.insert(after[-1] + 1 if after else len(n), tm)
+    # Each <backup>/<forward> moves the count to the next note: to two thirds of where it
+    # went for a note of the lines, to where it went for any other.
+    pos = 0
+    for i, el in enumerate(kids):
+        if el.tag in ("backup", "forward"):
+            nxt = next((j for j in range(i + 1, len(kids)) if kids[j].tag in ("note", "backup", "forward")), None)
+            target = old_onset[i + 1] if i + 1 < len(kids) else None
+            if target is None:
+                target = old_onset[i] + (int(el.findtext("duration")) * (1 if el.tag == "forward" else -1))
+            if nxt is not None and kids[nxt].tag == "note" and nxt in scaled:
+                target = target * 2 // 3
+            delta = target - pos
+            el.tag = "forward" if delta > 0 else "backup"
+            el.find("duration").text = str(abs(delta))
+            pos = target
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            pos += int(el.findtext("duration", "0"))
+    after_ = _onsets(trial)
+    for i, el in enumerate(m):
+        if el.tag != "note" or el.find("chord") is not None:
+            continue
+        want = before[i] * 2 // 3 if i in scaled else before[i]
+        if after_[i] != want:
+            return  # the bar is laid out in a way this cannot follow: leave it
+    for el in list(trial):
+        if el.tag in ("backup", "forward") and el.findtext("duration") == "0":
+            trial.remove(el)
+    m[:] = list(trial)
+
+
+def _onsets(m: ET.Element) -> list[int]:
+    """The count at each child of a measure (where a note starts)."""
+    out, pos = [], 0
+    for el in m:
+        out.append(pos)
+        if el.tag == "backup":
+            pos -= int(el.findtext("duration") or 0)
+        elif el.tag == "forward":
+            pos += int(el.findtext("duration") or 0)
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            pos += int(el.findtext("duration", "0"))
+    return out
 
 
 def _make_tuplet(m: ET.Element, group: list[ET.Element], actual: int, normal: int):
