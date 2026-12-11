@@ -190,7 +190,17 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                 clef = _clef(before[-1], top, bottom, il) if before else None
                 # (None: signs that are no key in order, as a chord's accidentals set
                 # apart: the key from here to the next one printed is not known)
-                line_keys.setdefault(part, []).append((m, _key_of(signs, clef, top, il) if clef else None, k))
+                key = _key_of(signs, clef, top, il) if clef else None
+                if m != first.measure and (key is None or len(signs) < 2):
+                    # In mid-line, a lone sign, or signs that make no key, may be a chord's
+                    # accidentals stacked in columns left of it (LilyPond sets them so): those
+                    # with a head of their own just after are the notes'.
+                    rest = [g for g in signs if not _note_accidental(g, heads, il, 3)]
+                    if not rest:
+                        continue
+                    if len(rest) < len(signs):
+                        key = _key_of(rest, clef, top, il) if clef else None
+                line_keys.setdefault(part, []).append((m, key, k))
         # A key change in mid-line is printed on every staff of the line; signs before a
         # bar's first note on some staves only are notes' own accidentals set apart.
         shown: dict[int, set] = {}
@@ -277,9 +287,10 @@ def _pitch_y(g: tuple, il: float) -> float:
     return g[3] - 0.7 * il if g[4] == FLAT else (g[1] + g[3]) / 2
 
 
-def _note_accidental(g: tuple, heads: list[tuple], il: float) -> bool:
+def _note_accidental(g: tuple, heads: list[tuple], il: float, reach: float = 0.6) -> bool:
+    """Whether a notehead on the accidental's line or space follows it within `reach` spaces."""
     y = _pitch_y(g, il)
-    return any(-0.3 * il <= h[0] - g[2] <= 0.6 * il and abs((h[1] + h[3]) / 2 - y) < 0.5 * il for h in heads)
+    return any(-0.3 * il <= h[0] - g[2] <= reach * il and abs((h[1] + h[3]) / 2 - y) < 0.5 * il for h in heads)
 
 
 def _key_of(signs: list[tuple], clef: tuple, top: float, il: float) -> int | None:
@@ -290,7 +301,11 @@ def _key_of(signs: list[tuple], clef: tuple, top: float, il: float) -> int | Non
         return None
     kinds = [g[4] for g in signs if g[4] != NATURAL]
     if not kinds:
-        return 0
+        # naturals alone cancel a key in its own order (F C G... or B E A...); others are a
+        # chord's accidentals set apart from it (LilyPond stacks them in columns)
+        cancels = [STEPS[(middle + 4 - round((_pitch_y(g, il) - top) / (il / 2))) % 7] for g in signs]
+        n = len(cancels)
+        return 0 if n == 0 or cancels in (list(SHARPS_ORDER[:n]), list(SHARPS_ORDER[::-1][:n])) else None
     if len(set(kinds)) > 1:
         return None
     letters = [STEPS[(middle + 4 - round((_pitch_y(g, il) - top) / (il / 2))) % 7] for g in signs if g[4] != NATURAL]

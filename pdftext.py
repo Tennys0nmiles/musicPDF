@@ -7,7 +7,11 @@ own characters in that box. A scanned page (one picture covering most of the pag
 left alone: any text it carries is a scanner's guess. Music-font characters (in the
 Unicode private-use area: noteheads, dynamics...) are not words; those of a SMuFL font are
 kept apart, as signs at their place (signs.py reads clefs, keys and times from them).
+LilyPond's own font (Emmentaler, older "feta") has no Unicode for its signs: the PDF's
+font encoding names each one ("accidentals.sharp", "clefs.G"), and those named here are
+kept as the SMuFL signs they are.
 """
+import re
 import unicodedata
 from pathlib import Path
 
@@ -22,6 +26,68 @@ TEXT_SIGNS = {0xED60: "♭", 0xED61: "♮", 0xED62: "♯", 0xE260: "♭", 0xE261
 SMUFL_FONTS = {"Leland", "Bravura", "Petaluma", "MuseJazz", "Sebastian", "Gootville", "Leipzig",
                "Gonville", "Emmentaler", "MScore", "Maestro", "FinaleMaestro", "FinaleJazz", "FinaleBroadway",
                "FinaleAsh", "FinaleEngraver", "FinaleLegacy"}
+# LilyPond glyph names -> SMuFL code points (the signs signs.py reads)
+LILY = {"clefs.G": 0xE050, "clefs.G_change": 0xE07A, "clefs.F": 0xE062, "clefs.F_change": 0xE07C,
+        "clefs.C": 0xE05C, "clefs.C_change": 0xE07B,
+        "accidentals.flat": 0xE260, "accidentals.natural": 0xE261, "accidentals.sharp": 0xE262,
+        "accidentals.doublesharp": 0xE263, "accidentals.flatflat": 0xE264,
+        # (older LilyPond: an accidental named by its alteration in quarter tones)
+        "accidentals.M2": 0xE260, "accidentals.0": 0xE261, "accidentals.2": 0xE262,
+        "accidentals.4": 0xE263, "accidentals.M4": 0xE264,
+        "noteheads.sM1": 0xE0A0, "noteheads.s0": 0xE0A2, "noteheads.s1": 0xE0A3, "noteheads.s2": 0xE0A4,
+        "rests.0": 0xE4E3, "rests.0o": 0xE4E3, "rests.1": 0xE4E4, "rests.1o": 0xE4E4, "rests.2": 0xE4E5,
+        "rests.3": 0xE4E6, "rests.4": 0xE4E7, "rests.5": 0xE4E8, "rests.6": 0xE4E9,
+        "dots.dot": 0xE1E7, "timesig.C44": 0xE08A, "timesig.C22": 0xE08B}
+# a treble or bass clef with a small 8 under (over) it: the SMuFL clef an octave down (up)
+OCTAVE_CLEFS = {0xE050: (0xE052, 0xE053), 0xE07A: (0xE052, 0xE053), 0xE062: (0xE064, 0xE065),
+                0xE07C: (0xE064, 0xE065)}
+
+
+def lily_encodings(pdf: Path) -> dict[str, dict[int, str]]:
+    """{font name as the PDF gives it (subset prefix and all): {code: glyph name}} for the
+    LilyPond music fonts whose encoding the PDF spells out (objects not packed into
+    compressed object streams); {} for any other PDF."""
+    try:
+        data = pdf.read_bytes()
+    except OSError:
+        return {}
+    if b"Emmentaler" not in data and b"feta" not in data:
+        return {}
+    objs = {int(m.group(1)): m.group(2) for m in re.finditer(rb"(\d+) 0 obj(.*?)endobj", data, re.S)}
+    out = {}
+    for body in objs.values():
+        m = re.search(rb"/BaseFont\s*/([^\s/<>\[\]()]*(?:Emmentaler|emmentaler|feta)[^\s/<>\[\]()]*)", body)
+        if not m or b"alphabet" in m.group(1):
+            continue
+        enc = re.search(rb"/Encoding\s*(\d+)\s+0\s+R", body)
+        enc_body = objs.get(int(enc.group(1)), b"") if enc else body
+        diff = re.search(rb"/Differences\s*\[(.*?)\]", enc_body, re.S)
+        if not diff:
+            continue
+        codes, code = {}, 0
+        for tok in re.findall(rb"\d+|/[^\s/\[\]]+", diff.group(1)):
+            if tok[:1] == b"/":
+                codes[code] = tok[1:].decode("latin-1")
+                code += 1
+            else:
+                code = int(tok)
+        out[m.group(1).decode("latin-1")] = codes
+    # pdfium names a font without its subset prefix: by that name too, where only one
+    # font (or fonts that agree) has it
+    bare: dict[str, list[dict]] = {}
+    for full, codes in out.items():
+        bare.setdefault(full.split("+", 1)[-1], []).append(codes)
+    for name, encs in bare.items():
+        merged = {}
+        for codes in encs:
+            if any(merged.get(c, n) != n for c, n in codes.items()):
+                break
+            merged.update(codes)
+        else:
+            out.setdefault(name, merged)
+    return out
+
+
 # accents a PDF may print as characters of their own, as the combining marks they stand for
 COMBINING = {"\u00b4": "\u0301", "`": "\u0300", "\u00a8": "\u0308", "^": "\u0302", "\u02c6": "\u0302",
              "\u02dc": "\u0303", "~": "\u0303", "\u00b8": "\u0327", "\u02c7": "\u030c"}
@@ -44,6 +110,17 @@ class PdfText:
         name = ctypes.create_string_buffer(256)
         flags = ctypes.c_int()
         k = dpi / 72
+        lily = lily_encodings(Path(pdf))
+        fonts: dict[int, dict[int, str]] = {}   # text object's font handle -> its LilyPond names
+        def lily_names(tp, j) -> dict[int, str]:
+            font = raw.FPDFTextObj_GetFont(raw.FPDFText_GetTextObject(tp.raw, j))
+            key = ctypes.cast(font, ctypes.c_void_p).value or 0
+            if key not in fonts:
+                n = raw.FPDFFont_GetBaseFontName(font, None, 0)
+                buf = ctypes.create_string_buffer(max(n, 1))
+                raw.FPDFFont_GetBaseFontName(font, buf, n)
+                fonts[key] = lily.get(buf.value.decode("latin-1"), {})
+            return fonts[key]
         doc = pypdfium2.PdfDocument(str(pdf))
         try:
             for i, page in enumerate(doc):
@@ -62,6 +139,15 @@ class PdfText:
                 gap = True   # a space (or line break) since the last character kept
                 last = -1    # index of the last character kept
                 for j in range(tp.count_chars()):
+                    if lily and not raw.FPDFText_IsGenerated(tp.raw, j):
+                        raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
+                        if re.match(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
+                            sign = LILY.get(lily_names(tp, j).get(raw.FPDFText_GetUnicode(tp.raw, j), ""))
+                            if sign:
+                                l, b, r, t = tp.get_charbox(j)
+                                music.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, sign))
+                            gap = True
+                            continue
                     ch = tp.get_text_range(j, 1)
                     if not ch or ch.isspace():
                         gap = True
@@ -82,6 +168,8 @@ class PdfText:
                         continue
                     out.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ch, j, gap, last))
                     gap, last = False, j
+                if lily:
+                    music = _octave_clefs(music, out)
                 self.chars[i] = out
                 self.music[i] = music
         finally:
@@ -175,3 +263,23 @@ class PdfText:
                 prev = c
             text.append(unicodedata.normalize("NFC", s))
         return " ".join(text)
+
+
+def _octave_clefs(music: list[tuple], chars: list[tuple]) -> list[tuple]:
+    """LilyPond sets a clef's small 8 (treble_8, a tenor's clef) as text: a clef with an 8
+    centred just under (over) it becomes the SMuFL clef an octave down (up)."""
+    eights = [c for c in chars if c[4] == "8"]
+    out = []
+    for g in music:
+        if g[4] in OCTAVE_CLEFS and eights:
+            h, xc = g[3] - g[1], (g[0] + g[2]) / 2
+            for c in eights:
+                if g[0] <= (c[0] + c[2]) / 2 <= g[2] and abs((c[0] + c[2]) / 2 - xc) < 0.35 * (g[2] - g[0]) + 1:
+                    if -0.25 * h <= c[1] - g[3] <= 0.15 * h:
+                        g = (*g[:4], OCTAVE_CLEFS[g[4]][0])
+                        break
+                    if -0.15 * h <= g[1] - c[3] <= 0.25 * h:
+                        g = (*g[:4], OCTAVE_CLEFS[g[4]][1])
+                        break
+        out.append(g)
+    return out

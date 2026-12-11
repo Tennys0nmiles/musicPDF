@@ -186,7 +186,8 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
 4. **Repair the MusicXML** (`fixup.py`, `signs.py`, `lyrics.py`, `octaves.py`):
    - clefs, keys, time signatures, accidentals and rests checked against the PDF,
      where it was made by a notation program whose music font follows SMuFL
-     (MuseScore, Dorico, recent Finale): such a PDF names every sign at its place. A
+     (MuseScore, Dorico, recent Finale) or by LilyPond (Mutopia's scores; its font's
+     signs are named in the PDF): such a PDF names every sign at its place. A
      small clef change in mid-line, a key change, a key of five flats read as one, a
      6/8 in mid-line, a missed sharp, a 16th rest missed in a run of 16ths are put
      right, with the pitches read under the wrong clef or key; a bar where a time

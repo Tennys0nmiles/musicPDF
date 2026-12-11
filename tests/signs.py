@@ -3,7 +3,7 @@ clef in the bass staff before bar 2; the reading has one flat and no clef change
 notes of bar 2 must be read again under the treble clef, and every note keyed to B and E
 flat. Then a bar of 16ths where the print shows a sharp and a 16th rest the reading lacks
 (no Audiveris needed). And a line whose bass clef the reader missed, and a clef change
-and its return the reader wrote at one time.
+and its return the reader wrote at one time. And a LilyPond PDF's font encoding.
 
     .venv/bin/python tests/signs.py          (Windows: .venv\\Scripts\\python.exe tests\\signs.py)
 """
@@ -168,6 +168,28 @@ for el in m2:
         seq.append(el.findtext("pitch/step") + el.findtext("pitch/octave"))
 checks[f"two clefs read at one time: pitches kept, clefs as printed ({' '.join(seq)})"] = \
     seq == ["G", "B4", "F", "D3"]
+
+# A LilyPond PDF names its music font's signs in the font's encoding: read as SMuFL signs
+# (the older numbered names too), and a clef with a small 8 under it is one an octave down.
+import tempfile  # noqa: E402
+import pdftext  # noqa: E402
+pdf = (b"%PDF-1.4\n5 0 obj\n<< /Type/Font/Subtype/Type1/BaseFont/ABCDEF+Emmentaler-20/Encoding 6 0 R >>\nendobj\n"
+       b"6 0 obj\n<< /Type/Encoding/Differences[0/noteheads.s2/accidentals.2 7/clefs.G/accidentals.M2] >>\nendobj\n"
+       b"7 0 obj\n<< /Type/Font/Subtype/Type1/BaseFont/GHIJKL+feta-alphabet20/Encoding 8 0 R >>\nendobj\n"
+       b"8 0 obj\n<< /Differences[56/eight] >>\nendobj\n%%EOF\n")
+with tempfile.TemporaryDirectory() as tmp:
+    f = Path(tmp) / "lily.pdf"
+    f.write_bytes(pdf)
+    enc = pdftext.lily_encodings(f)
+names = {c: pdftext.LILY.get(n) for c, n in enc.get("Emmentaler-20", {}).items()}
+checks[f"LilyPond's music font read by its glyph names ({names})"] = \
+    names == {0: 0xE0A4, 1: 0xE262, 7: 0xE050, 8: 0xE260} and "ABCDEF+Emmentaler-20" in enc
+clef = (100, 50, 130, 150, 0xE050)
+eight = (110, 152, 120, 165, "8")
+lone = (100, 400, 130, 500, 0xE050)
+got = pdftext._octave_clefs([clef, lone], [eight])
+checks[f"a treble clef with a small 8 under it: an octave down ({[hex(g[4]) for g in got]})"] = \
+    [g[4] for g in got] == [0xE052, 0xE050]
 
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
