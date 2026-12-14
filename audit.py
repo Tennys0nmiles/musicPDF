@@ -199,10 +199,10 @@ def _font(size: int):
             return ImageFont.load_default()
 
 
-def engraved_pages(eng) -> tuple[list[Image.Image], list[tuple]]:
+def engraved_pages(eng, dpi: int = DPI) -> tuple[list[Image.Image], list[tuple]]:
     """Page pictures and bar boxes (page, x, y, w, h in pixels) of an engraving."""
     import pypdfium2 as pdfium
-    k = DPI / 72
+    k = dpi / 72
     doc = pdfium.PdfDocument(eng.pdf)
     pages = [doc[i].render(scale=k).to_pil().convert("RGB") for i in range(len(doc))]
     doc.close()
@@ -292,34 +292,51 @@ def _png(im: Image.Image) -> str:
 
 # ------------------------------------------------------------------ the page
 
-def build(work: Path, xml: Path, transposed=None, book=None, flagged=(),
-          semitones: int = 0, src_key: int = 0, dst_key: int = 0, title: str = "") -> str:
-    """The audit page (self-contained HTML). `work` holds the run's files (page-*.png from
-    reading the PDF); `xml` is the score as read; `transposed` the engraved transposition
-    (engrave.Engraved) if there is one; `book` the reader's geometry (None when the input
-    was MusicXML: then there is no original page to show)."""
-    read_xml = xml.read_bytes()
+@dataclass
+class Facts:
+    """What the check pages (build here, review.py) show of a run."""
+    as_read: object                    # engraver.layout.Engraving: the score as read
+    transposed: object                 # the same for the transposed score, or None
+    result: Check | None               # the transposition check, if it was transposed
+    lost: dict[int, int]               # bar index -> notes the engraver could not place
+    unsure: set[int]                   # bar indices the reader was unsure of
+    book: object                       # the reader's geometry; None when the input was MusicXML
+    page_files: list[Path]             # the original pages, at 300 dpi
+    src_key: int
+    dst_key: int
+
+
+def gather(work: Path, xml: Path, transposed=None, book=None, flagged=(),
+           semitones: int = 0, src_key: int = 0, dst_key: int = 0) -> Facts:
+    """`work` holds the run's files (page-*.png from reading the PDF); `xml` is the score as
+    read; `transposed` the engraved transposition (engrave.Engraved) if there is one; `book`
+    the reader's geometry (None when the input was MusicXML: then there is no original page
+    to show)."""
     as_read = engrave.engrave(xml).engraving
-    pics = {"read": engraved_pages(as_read)}
     # 1. Was everything read drawn? (the engraver reports notes it could not place)
     lost = dict(as_read.missing)
     if transposed is not None:
         lost.update(transposed.engraving.missing)
     # 2. Was the score transposed exactly?
-    result = None
-    if transposed is not None:
-        pics["transposed"] = engraved_pages(transposed.engraving)
-        result = check(read_xml, transposed.xml, semitones, src_key, dst_key)
+    result = check(xml.read_bytes(), transposed.xml, semitones, src_key, dst_key) if transposed is not None else None
+    return Facts(as_read, transposed.engraving if transposed is not None else None, result, lost,
+                 {b - 1 for b in flagged}, book, sorted(work.glob("page-*.png")) if book is not None else [],
+                 src_key, dst_key)
 
-    flagged0 = {b - 1 for b in flagged}
+
+def build(f: Facts, title: str = "") -> str:
+    """The audit page (self-contained HTML)."""
+    result, lost, flagged0, src_key, dst_key = f.result, f.lost, f.unsure, f.src_key, f.dst_key
+    pics = {"read": engraved_pages(f.as_read)}
+    if f.transposed is not None:
+        pics["transposed"] = engraved_pages(f.transposed)
     status = {}
     for i in range(len(pics["read"][1])):
         status[i] = UNSURE if i in flagged0 or i in lost else GOOD
         if result and i in result.wrong:
             status[i] = BAD
 
-    page_files = sorted(work.glob("page-*.png"))
-    originals = _original_lines(book, page_files) if book is not None and page_files else None
+    originals = _original_lines(f.book, f.page_files) if f.page_files else None
     groups = [[i for i, _, _ in s.bars] for s in originals] if originals else _systems(pics["read"][1])
 
     rows = []

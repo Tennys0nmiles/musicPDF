@@ -12,7 +12,7 @@ had low confidence in) are printed in red and listed.
   ./musicpdf.py song.pdf --semitones 3                # up 3 semitones -> song_+3.pdf
   ./musicpdf.py song.pdf --track both --speed 80      # practice tracks in the original key
   ./musicpdf.py song.pdf --key Am --track main        # both: transposed PDF + its track
-  ./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_audit.html: before/after, checked
+  ./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_review.html, song_+2_audit.html
   ./musicpdf.py --serve                               # web page at http://localhost:8771
   ./musicpdf.py --app                                 # the web page as an app: opens the browser,
                                                       # quits once the page has been closed
@@ -33,7 +33,7 @@ for _stream in (sys.stdout, sys.stderr):  # key names have ♯ and ♭; Windows 
     if _stream is not None and hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(HERE))
-import audio, chords, fixup, omr, photos  # noqa: E402
+import audio, chords, fixup, omr, photos, review  # noqa: E402
 import audit as audit_page  # noqa: E402
 from engrave import KEYS, engrave, first_key, key_name, parse_key, semitones_between  # noqa: E402
 
@@ -62,16 +62,19 @@ class Result:
     from_key: int = 0
     to_key: int = 0
     tracks: dict[str, bytes] = field(default_factory=dict)  # "full"/"main" -> WAV
-    audit: str = ""                # before/after page (HTML), if asked for
+    audit: str = ""                # before/after page (HTML), line by line, if asked for
+    review: str = ""               # the original's pages beside the new ones (HTML); none for MusicXML input
 
 
-def process(src: Path, opts: Options, progress=None, keep: Path | None = None, audit: bool = False) -> Result:
+def process(src: Path, opts: Options, progress=None, keep: Path | None = None, audit: bool = False,
+            title: str = "") -> Result:
     """Read `src` (PDF, a photo or scan of one page, or MusicXML to skip reading) and make
     what `opts` asks for.
     `progress(fraction, message)` reports how far along the whole run is (0..1).
     `keep`: folder to save intermediate files in (page images, Audiveris output,
     the repaired untransposed score.musicxml) for inspection or hand correction.
-    `audit`: also make the before/after page (original, as read, transposed; see audit.py)."""
+    `audit`: also make the check pages (original, as read, transposed; see audit.py and
+    review.py), headed `title` (the file's name by default)."""
     if opts.semitones is not None and not -12 <= opts.semitones <= 12:
         raise ValueError("semitones must be between -12 and 12")
     # Share of the whole run each stage takes (measured on an 8-page scanned song).
@@ -83,6 +86,7 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None, a
         lo, hi = stages[name]
         return lambda f, msg: progress and progress(lo + (hi - lo) * f, msg)
 
+    title = title or src.stem
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         if keep:
@@ -116,8 +120,10 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None, a
         result = Result(out.pdf, out.xml, flagged, n, xml.read_bytes(), semitones, src_key, out.to_key)
         if audit:
             stage("engrave")(0.9, "Making the before/after check")
-            result.audit = audit_page.build(tmp, xml, out if opts.transpose else None, book, flagged,
-                                            semitones, src_key, result.to_key, src.stem)
+            facts = audit_page.gather(tmp, xml, out if opts.transpose else None, book, flagged,
+                                      semitones, src_key, result.to_key)
+            result.audit = audit_page.build(facts, title)
+            result.review = review.build(facts, title)
         for i, mode in enumerate(opts.tracks):
             stage("tracks")(i / len(opts.tracks), f"Making the {'whole-piece' if mode == 'full' else 'main-line'} track")
             result.tracks[mode] = audio.render(result.xml, semitones, mode, "wav", opts.speed, to_key)
@@ -149,6 +155,7 @@ input[type=number]{width:4.5rem}
 #fill{height:100%;width:0;background:var(--fill);transition:width .6s ease}
 #pct{font-variant-numeric:tabular-nums;font-weight:600}
 .tracks{border-top:1px solid var(--track);margin-top:1rem;padding-top:.6rem}
+.go{display:inline-block;background:var(--fill);color:var(--bg);text-decoration:none;border-radius:7px;padding:.45rem 1.1rem;margin-right:.4rem}
 .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.row button{margin:.2rem 0}
 audio{width:100%;margin:.3rem 0}
 #phone{margin-top:2rem}#qr svg{width:180px;height:180px;background:#fff;padding:8px;border-radius:8px}
@@ -177,8 +184,8 @@ audio{width:100%;margin:.3rem 0}
 <button id=b>Go</button></form>
 <div id=prog hidden><div class=bar><div id=fill></div></div><span id=pct>0%%</span> <span id=msg></span></div>
 <div id=out></div>
-<p class=note>The music is read from the page, so check the result (<i>Check it</i> shows each line of
-the original next to what was read). Bars the reader was unsure of are printed in <span class=warn>red</span>;
+<p class=note>The music is read from the page, so check the result: <i>Review side by side</i> shows each
+page of the original next to the new score. Bars the reader was unsure of are printed in <span class=warn>red</span>;
 fix them in the MusicXML file if needed (it opens in any notation app). Photos work best taken straight on, the page flat and evenly lit.</p>
 <fieldset id=phone hidden><legend>Use it from your phone</legend>
  <p class=note>Your phone opens this page over your Wi-Fi; this computer does the work, so musicPDF must be
@@ -242,11 +249,12 @@ $('f').onsubmit = async e => {
       const n = s.semitones;
       html += '<p>' + esc(s.from_key) + ' &rarr; <b>' + esc(s.to_key) + '</b> (' + (n > 0 ? '+' : n < 0 ? '&minus;' : '') + Math.abs(n) + ' semitone' + (Math.abs(n) === 1 ? '' : 's') + ')</p>' +
         '<p><a href="/' + job + '/pdf" target=_blank>Open transposed PDF</a> &middot; <a href="/' + job + '/musicxml">MusicXML file</a>' +
-        ' &middot; <a href="/' + job + '/audit" target=_blank>Check it: before/after</a></p>';
+        ' &middot; <a href="/' + job + '/audit" target=_blank>line-by-line check</a></p>';
     } else {
       html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/musicxml">MusicXML file</a>' +
-        ' &middot; <a href="/' + job + '/audit" target=_blank>check the reading</a></p>';
+        ' &middot; <a href="/' + job + '/audit" target=_blank>line-by-line check</a></p>';
     }
+    if (s.review) html += '<p><a class=go href="/' + job + '/review" target=_blank>Review side by side</a> <span class=note>each original page next to the new score</span></p>';
     html += '<div class=tracks><b>Practice tracks</b> <span class=note>(plain piano' + (s.transposed ? ', in the new key' : '') + ')</span><div id=players>' +
       Object.keys(s.audio).filter(k => s.audio[k].state === 'ready').map(k => '<div id="p-' + k + '">' + player(job, k) + '</div>').join('') +
       '</div><div class=row>Make another: <label>speed <input type=number id=speed value=100 min=10 max=300 step=5>%%</label>' +
@@ -299,7 +307,7 @@ def serve(port: int, app: bool = False):
         try:
             job["msg"] = "Waiting for the previous run to finish"
             with one_at_a_time:
-                r = process(src, opts, progress, audit=True)
+                r = process(src, opts, progress, audit=True, title=job["name"])
             for mode, data in r.tracks.items():
                 job["audio"][f"{mode}-{opts.speed:g}"] = {"state": "ready", "data": data}
             job["result"] = r
@@ -408,7 +416,7 @@ def serve(port: int, app: bool = False):
                 r = j.get("result")
                 status = {k: j[k] for k in ("pct", "msg", "name")} | {
                     "done": j["done"] and r is not None, "error": j.get("error"),
-                    "flagged": r.flagged if r else [], "chords": r.chords if r else 0,
+                    "flagged": r.flagged if r else [], "review": bool(r and r.review), "chords": r.chords if r else 0,
                     "transposed": j["opts"].transpose, "semitones": r.semitones if r else 0,
                     "from_key": key_name(r.from_key) if r else "", "to_key": key_name(r.to_key) if r else "",
                     "audio": {k: {"state": a["state"], "error": a.get("error")} for k, a in j["audio"].items()}}
@@ -419,8 +427,8 @@ def serve(port: int, app: bool = False):
                 disp = "attachment" if "download=1" in query else "inline"
                 self._send(jobs[path[0]]["audio"][key]["data"], "audio/wav",
                            [("Content-Disposition", f'{disp}; filename="{jobs[path[0]]["name"]}_{key}.wav"')])
-            elif len(path) == 2 and path[0] in jobs and path[1] == "audit" and jobs[path[0]].get("result"):
-                self._send(jobs[path[0]]["result"].audit.encode(), "text/html; charset=utf-8")
+            elif len(path) == 2 and path[0] in jobs and path[1] in ("audit", "review") and jobs[path[0]].get("result"):
+                self._send(getattr(jobs[path[0]]["result"], path[1]).encode(), "text/html; charset=utf-8")
             elif len(path) == 2 and path[0] in jobs and path[1] in ("pdf", "musicxml") and jobs[path[0]].get("result"):
                 j = jobs[path[0]]
                 ctype = "application/pdf" if path[1] == "pdf" else "application/vnd.recordare.musicxml+xml"
@@ -562,7 +570,8 @@ if __name__ == "__main__":
     ap.add_argument("-o", "--output", type=Path, metavar="PDF", help="output name (default: next to the input)")
     ap.add_argument("--audit", action="store_true",
                     help="also write NAME_audit.html: each line of the original next to the same bars as read and "
-                         "transposed, with a note-by-note check of the transposition")
+                         "transposed, with a note-by-note check of the transposition; and NAME_review.html: each "
+                         "page of the original beside the new score")
     ap.add_argument("--keep", type=Path, metavar="DIR", help="keep intermediate files (incl. score.musicxml) in DIR")
     ap.add_argument("--serve", action="store_true", help="run the web page instead")
     ap.add_argument("--app", action="store_true", help="the web page as an app: open the browser, quit when it is closed")
@@ -598,6 +607,10 @@ if __name__ == "__main__":
     if r.audit:
         page = base.with_name(f"{base.stem}_audit.html")
         page.write_text(r.audit, encoding="utf-8")
+        print(page)
+    if r.review:
+        page = base.with_name(f"{base.stem}_review.html")
+        page.write_text(r.review, encoding="utf-8")
         print(page)
     if r.flagged:
         print(f"Check bars {', '.join(map(str, r.flagged))} (printed in red): the reader was unsure of them.")

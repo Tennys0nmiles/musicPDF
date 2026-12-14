@@ -9,9 +9,9 @@ Put in a sheet-music PDF (or photos of the pages) and choose what to make from i
   (the vocal or solo part), at any speed.
 - or **both**: the tracks are then in the new key.
 
-Every run also makes a **before/after check** you can open: each line of the
-original page next to the same bars as read and as transposed, with the
-transposition verified note by note (see [Checking the result](#checking-the-result)).
+When a run is done, **Review side by side** shows each page of the original beside the
+new score, so you can check one against the other; a line-by-line check verifies the
+transposition note by note (see [Checking the result](#checking-the-result)).
 It runs on Windows, macOS and Linux, and from a phone through your computer
 (see [On your phone](#on-your-phone)).
 
@@ -20,7 +20,7 @@ It runs on Windows, macOS and Linux, and from a phone through your computer
 ./musicpdf.py song.pdf --semitones 3                # -> song_+3.pdf
 ./musicpdf.py song.pdf --track both --speed 80      # -> song_full_80pct.wav, song_main_80pct.wav
 ./musicpdf.py song.pdf --key Bb --track main        # transposed PDF + its main-line track
-./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_audit.html, the before/after check
+./musicpdf.py song.pdf --semitones 2 --audit        # + song_+2_review.html and song_+2_audit.html, to check it
 ./musicpdf.py page.jpg --key F                      # a photo of one page works too
 ./musicpdf.py --serve                               # web page at http://localhost:8771
 ./musicpdf.py --app                                 # the same page, opened in your browser
@@ -224,8 +224,8 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
    move with them, and key names in the text are renamed (`keynames.py`).
 6. **Engrave** (`engraver/`, our own): the score is laid out and drawn as a PDF
    with music symbols designed here and the standard PDF fonts, so nothing is
-   embedded or borrowed. Notes are spaced by duration, lines break where the
-   original's did, and the pages keep the original's proportions; chord symbols,
+   embedded or borrowed. Notes are spaced by duration, lines (and pages, if they fit)
+   break where the original's did, and the pages keep the original's proportions; chord symbols,
    lyrics (with hyphens and extenders), dynamics, slurs, ties, beams, tuplets,
    8va lines, repeats and endings are drawn. Where each line is one hand or one
    instrument with the others silent (hands-separately exercises), empty staves
@@ -237,8 +237,15 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
 
 ## Checking the result
 
-Two different things can go wrong, and the check page (**Check it: before/after**
-on the web page, `--audit` on the command line) separates them:
+**Review side by side** (`review.py`; `NAME_review.html` from `--audit`) puts each page of
+the original beside the new score. Pointing at a bar, or tapping it, lights it up on both
+sides; bars the reader was unsure of are orange, and a button goes from one to the next.
+*Same key as the original* shows the score as read, before transposing, which is easier to
+compare note by note. The new score turns its pages where the original does if the music
+fits; where it doesn't, lines belonging to another page are faded.
+
+Two different things can go wrong, and the **line-by-line check** (`audit.py`;
+`NAME_audit.html` from `--audit`) separates them:
 
 - **Reading** the music off the page (optical music recognition) is never perfect.
   Only a person can be sure, so the page shows each line of the original with the

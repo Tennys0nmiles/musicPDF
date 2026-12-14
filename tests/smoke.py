@@ -5,12 +5,21 @@ audit, and check the result: the notes as read must match the sheet's own score.
 
     .venv/bin/python tests/smoke.py          (Windows: .venv\\Scripts\\python.exe tests\\smoke.py)
 """
-import sys, tempfile
+import json, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import audit, engrave, musicpdf  # noqa: E402
+
+
+
+def review_ok(page: str) -> bool:
+    """The review page holds the original's pages and both scores, each with the same bars."""
+    d = json.loads(page.split("<script id=data type=application/json>", 1)[1].split("</script>", 1)[0])
+    bars = sorted(b[0] for p in d["pages"] for b in p["bars"])
+    return len(bars) > 0 and len(d["scores"]) == 2 and all(bars == list(range(len(s["bars"]))) for s in d["scores"])
+
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
@@ -34,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
         f"every note read right ({read.notes} notes)": read.ok and read.notes > 20,
         "audit: transposition checked": "✓ Transposition:</b> All" in r.audit,
         "audit: original page shown": "alt='Original, line 1'" in r.audit,
+        "review: every bar on both sides": review_ok(r.review),
     }
     for name, ok in checks.items():
         print(("ok    " if ok else "FAIL  ") + name)

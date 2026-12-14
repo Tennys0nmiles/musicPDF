@@ -679,20 +679,33 @@ class Engraver:
         m = self._metrics(s, si)
         return m["above"], m["below"]
 
+    @staticmethod
+    def _system_gap(prev: System, s: System) -> float:
+        """2 spaces between what sticks out, and MIN_STAFF_GAP at least between the staves."""
+        out = (prev.bottom - (prev.y[prev.staves[-1]] + 4 * SP)) + (s.y[s.staves[0]] - s.top)
+        return max(2.0 * SP, MIN_STAFF_GAP * SP - out)
+
+    def _page_turns(self, systems: list[System], top0: float) -> set[int]:
+        """The lines that start a page because the source's did, so that each page holds the
+        music of the same page of the original: none unless all of its pages fit."""
+        turns = {n for n, s in enumerate(systems) if n and (m := self._measure(0, s.bars[0])) and m.new_page}
+        y = top0
+        for n, s in enumerate(systems):
+            y = self.margin if n in turns else y + (self._system_gap(systems[n - 1], s) if n else 0.0)
+            y += s.bottom - s.top
+            if y > self.page_h - self.margin:
+                return set()
+        return turns
+
     def _paginate(self, systems: list[System]):
         top0 = self.margin + self._title_height()
         y, page = top0, 0
         page_systems: list[list[System]] = [[]]
+        turns = self._page_turns(systems, top0)
         for n, s in enumerate(systems):
             h = s.bottom - s.top
-            m0 = self._measure(0, s.bars[0])
-            gap = 0.0
-            if page_systems[-1]:
-                # 2 spaces between what sticks out, and MIN_STAFF_GAP at least between the staves
-                prev = page_systems[-1][-1]
-                out = (prev.bottom - (prev.y[prev.staves[-1]] + 4 * SP)) + (s.y[s.staves[0]] - s.top)
-                gap = max(2.0 * SP, MIN_STAFF_GAP * SP - out)
-            if page_systems[-1] and y + gap + h > self.page_h - self.margin:
+            gap = self._system_gap(page_systems[-1][-1], s) if page_systems[-1] else 0.0
+            if page_systems[-1] and (n in turns or y + gap + h > self.page_h - self.margin):
                 page += 1
                 page_systems.append([])
                 y, gap = self.margin, 0.0
