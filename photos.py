@@ -204,7 +204,7 @@ def _lean(page: np.ndarray, space: float) -> tuple[float, float, float] | None:
         height = sl[0].stop - sl[0].start
         if height < tall or np.count_nonzero(lab[sl] == i) > height * space / 2:  # thick: not a stem or barline
             continue
-        x0, x1 = max(0, sl[1].start - 4), sl[1].stop + 4
+        x0, x1 = max(0, sl[1].start - 4), min(page.shape[1], sl[1].stop + 4)   # (a stroke at the page's edge)
         box = dark[sl[0], x0:x1]
         width = box.sum(axis=1)
         plain = (width > 0) & (width <= 1.5 * np.median(width[width > 0]))  # rows the stroke has alone
