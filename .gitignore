@@ -13,3 +13,6 @@ samples/
 musicpdf.log
 !tests/scales.musicxml
 phone.key
+
+# The address of a rented training computer
+dev/detector/pod/pod.env
