@@ -34,7 +34,8 @@ jobs:
         run: |
           .venv\Scripts\python.exe tests\edit.py || exit /b 1
           .venv\Scripts\python.exe tests\library.py || exit /b 1
-          .venv\Scripts\python.exe tests\rhythm.py
+          .venv\Scripts\python.exe tests\rhythm.py || exit /b 1
+          .venv\Scripts\python.exe tests\columns.py
       - name: Shortcuts and app mode
         shell: pwsh
         run: |
@@ -70,6 +71,7 @@ jobs:
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
       - run: .venv/bin/python tests/rhythm.py
+      - run: .venv/bin/python tests/columns.py
 
   macos:
     runs-on: macos-latest
@@ -85,6 +87,7 @@ jobs:
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
       - run: .venv/bin/python tests/rhythm.py
+      - run: .venv/bin/python tests/columns.py
       - name: App in ~/Applications
         run: |
           test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF

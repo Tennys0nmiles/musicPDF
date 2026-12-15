@@ -211,6 +211,14 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
      the other sound together, so each reading must agree with the voices that do
      add up; one is used only when it is the single best, a merged line only when
      every note it moves stands under such a note;
+   - bars still in doubt timed again from the page (`columns.py`): notes further
+     right sound later and notes lined up across the staves sound together, so
+     the bar's notes are grouped into columns by where they stand and every timing
+     a few likely changes allow (a length halved or doubled, a dot, a triplet, a
+     rest the reader missed) is weighed against that and against the spacing
+     (engravers give a longer time more room). A bar is re-timed only when the page
+     says the reading is wrong (notes it puts at different times are lined up, or
+     the spacing disagrees with it) and one timing is clearly best;
    - ties the reader took for slurs (a chord held over the barline) made ties again;
    - notes our reader saw but could not place in time (dense piano writing): it
      writes them where the page puts them, after the notes they follow or under
@@ -313,8 +321,8 @@ the run finishes: their rhythm doesn't add up, Audiveris itself had low
 confidence in their noteheads, it split one line into more voices than a staff
 holds, it saw noteheads it left out of the score, a staff has neither a note
 nor a rest, no clef was read on the line, a staff on the page was not read
-at all (the bars on either side of it are flagged), its rhythm was found only by
-the search above with nothing on the page to confirm it, or (on a PDF made by a
+at all (the bars on either side of it are flagged), its rhythm was worked out
+by the searches above rather than read, or (on a PDF made by a
 notation program) a dot the PDF prints, or does not, disagrees with the reading:
 such a bar can add up and still be wrong. Fix those in **Review & edit**,
 or in the `.musicxml` file (it opens in any notation app, e.g. MuseScore, Dorico or

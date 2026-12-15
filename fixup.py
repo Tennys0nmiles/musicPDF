@@ -81,6 +81,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _repair_rhythm(m, expected)
     import rhythm   # (here: it builds on this module's helpers)
     guessed_rhythm = rhythm.solve(score)
+    import columns   # the bars still in doubt, timed from where their notes stand
+    guessed_rhythm |= columns.solve(score)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used) | guessed_rhythm
     for pi, part in enumerate(score.findall("part")):
