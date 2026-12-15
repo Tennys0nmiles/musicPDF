@@ -1,8 +1,10 @@
 # Install from scratch the way a user would (setup.bat / setup.sh) and run tests/smoke.py.
 name: install-and-run
+# Only own-engines: main is only ever moved to a commit that passed here, and the repository is
+# private, so every run counts against the account's minutes (macOS ten-fold, Windows two-fold).
 on:
   push:
-    branches: [main, own-engines]
+    branches: [own-engines]
   workflow_dispatch:
 
 jobs:
@@ -26,6 +28,9 @@ jobs:
       - name: Printed signs
         shell: cmd
         run: .venv\Scripts\python.exe tests\signs.py
+      - name: Symbol detector
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\detector.py
       - name: Fixup marks
         shell: cmd
         run: .venv\Scripts\python.exe tests\fixup.py
@@ -67,6 +72,7 @@ jobs:
       - run: .venv/bin/python tests/reader.py
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
+      - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/fixup.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
@@ -83,6 +89,7 @@ jobs:
       - run: .venv/bin/python tests/reader.py
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
+      - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/fixup.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py

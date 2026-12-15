@@ -134,6 +134,7 @@ shortcuts) and make a Python environment:
 | [musicPDF-omr](https://github.com/Tennys0nmiles/musicPDF-omr): our own copy of [Audiveris](https://github.com/Audiveris/audiveris) 5.11 | reading notes off the page (OMR) | AGPL-3.0 |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract)'s English model | used by the music reader for titles and lyrics | Apache-2.0 |
 | [uv](https://github.com/astral-sh/uv) (Windows, macOS) | fetching Python | MIT/Apache-2.0 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) (Python package) | running the symbol detector (optional: without it scans are read as before) | MIT |
 
 One data file comes with the code: `words.txt.gz`, the [SCOWL](http://wordlist.aspell.net/)
 American English word list (by Kevin Atkinson, permissive license in `WORDS-LICENSE.txt`),
@@ -156,6 +157,21 @@ code still calls it "Audiveris" in places, as do its program files.)
 
 `reader/` is the start of a music reader written from scratch in Python: so far it finds
 staves, systems, barlines and measures (`tests/reader.py`). It isn't used for reading yet.
+
+### Our own symbol detector
+
+`detector.py` runs `detector.onnx` (14 MB), a small neural network (3.5 million weights)
+that marks where every musical sign stands on a page image: noteheads, clefs, sharps and
+flats, rests, dots, time and key signatures (83 kinds). It was trained by `dev/detector/`
+on about 13,000 pages engraved from free scores (OpenScore Lieder, PDMX), each with the
+exact place of each sign, the pictures roughened like scans and photos.
+
+A PDF made by a notation program draws its signs as font glyphs, which musicPDF reads
+exactly (`pdftext.py`). A scan or a photo has none; there the detector supplies them, and
+the same checks run on its signs: clefs, keys and times as printed, each note's sharp or
+flat, dots, rests, and notes of a chord the reader dropped put back. A sign is used only
+where the detector is sure of it (score 0.5 and up). It takes a few seconds a page.
+`tests/detector.py` checks it on an engraved page.
 
 ### Our own text reader
 

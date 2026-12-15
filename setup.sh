@@ -92,12 +92,15 @@ if [ "$OS" = Darwin ]; then
   export UV_PYTHON_INSTALL_DIR="$PWD/vendor/python" UV_CACHE_DIR="$PWD/vendor/download/uv-cache"
   [ -x .venv/bin/python ] || vendor/uv/uv venv --quiet --managed-python --python 3.12 .venv
   vendor/uv/uv pip install --quiet --python .venv/bin/python -r requirements.txt
+  # The symbol detector's runtime: optional, the app reads scans without it
+  vendor/uv/uv pip install --quiet --python .venv/bin/python onnxruntime || echo "(no onnxruntime for this computer: scans and photos are read without the symbol detector)"
 else
   if [ ! -x .venv/bin/python ]; then
     echo "== Python venv"
     python3 -m venv .venv
   fi
   .venv/bin/pip install -q -r requirements.txt
+  .venv/bin/pip install -q onnxruntime || echo "(no onnxruntime for this computer: scans and photos are read without the symbol detector)"
 fi
 
 if [ "$OS" = Darwin ]; then

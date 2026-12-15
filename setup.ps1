@@ -89,6 +89,9 @@ if (-not (Test-Path (Join-Path $Venv "Scripts\python.exe"))) {
 }
 & $Uv pip install --quiet --python (Join-Path $Venv "Scripts\python.exe") -r (Join-Path $Root "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "installing Python packages failed" }
+# The symbol detector's runtime: optional, the app reads scans without it
+& $Uv pip install --quiet --python (Join-Path $Venv "Scripts\python.exe") onnxruntime
+if ($LASTEXITCODE -ne 0) { Write-Host "(no onnxruntime for this computer: scans and photos are read without the symbol detector)" }
 
 # Shortcuts: "musicPDF" on the Desktop and in the Start menu. pythonw runs it without a console window.
 $Pythonw = Join-Path $Venv "Scripts\pythonw.exe"

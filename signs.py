@@ -18,6 +18,7 @@ and its line or space; a note not matched is left as read.
 """
 from collections import Counter
 from fractions import Fraction
+import os
 import xml.etree.ElementTree as ET
 
 from omr import Book, System
@@ -37,11 +38,35 @@ STEPS = "CDEFGAB"
 SHARPS_ORDER = "FCGDAEB"
 
 
+SURE = 0.5   # a detected sign is taken from this score on (the detector's own threshold is lower)
+
+
+def _music(book: Book) -> dict[int, list[tuple]]:
+    """The signs of each page: those a born-digital PDF draws; for a page with none (a scan,
+    a photo, a PDF made of pictures) what the trained detector (detector.py) sees on the
+    page image the reader read, where the app has it. Worked out once per book."""
+    got = getattr(book, "_signs", None)
+    if got is not None:
+        return got
+    music = dict(getattr(book.text, "music", None) or {}) if book.text else {}
+    need = sorted({s.sheet - 1 for s in book.systems if not music.get(s.sheet - 1)})
+    if need and book.pages and os.environ.get("MUSICPDF_DETECTOR", "1") != "0":
+        import detector
+        for i in need:
+            if i < len(book.pages):
+                found = detector.page(book.pages[i])
+                if found is None:
+                    break
+                music[i] = [g[:5] for g in found.signs if g[5] >= SURE]
+    book._signs = music
+    return music
+
+
 def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     """Put right clefs, keys and times read wrong; return the (part, measure) to flag: where
     a time signature's digits were read as notes, or a dot printed or not disagrees with the
     reading."""
-    music = getattr(book.text, "music", None) if book.text else None
+    music = _music(book)
     if not music or not book.systems or any(not music.get(s.sheet - 1) for s in book.systems):
         return set()
     clefs, keys, times = _printed(book, music)
@@ -84,7 +109,7 @@ def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     missed = getattr(book, "clef_missed", None)
     if missed is None:
         return set(getattr(book, "clefless", ()))
-    music = getattr(book.text, "music", None) if book.text else None
+    music = _music(book)
     printed = None
     if music and book.systems and all(music.get(s.sheet - 1) for s in book.systems):
         printed, _, _ = _printed(book, music)

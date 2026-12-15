@@ -1,0 +1,110 @@
+"""The trained symbol detector (dev/detector) on a page image: the signs a scan or a photo
+shows, as pdftext.PdfText.music gives them for a born-digital PDF.
+
+    found = page(gray)      # gray: uint8 page, dark ink on light paper
+    found.signs             # [(x0, y0, x1, y1, code, score)]: code a SMuFL code point
+    found.space             # the page's staff space, in its pixels
+
+The page is scaled so a staff space is the size the network learned (detector.json beside
+the model gives it, with the classes), run in overlapping tiles, and each sign is kept from
+the tile whose middle is nearest it. Needs onnxruntime; without it (or the model) the app
+goes on without the detector: page() gives None.
+"""
+import json
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+HERE = Path(__file__).resolve().parent
+MODEL = HERE / "detector.onnx"
+TILE = 1024      # pixels, a multiple of 32 (the network halves the size five times)
+MARGIN = 96      # tiles overlap by twice this: eight staff spaces of context each side
+THRESHOLD = 0.3
+
+
+@dataclass
+class Found:
+    signs: list = field(default_factory=list)
+    space: float = 0.0
+
+
+@lru_cache(maxsize=1)
+def _session():
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return None
+    if not MODEL.exists():
+        return None
+    meta = json.loads(MODEL.with_suffix(".json").read_text())
+    opt = ort.SessionOptions()
+    opt.intra_op_num_threads = 2
+    opt.inter_op_num_threads = 1
+    return ort.InferenceSession(str(MODEL), opt, providers=["CPUExecutionProvider"]), meta
+
+
+def available() -> bool:
+    return _session() is not None
+
+
+def page(gray: np.ndarray, space: float | None = None) -> Found | None:
+    """What the network finds on one page (space: its staff space in pixels, if known);
+    None when there is no detector."""
+    got = _session()
+    if got is None:
+        return None
+    session, meta = got
+    if space is None:
+        from reader.staves import binarize, run_lengths
+        space = run_lengths(binarize(gray))[1]
+    if not space or space < 3:
+        return Found()
+    k = meta["sp"] / space
+    h, w = gray.shape
+    H, W = max(round(h * k), 32), max(round(w * k), 32)
+    small = np.asarray(Image.fromarray(gray).resize((W, H), Image.BILINEAR), np.float32)
+    out = Found(space=space)
+    for c, cx, cy, bw, bh, s in _tiles(session, meta, 1 - small / 255.0):
+        code = meta["codes"][c]
+        if code:
+            out.signs.append(((cx - bw / 2) / k, (cy - bh / 2) / k, (cx + bw / 2) / k, (cy + bh / 2) / k, code, s))
+    return out
+
+
+def _tiles(session, meta, ink: np.ndarray) -> list:
+    H, W = ink.shape
+    s, sp = meta["stride"], meta["sp"]
+    ph, pw = max(H, TILE), max(W, TILE)
+    pad = np.zeros((ph, pw), np.float32)
+    pad[:H, :W] = ink
+    ys, xs = _origins(ph), _origins(pw)
+    cy_t, cx_t = np.array(ys) + TILE / 2, np.array(xs) + TILE / 2
+    signs = []
+    for ty in ys:
+        for tx in xs:
+            heat, reg = session.run(None, {"ink": pad[None, None, ty:ty + TILE, tx:tx + TILE]})[:2]
+            p = 1 / (1 + np.exp(-np.clip(heat[0], -60, 60)))
+            peak = (ndimage.maximum_filter(p, size=(1, 3, 3)) == p) & (p >= THRESHOLD)
+            c, y, x = np.nonzero(peak)
+            r = reg[0][:, y, x]
+            px, py = (x + r[0]) * s + tx, (y + r[1]) * s + ty
+            # the tile whose middle is nearest owns the sign
+            own = (np.abs(cx_t[None, :] - px[:, None]).argmin(1) == xs.index(tx)) & \
+                  (np.abs(cy_t[None, :] - py[:, None]).argmin(1) == ys.index(ty)) & (px < W) & (py < H)
+            bw, bh = np.exp(r[2]) * sp, np.exp(r[3]) * sp
+            signs += list(zip(c[own].tolist(), px[own].tolist(), py[own].tolist(), bw[own].tolist(),
+                              bh[own].tolist(), p[c, y, x][own].tolist()))
+    return signs
+
+
+def _origins(n: int) -> list[int]:
+    """Tile starts along a side n long (n >= TILE): overlapping by 2 * MARGIN, the last flush."""
+    step = TILE - 2 * MARGIN
+    out = list(range(0, max(n - TILE, 0) + 1, step))
+    if out[-1] + TILE < n:
+        out.append(n - TILE)
+    return out
