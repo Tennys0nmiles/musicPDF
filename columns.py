@@ -10,14 +10,20 @@ each note's length (as printed, or one likely misreading away: a triplet, a dot 
 made up, a beam or flag too many or too few) must end it exactly where a later note of its
 part starts, or at the bar's end. The notes then link up into voices that fill the bar.
 
-The search keeps the best few ways of timing the columns at each step (a beam search) and
-scores each finished one: what it changes; the spacing (a longer time never gets clearly
-less room than a shorter one, nor hardly more than one a third as long; the room from the
-last note to the barline counts too); a voice hopping between the staves; and the rests
-put where a voice has a hole (the reader misses rests). A way that leaves a note with no
-voice to come from, a hole no rests fill, or a triplet group that does not make whole
-beats is not used. A bar is changed only when the best way is clearly better than any other;
-otherwise it is left as read.
+The search keeps the best few ways of timing the columns at each step (a beam search). For
+each finished one, every part's notes are linked into voices all at once, as an assignment
+problem: each note followed by a later one (exactly, or with a rest the reader missed
+between) or ending its voice; a link that breaks the reader's own voices (mostly right)
+costs something, one that hops to the other staff a little. A beam or flag misread over a
+run of like notes is one misreading, not one per note. Then each way is scored: what it
+changes; the spacing (a longer time never gets clearly less room than a shorter one, nor
+hardly more than one a third as long; the room from the last note to the barline counts
+too); a voice hopping between the staves; and the rests put where a voice has a hole (the
+reader misses rests; a triplet rest only between two notes of a voice); a note of a quarter
+or longer made a triplet (their brackets are rarely lost: unmarked triplets are beamed
+eighths and shorter). A way that leaves a note with no voice to come from, a hole no rests
+fill, or a triplet group that does not make whole beats is not used. A bar is changed only
+when the best way is clearly better than any other; otherwise it is left as read.
 
 Only bars in doubt are looked at, and only when the page itself says the reading is wrong:
 notes it times differently stand lined up, or its times disagree with the spacing. A bar
@@ -25,9 +31,13 @@ too long whose notes stand as read (a misread time signature, a rest the reader 
 another voice) is left alone. (fixup.py's own repairs run first; this comes after them.)
 """
 import copy
+import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from fractions import Fraction
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 import fixup
 
@@ -36,6 +46,8 @@ ORDER_X = 14        # ... this far apart, the right one is clearly later
 BEAM = 128          # ways kept at each column
 TRIPLET = 0.5       # cost of a note made a triplet (and TRIPLET_RUN for each group)
 TRIPLET_RUN = 1.0
+TRIPLET_LONG = 1.5  # each note made a triplet of a quarter or longer (unbeamed: their bracket is
+                    # rarely lost)
 UNTRIPLET = 1.5
 DOT = 1.5           # a dot added or taken off
 DOUBLE = 2.5        # twice or half as long (a beam or flag misread)
@@ -43,6 +55,7 @@ GAP = 4.0           # a note whose end meets nothing of its part
 ORPHAN = 3.0        # a note that nothing of its part leads to (not at the bar's start)
 INCOMPLETE = 5.0    # a triplet group that does not add up to a whole beat
 FILL = 1.5          # a rest put where a voice has a hole the reader left (a rest it missed)
+TRIPLET_FILL = 2.5  # a triplet rest (only between two notes of a voice: one missed inside a group)
 HOP = 0.5           # a voice going over to the other staff and on there (it happens, rarely)
 SAME_TIME = 0.5     # two columns a notehead apart at one time (voices meeting at a second are
                     # printed side by side)
@@ -67,15 +80,27 @@ class Rest:
     start: Fraction
     dur: Fraction
     voice: str = ""
+    tup: bool = False          # triplet rests (one missed inside a triplet group)
+    bracket: str = ""          # "start"/"stop" of a new triplet group's bracket
 
 
-def _rest_values(start: Fraction, dur: Fraction) -> list[tuple[Fraction, str]] | None:
+def _fill(start: Fraction, dur: Fraction, triplets: bool = False) -> tuple[list, bool] | None:
+    """The rests for a hole: plain ones, else (if allowed) triplet ones; (values, triplet)
+    or None."""
+    plain = _rest_values(start, dur)
+    if plain is not None:
+        return plain, False
+    trip = _rest_values(start, dur, Fraction(2, 3)) if triplets else None
+    return (trip, True) if trip is not None else None
+
+
+def _rest_values(start: Fraction, dur: Fraction, scale: Fraction = Fraction(1)) -> list[tuple[Fraction, str]] | None:
     """The rests that fill dur from start, each on its own beat as written music has them;
-    None if plain values cannot."""
+    None if plain values (or, with scale 2/3, triplet ones) cannot."""
     out, pos, left = [], start, dur
     while left > 0:
         for k, t in enumerate(TYPES):
-            v = PLAIN[t]
+            v = PLAIN[t] * scale
             if v <= left and pos % v == 0:
                 out.append((v, t))
                 pos, left = pos + v, left - v
@@ -104,6 +129,9 @@ class Ev:
     tup: Fraction               # time scale as read: 1, or 2/3 for a triplet
     cands: list = field(default_factory=list)   # (length, cost, change)
     col: int = -1
+    run: int = 1   # notes like it in a row in the reader's voice (a beam lost over a group is one misreading)
+    full: dict = field(default_factory=dict)    # each change's whole cost
+    bcands: list = field(default_factory=list)  # cands at what the search counts (a triplet's group is paid later)
 
 
 def _q(el: ET.Element, div: int) -> Fraction:
@@ -192,17 +220,30 @@ def _trip(what: str) -> bool:
 
 
 def _candidates(e: Ev) -> list[tuple[Fraction, float, str]]:
-    out = {e.dur: (0.0, "keep")}
+    """The lengths the note may have: as read, or one likely misreading away (with what it
+    costs). A misreading repeated along a run of like notes in the reader's voice (beams
+    lost over a group, staccato dots taken for dots, a repair applied to the group) is one
+    misreading: the candidates share its cost among the run, and the voice that takes it
+    pays it once (e.full: each change's whole cost)."""
+    full = {e.dur: (0.0, "keep")}
     if e.type in PLAIN:
         plain = PLAIN[e.type] * (2 - Fraction(1, 2 ** e.dots))
         k = TYPES.index(e.type)
 
         def add(d, cost, what):
-            if d > 0 and (d not in out or out[d][0] > cost):
-                out[d] = (cost, what)
+            if d > 0 and (d not in full or full[d][0] > cost):
+                full[d] = (cost, what)
+
+        def trip(d):   # (a triplet of a quarter or longer: its bracket is rarely lost)
+            return TRIPLET + (TRIPLET_LONG if d >= Fraction(2, 3) else 0)
         if e.tup == 1:
             if not e.dots:
-                add(plain * Fraction(2, 3), TRIPLET, "triplet")
+                add(plain * Fraction(2, 3), trip(plain * Fraction(2, 3)), "triplet")
+                # its beams or flag misread as well
+                if k + 1 < len(TYPES):
+                    add(plain / 3, DOUBLE + trip(plain / 3), "x1/2+triplet")
+                if k > 0:
+                    add(plain * Fraction(4, 3), DOUBLE + trip(plain * Fraction(4, 3)), "x2+triplet")
         else:
             add(plain, UNTRIPLET, "untriplet")
         if e.dots == 0:
@@ -213,7 +254,13 @@ def _candidates(e: Ev) -> list[tuple[Fraction, float, str]]:
             add(plain * 2 * e.tup, DOUBLE, "x2")
         if k + 1 < len(TYPES):
             add(plain / 2 * e.tup, DOUBLE, "x1/2")
-    return [(d, c, w) for d, (c, w) in out.items()]
+    e.full = {w: c for c, w in full.values()}
+
+    def shared(c, w):
+        t = TRIPLET if _trip(w) else 0   # (a triplet group is paid for as a group)
+        own = c - t
+        return t + (own / e.run + 0.1 if e.run > 1 and own > 0 else own)
+    return [(d, shared(c, w), w) for d, (c, w) in full.items()]
 
 
 def _columns(evs: list[Ev]) -> list[list[Ev]]:
@@ -256,27 +303,39 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
     """Ways of timing the columns, best first: (cost bound, times). Column 0 is at the bar's
     start; each later one at a time some earlier note of a part in it can end at (or where
     the reader put it). A note's cost so far: the cheapest length that ends it on a later
-    column of its part, or could still end it further on; GAP if none can."""
+    column of its part, or could still end it further on; GAP if none can. (Times are
+    counted in whole units of the bar's finest value here, for speed.)"""
     inf = float("inf")
     evs = [e for c in cols for e in c]           # (in column order)
+    q = length.denominator
+    for e in evs:
+        q = math.lcm(q, e.on.denominator, *(d.denominator for d, _, _ in e.bcands))
+    end = int(length * q)
+    cands = [[(int(d * q), c) for d, c, _ in e.bcands] for e in evs]
+    on = [int(e.on * q) for e in evs]
+    col = [e.col for e in evs]
+    part = [e.part for e in evs]
     parts = [{e.part for e in c} for c in cols]
-    states = [((Fraction(0),), tuple(inf for _ in evs), 0.0)]
+    states = [((0,), tuple(inf for _ in evs), 0.0)]
     for k in range(1, len(cols)):
         nxt = {}
+        here = [n for n, e in enumerate(evs) if e.col == k]
+        before = [n for n, e in enumerate(evs) if e.col < k]
+        room = cols[k][0].x - cols[k - 1][0].x
+        close = cols[k][0].x - cols[k - 1][-1].x <= ORDER_X
         for times, matched, fixed in states:
             prev = times[-1]
-            opts: dict[Fraction, set] = {}
-            for e in evs:
-                if e.col >= k:
-                    break
-                for d, _, _ in e.cands:
-                    t = times[e.col] + d
-                    if prev < t < length:
-                        opts.setdefault(t, set()).add(e.part)
-            for e in cols[k]:
-                if prev < e.on < length:
-                    opts.setdefault(e.on, set())
-            if cols[k][0].x - cols[k - 1][-1].x <= ORDER_X and k > 0:
+            opts: dict[int, set] = {}
+            for n in before:
+                start = times[col[n]]
+                for d, _ in cands[n]:
+                    t = start + d
+                    if prev < t < end:
+                        opts.setdefault(t, set()).add(part[n])
+            for n in here:
+                if prev < on[n] < end:
+                    opts.setdefault(on[n], set())
+            if close:
                 opts.setdefault(prev, set()).update(e.part for e in cols[k - 1])
             gaps = _gaps(cols, times)
             for t, reach in opts.items():
@@ -284,20 +343,18 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
                 if new in nxt:
                     continue
                 m = list(matched)
-                bound = (fixed + sum(ORPHAN for e in cols[k] if e.part not in reach) + READ * sum(e.on != t for e in cols[k])
-                         + SPACE * _inversions(gaps, (t - prev, cols[k][0].x - cols[k - 1][0].x)) + (SAME_TIME if t == prev else 0))
+                bound = (fixed + sum(ORPHAN for n in here if part[n] not in reach) + READ * sum(on[n] != t for n in here)
+                         + SPACE * _inversions(gaps, (t - prev, room)) + (SAME_TIME if t == prev else 0))
                 f2 = bound
-                for n, e in enumerate(evs):
-                    if e.col >= k:
-                        break
-                    start, best = times[e.col], m[n]
-                    if e.part in parts[k]:
-                        for d, c, _ in e.cands:
+                for n in before:
+                    start, best = times[col[n]], m[n]
+                    if part[n] in parts[k]:
+                        for d, c in cands[n]:
                             if start + d == t and c < best:
                                 best = c
                         m[n] = best
-                    for d, c, _ in e.cands:
-                        if t < start + d <= length and c < best:
+                    for d, c in cands[n]:
+                        if t < start + d <= end and c < best:
                             best = c
                     bound += GAP if best == inf else best
                 nxt[new] = (bound, tuple(m), f2)
@@ -309,18 +366,122 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
         cost = fixed
         if width:
             gaps = _gaps(cols, times)
-            cost += SPACE * _inversions(gaps, (length - times[-1], width - cols[-1][0].x))
-        for n, e in enumerate(evs):
-            best = min([matched[n]] + [c for d, c, _ in e.cands if times[e.col] + d == length])
+            cost += SPACE * _inversions(gaps, (end - times[-1], width - cols[-1][0].x))
+        for n in range(len(evs)):
+            best = min([matched[n]] + [c for d, c in cands[n] if times[col[n]] + d == end])
             cost += GAP if best == inf else best
-        out.append((cost, times))
+        out.append((cost, tuple(Fraction(t, q) for t in times)))
     return sorted(out, key=lambda s: s[0])
 
 
 PARTS: dict = {}   # (for study) the last exact cost, by kind
 
 
-def _voices_for(times, cols, length, width=None):
+LINK = 1.0   # a link that does not follow the reader's own voice (its voices are mostly right)
+BIG = 1e6
+
+
+def _link(pe: list[Ev], times, length: Fraction, chosen: dict, add, memo: dict | None = None) -> tuple[list[list], float]:
+    """One part's notes and rests linked into voices, all at once: each note is followed by
+    a later one (where its length, as read or changed, ends it; or with a rest between, on
+    its staff: a rest the reader missed) or ends its voice (at the bar's end, or with a
+    rest); each is led to by an earlier one or starts a voice (at the bar's start, or after
+    a rest). The cheapest such linking (an assignment problem; links only go forward in
+    time, so it makes voices). Returns the voices (with the rests put in) and what the
+    rests and loose ends cost."""
+    n, t = len(pe), [times[e.col] for e in pe]
+    after: dict[int, Ev] = {}   # the reader's next note in each voice
+    voices: dict[tuple, list[Ev]] = {}
+    for e in sorted(pe, key=lambda e: (e.on, e.x)):
+        voices.setdefault((e.staff, e.voice), []).append(e)
+    for v in voices.values():
+        for a, b in zip(v, v[1:]):
+            after[id(a)] = b
+    C = np.full((2 * n, 2 * n), BIG)
+    how: dict = {}
+    memo = {} if memo is None else memo
+    for i, e in enumerate(pe):
+        for j, f in enumerate(pe):
+            if t[j] <= t[i]:
+                continue
+            key = (id(e), id(f), t[i], t[j], after.get(id(e)) is f)
+            if key in memo:
+                if memo[key] is not None:
+                    C[i, j], how[i, j] = memo[key]
+                continue
+            best = None
+            for d, c, w in e.cands:
+                end = t[i] + d
+                if end > t[j]:
+                    continue
+                hole = None
+                if end < t[j]:
+                    if e.staff != f.staff:
+                        continue   # (a rest stands on one staff)
+                    hole = _fill(end, t[j] - end, True)
+                    if hole is None:
+                        continue
+                k = c + (0 if hole is None else TRIPLET_FILL if hole[1] else FILL)
+                if best is None or k < best[0]:
+                    best = (k, (d, c, w), hole)
+            if best is None:
+                memo[key] = None
+                continue
+            C[i, j] = (best[0] + (HOP if e.staff != f.staff else 0) + (0.1 if e.voice != f.voice else 0)
+                       + (0 if after.get(id(e)) is f else LINK) + 0.001 * float(t[j] - t[i]))
+            how[i, j] = best
+            memo[key] = (C[i, j], best)
+        ends = [(c + (TO_END if w != "keep" else 0), (d, c, w), None) for d, c, w in e.cands if t[i] + d == length]
+        stop = t[i] + e.dur
+        if stop < length:
+            hole = _fill(stop, length - stop)
+            if hole is not None:
+                ends.append((FILL, (e.dur, 0.0, "keep"), hole))
+        how[i, "end"] = min(ends, key=lambda x: x[0]) if ends else (GAP, (e.dur, 0.0, "keep"), None)
+        C[i, n:] = how[i, "end"][0]
+    for j, f in enumerate(pe):
+        hole = _fill(Fraction(0), t[j]) if t[j] > 0 else None
+        how["start", j] = (0.0 if t[j] == 0 else FILL if hole is not None else ORPHAN, hole)
+        C[n:, j] = how["start", j][0]
+    C[n:, n:] = 0.0
+    rows, cols = linear_sum_assignment(C)
+    succ = {r: c for r, c in zip(rows, cols) if r < n and c < n}
+    cost, chains = 0.0, []
+    for j in sorted(c for r, c in zip(rows, cols) if r >= n and c < n):
+        ch: list = []
+        if t[j] > 0:
+            hole = how["start", j][1]
+            if hole is None:
+                cost += add("orphan", ORPHAN)
+            else:
+                ch.append(Rest(pe[j].part, pe[j].staff, Fraction(0), t[j], tup=hole[1]))
+                cost += add("fill", FILL)
+        i = j
+        while True:
+            e = pe[i]
+            ch.append(e)
+            if i in succ:
+                k = succ[i]
+                _, cand, hole = how[i, k]
+                chosen[id(e)] = cand
+                if hole is not None:
+                    ch.append(Rest(e.part, e.staff, t[i] + cand[0], t[k] - t[i] - cand[0], tup=hole[1]))
+                    cost += add("fill", TRIPLET_FILL if hole[1] else FILL)
+                i = k
+                continue
+            _, cand, hole = how[i, "end"]
+            chosen[id(e)] = cand
+            if hole is not None:
+                ch.append(Rest(e.part, e.staff, t[i] + cand[0], length - t[i] - cand[0], tup=hole[1]))
+                cost += add("fill", FILL)
+            elif t[i] + cand[0] != length:
+                cost += add("gap", GAP)
+            break
+        chains.append(ch)
+    return chains, cost
+
+
+def _voices_for(times, cols, length, width=None, memo=None):
     """Link each part's chords and rests into voices at these times: the exact cost, and per
     event (length, change) and the voice it joins."""
     evs = sorted((e for c in cols for e in c), key=lambda e: (times[e.col], e.x))
@@ -331,99 +492,33 @@ def _voices_for(times, cols, length, width=None):
         PARTS[kind] = PARTS.get(kind, 0) + c
         return c
     chosen: dict[int, tuple[Fraction, float, str]] = {}
-    succ: dict[int, Ev] = {}
-    pred: dict[int, Ev] = {}
     by_part: dict[int, list[Ev]] = {}
     for e in evs:
         by_part.setdefault(e.part, []).append(e)
-    for p, pe in by_part.items():
-        # at each time, the links from the notes that can end there to those that start
-        # there: the cheapest first (a link to the other staff or voice costs a little)
-        at: dict[Fraction, list[Ev]] = {}
-        for f in pe:
-            if times[f.col] > 0:
-                at.setdefault(times[f.col], []).append(f)
-        for t in sorted(at):
-            links = []
-            for f in at[t]:
-                for e in pe:
-                    if id(e) in succ or times[e.col] >= t:
-                        continue
-                    for d, c, w in e.cands:
-                        if times[e.col] + d == t:
-                            links.append(((c + (0 if e.staff == f.staff else 0.3) + (0 if e.voice == f.voice else 0.1),
-                                           -times[e.col], f.x, e.x), f, e, (d, c, w)))
-            links.sort(key=lambda k: k[0])
-            for _, f, e, ch in links:
-                if id(e) in succ or id(f) in pred:
-                    continue
-                succ[id(e)] = f
-                pred[id(f)] = e
-                chosen[id(e)] = ch
-        for e in pe:
-            if id(e) in chosen:
-                continue
-            # its voice's last: made to reach the bar's end, or kept and followed by a rest
-            end = [(c + (TO_END if w != "keep" else 0), (d, c, w)) for d, c, w in e.cands if times[e.col] + d == length]
-            stop = times[e.col] + e.dur
-            if stop < length and _rest_values(stop, length - stop) is not None:
-                end.append((FILL, (e.dur, 0.0, "keep")))
-            chosen[id(e)] = min(end, key=lambda x: x[0])[1] if end else (e.dur, 0.0, "keep")
-    # chains
     chains = []
-    for e in evs:
-        if id(e) in pred:
-            continue
-        chain, cur = [], e
-        while cur is not None:
-            chain.append(cur)
-            cur = succ.get(id(cur))
-        chains.append(chain)
-    # holes: a voice that stops short, one that starts late (rests the reader missed). One
-    # that stops is joined to one of its staff that starts later, by a rest; the others get
-    # a rest from the bar's start or to its end. A hole no plain rests fill is a gap.
-    def first(ch):
-        return times[ch[0].col]
-
-    def last(ch):
-        return times[ch[-1].col] + chosen[id(ch[-1])][0]
-    for ch in chains:
-        if last(ch) > length:
-            cost += add("gap", GAP)
-    late = [ch for ch in chains if first(ch) > 0]
-    joined: set[int] = set()
-    for ch in sorted((c for c in chains if last(c) < length), key=last):
-        if id(ch) in joined:
-            continue
-        nxt = min((b for b in late if b[0].part == ch[0].part and b[0].staff == ch[-1].staff and first(b) >= last(ch)
-                   and id(b) not in joined and b is not ch), key=first, default=None)
-        if nxt is None or _rest_values(last(ch), first(nxt) - last(ch)) is None:
-            continue
-        joined.add(id(nxt))
-        ch.append(Rest(ch[0].part, ch[-1].staff, last(ch), first(nxt) - last(ch)))
-        ch.extend(nxt)
-        cost += add("fill", FILL)
-    chains = [ch for ch in chains if id(ch) not in joined]
-    for ch in chains:
-        if first(ch) > 0:
-            if _rest_values(Fraction(0), first(ch)) is None:
-                cost += add("orphan", ORPHAN)
-            else:
-                ch.insert(0, Rest(ch[0].part, ch[0].staff, Fraction(0), first(ch)))
-                cost += add("fill", FILL)
-        end = times[ch[-1].col] + chosen[id(ch[-1])][0] if isinstance(ch[-1], Ev) else ch[-1].start + ch[-1].dur
-        if end < length:
-            if _rest_values(end, length - end) is None:
-                cost += add("gap", GAP)
-            else:
-                ch.append(Rest(ch[0].part, ch[-1].staff, end, length - end))
-                cost += add("fill", FILL)
+    for pe in by_part.values():
+        got, c = _link(pe, times, length, chosen, add, memo)
+        chains += got
+        cost += c
     for ch in chains:
         notes = [e for e in ch if isinstance(e, Ev)]
         cost += add("hop", HOP * sum(a.staff != b.staff for a, b in zip(notes, notes[1:])))
+    # what the lengths change: a beam or flag misread over a run of notes in a voice is one
+    # misreading (the run's first note pays, the others a little); triplets are paid for by
+    # their group (below)
+    for ch in chains:
+        before = None
+        for e in ch:
+            w = chosen[id(e)][2] if isinstance(e, Ev) else "keep"
+            if w == "keep":
+                before = None
+                continue
+            own = e.full[w] - (TRIPLET if _trip(w) else 0)
+            if _trip(w):
+                cost += 0.1
+            cost += (0.1 if own > 0 else 0) if w == before else own
+            before = w
     for e in evs:
-        c, w = chosen[id(e)][1], chosen[id(e)][2]
-        cost += c - TRIPLET + 0.1 if _trip(w) else c   # (triplets are paid for by the group)
         cost += READ * (times[e.col] != e.on)
     cost += add("spacing", SPACE * _inversions(_gaps(cols, times, (length, width))))
     cost += SAME_TIME * sum(times[k] == times[k - 1] for k in range(1, len(times)))
@@ -437,32 +532,47 @@ def _voices_for(times, cols, length, width=None):
     def seen(e):   # 2: another voice's note starts where it ends; 1: its own next note; 0: the bar's end
         end = times[e.col] + chosen[id(e)][0]
         return 0 if end == length else 2 if starts.get(end, set()) - {of[id(e)]} else 1
+    def kind(e):   # changes seen as a run: a triplet group, a run of one beam change
+        if not isinstance(e, Ev):
+            return None
+        w = chosen[id(e)][2]
+        return "triplet" if _trip(w) else None if w == "keep" else w
+
+    def unseen(k):
+        return add("unseen", 0 if k == 2 else UNSEEN if k == 1 else TO_END)
     for chain in chains:
-        run = []
-        for e in [x for x in chain if isinstance(x, Ev)] + [None]:
-            if e is not None and _trip(chosen[id(e)][2]):
+        run, rk = [], None
+        for e in chain + [None]:
+            k = kind(e)
+            if k is not None and (not run or k == rk):
                 run.append(e)
+                rk = k
                 continue
             if run:
-                best = max(seen(r) for r in run)
-                cost += add("unseen", 0 if best == 2 else UNSEEN if best == 1 else TO_END)
-            run = []
-            if e is not None and chosen[id(e)][2] != "keep" and not _trip(chosen[id(e)][2]):
-                k = seen(e)
-                cost += add("unseen", 0 if k == 2 else UNSEEN if k == 1 else TO_END)
+                cost += unseen(max(seen(r) for r in run))
+            run, rk = ([e], k) if k is not None else ([], None)
+            if k is None and isinstance(e, Ev) and chosen[id(e)][2] != "keep":
+                cost += unseen(seen(e))
     # triplet groups: each run of triplets in a voice must make whole beats, starting on one
+    def trip(x):
+        if isinstance(x, Rest):
+            return x.tup
+        return x is not None and (_trip(chosen[id(x)][2]) or (x.tup != 1 and chosen[id(x)][2] == "keep"))
+
+    def dur(x):
+        return x.dur if isinstance(x, Rest) else chosen[id(x)][0]
     for chain in chains:
         run = []
-        for e in [x for x in chain if isinstance(x, Ev)] + [None]:
-            if e is not None and (_trip(chosen[id(e)][2]) or (e.tup != 1 and chosen[id(e)][2] == "keep")):
+        for e in chain + [None]:
+            if trip(e):
                 run.append(e)
                 continue
             if run:
-                if any(_trip(chosen[id(r)][2]) for r in run):
+                if any(isinstance(r, Ev) and _trip(chosen[id(r)][2]) for r in run):
                     cost += TRIPLET_RUN
-                total = sum(chosen[id(r)][0] for r in run)
-                unit = min(chosen[id(r)][0] for r in run) * 3   # (three of the shortest make a beat or less)
-                start = times[run[0].col]
+                total = sum(dur(r) for r in run)
+                unit = min(dur(r) for r in run) * 3   # (three of the shortest make a beat or less)
+                start = run[0].start if isinstance(run[0], Rest) else times[run[0].col]
                 if total % unit or start % unit:
                     unit2 = unit / 2
                     if total % unit2 or start % unit2:
@@ -479,17 +589,37 @@ def _no(why: str):
     return None
 
 
-def _solve_bar(evs: list[Ev], length: Fraction, width: float | None = None):
-    """The best complete re-timing, or None."""
+def _prepare(evs: list[Ev]):
+    """Each note's runs (notes like it in a row in the reader's voice) and candidates."""
+    voices: dict[tuple, list[Ev]] = {}
+    for e in sorted(evs, key=lambda e: (e.on, e.x)):
+        voices.setdefault((e.part, e.staff, e.voice), []).append(e)
+    for v in voices.values():
+        k = 0
+        while k < len(v):
+            n = k
+            while n + 1 < len(v) and not v[k].rest and not v[n + 1].rest and \
+                    (v[n + 1].type, v[n + 1].dots, v[n + 1].tup) == (v[k].type, v[k].dots, v[k].tup):
+                n += 1
+            for e in v[k:n + 1]:
+                e.run = n - k + 1
+            k = n + 1
     for e in evs:
         e.cands = _candidates(e)
+        e.bcands = [(d, c - TRIPLET + 0.1 if _trip(w) else c, w) for d, c, w in e.cands]
+
+
+def _solve_bar(evs: list[Ev], length: Fraction, width: float | None = None):
+    """The best complete re-timing, or None."""
+    _prepare(evs)
     cols = _columns(evs)
     if len(cols) > 48:
         return _no("too many columns")
     ways = _search(cols, length, width)
     scored = []
+    memo: dict = {}
     for _, times in ways:
-        c, chosen, chains = _voices_for(times, cols, length, width)
+        c, chosen, chains = _voices_for(times, cols, length, width, memo)
         whole = not any(PARTS.get(k) for k in ("orphan", "gap", "incomplete"))
         scored.append((c, times, chosen, chains, whole))
     scored.sort(key=lambda s: s[0])
@@ -517,43 +647,48 @@ def _solve_bar(evs: list[Ev], length: Fraction, width: float | None = None):
 def _set_length(e: Ev, d: Fraction, what: str, div: int):
     for n in e.members:
         n.find("duration").text = str(int(d * div))
-    what = what.replace("+triplet", "")
-    if what in ("dot+", "dot-", "x2", "x1/2"):
+    for step in what.split("+"):
         for n in e.members:
-            if what == "dot+":
+            if step == "dot+":
                 after = [i for i, c in enumerate(n) if c.tag in ("type", "dot")]
                 n.insert(after[-1] + 1, ET.Element("dot"))
-            elif what == "dot-":
+            elif step == "dot-":
                 for dot in n.findall("dot"):
                     n.remove(dot)
-            elif n.find("type") is not None:
-                k = TYPES.index(n.findtext("type")) + (-1 if what == "x2" else 1)
+            elif step in ("x2", "x1/2", "x1/4") and n.find("type") is not None:
+                k = TYPES.index(n.findtext("type")) + {"x2": -1, "x1/2": 1, "x1/4": 2}[step]
                 n.find("type").text = TYPES[k]
-    if what == "untriplet":
-        for n in e.members:
-            tm = n.find("time-modification")
-            if tm is not None:
-                n.remove(tm)
-            for nots in n.findall("notations"):
-                for t in nots.findall("tuplet"):
-                    nots.remove(t)
+            elif step == "untriplet":
+                tm = n.find("time-modification")
+                if tm is not None:
+                    n.remove(tm)
+                for nots in n.findall("notations"):
+                    for t in nots.findall("tuplet"):
+                        nots.remove(t)
 
 
 def _mark_triplets(chain: list, chosen: dict):
     run = []
-    for e in [x for x in chain if isinstance(x, Ev)] + [None]:
-        if e is not None and _trip(chosen[id(e)][2]):
+    for e in chain + [None]:
+        if (isinstance(e, Ev) and _trip(chosen[id(e)][2])) or (isinstance(e, Rest) and e.tup):
             run.append(e)
             continue
+        if run and not any(isinstance(r, Ev) for r in run):
+            run = []   # (rests alone: marked as rests, in _rebuild)
         if run:
+            first, last = run[0], run[-1]
             for r in run:
+                if isinstance(r, Rest):
+                    r.bracket = "start" if r is first else "stop" if r is last else ""
+                    continue
                 for n in r.members:
                     tm = ET.Element("time-modification")
                     ET.SubElement(tm, "actual-notes").text = "3"
                     ET.SubElement(tm, "normal-notes").text = "2"
                     after = [i for i, c in enumerate(n) if c.tag in ("type", "dot", "accidental")]
                     n.insert(after[-1] + 1 if after else len(n), tm)
-            for n, kind in ((run[0].head, "start"), (run[-1].head, "stop")):
+            marks = ([(first.head, "start")] if isinstance(first, Ev) else []) + ([(last.head, "stop")] if isinstance(last, Ev) else [])
+            for n, kind in marks:
                 nots = n.find("notations")
                 if nots is None:
                     nots = ET.Element("notations")
@@ -601,13 +736,21 @@ def _rebuild(m: ET.Element, chains: list[list[Ev]], times: tuple, div: int):
         for e in ch:
             if isinstance(e, Rest):
                 move(e.start)
-                for v, t in _rest_values(e.start, e.dur):
+                values = _rest_values(e.start, e.dur, Fraction(2, 3) if e.tup else Fraction(1))
+                for k, (v, t) in enumerate(values):
                     r = ET.Element("note")
                     ET.SubElement(r, "rest")
                     ET.SubElement(r, "duration").text = str(int(v * div))
                     ET.SubElement(r, "voice").text = e.voice
                     ET.SubElement(r, "type").text = t
+                    if e.tup:
+                        tm = ET.SubElement(r, "time-modification")
+                        ET.SubElement(tm, "actual-notes").text = "3"
+                        ET.SubElement(tm, "normal-notes").text = "2"
                     ET.SubElement(r, "staff").text = e.staff
+                    if e.bracket and k == (0 if e.bracket == "start" else len(values) - 1):
+                        ET.SubElement(ET.SubElement(r, "notations"), "tuplet",
+                                      {"type": "start", "bracket": "yes", "show-number": "actual"} if e.bracket == "start" else {"type": "stop"})
                     out.append(r)
                     pos += v
                 continue

@@ -46,15 +46,15 @@ def onsets(v):
 
 checks = {}
 
-# 4/4: the right hand's four quarters, the second read as an eighth; the left hand's two
-# halves. The third quarter stands over the second half, so it is on beat 3: the eighth
-# was a quarter.
-s = score(note("q", "C", 10, 1) + note("e", "D", 60, 1) + note("q", "E", 110, 1) + note("q", "F", 160, 1) + back(7)
+# 4/4: the right hand's four quarters, the second read as a half; the left hand's two
+# halves. The third quarter stands over the second half, so it is on beat 3: the half was
+# a quarter.
+s = score(note("q", "C", 10, 1) + note("h", "D", 60, 1) + note("q", "E", 110, 1) + note("q", "F", 160, 1) + back(10)
           + note("h", "A", 10, 5, 2) + note("h", "B", 110, 5, 2), 4, 210)
 changed = columns.solve(s)
 v = voices(s)
 rh = v[("1", "1")]
-checks[f"a quarter read as an eighth, set right by the notes it stands over ({[(float(o), t) for o, t, *_ in rh]})"] = \
+checks[f"a quarter read as a half, set right by the notes it stands over ({[(float(o), t) for o, t, *_ in rh]})"] = \
     changed == {(0, 0)} and onsets(rh) == [0, 1, 2, 3] and [t for _, t, *_ in rh] == ["quarter"] * 4 \
     and onsets(v[("2", "5")]) == [0, 2]
 
