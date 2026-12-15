@@ -107,6 +107,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
             if _flag(m, expected, (pi, i) in unsure):
                 flagged.add(i + 1)
+    flagged = drop_marked(score, flagged)
     _even_bars(score)
     return tree, sorted(flagged)
 
@@ -1578,6 +1579,52 @@ def _drop_courtesy_slivers(score: ET.Element):
             for k, m in enumerate(ms, 1):
                 if (m.get("number") or "").isdigit():
                     m.set("number", str(k))
+
+
+ATTRIBUTE_ORDER = ("footnote", "level", "divisions", "key", "time", "staves", "part-symbol", "instruments",
+                   "clef", "staff-details", "transpose", "for-part", "directive", "measure-style")
+
+
+def drop_marked(score: ET.Element, flagged: set[int]) -> set[int]:
+    """Take out the bars marked to go (signs.DROP: a time signature read as a bar of
+    notes), now that no repair counts bars as the reader did. What the bar set (divisions,
+    key, time, clefs), its words and its line or page break move to the bar after it.
+    Returns the flagged bar numbers (1-based) as they are after."""
+    parts = [p.findall("measure") for p in score.findall("part")]
+    if not parts:
+        return flagged
+    drop = [i for i in range(min(len(ms) for ms in parts) - 1) if any(ms[i].get(signs.DROP) for ms in parts)]
+    for part, ms in zip(score.findall("part"), parts):
+        for i in reversed(drop):
+            m, nxt = ms[i], ms[i + 1]
+            carried = m.find("attributes")
+            if carried is not None:
+                attrs = nxt.find("attributes")
+                if attrs is None:
+                    attrs = ET.Element("attributes")
+                    nxt.insert(next((k for k, c in enumerate(nxt) if c.tag != "print"), len(nxt)), attrs)
+                have = {c.tag for c in attrs}
+                kids = list(attrs) + [c for c in carried if c.tag not in have]
+                attrs[:] = sorted(kids, key=lambda c: ATTRIBUTE_ORDER.index(c.tag) if c.tag in ATTRIBUTE_ORDER else 99)
+            pr = m.find("print")
+            if pr is not None and nxt.find("print") is None:
+                nxt.insert(0, pr)
+            left = [b for b in m.findall("barline") if b.get("location") == "left"]
+            if left and not any(b.get("location") == "left" for b in nxt.findall("barline")):
+                nxt.insert(next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes")), len(nxt)), left[0])
+            at = next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes", "barline")), len(nxt))
+            for d in reversed(m.findall("direction")):
+                off = d.find("offset")
+                if off is not None:
+                    d.remove(off)
+                nxt.insert(at, d)
+            part.remove(m)
+    for ms in (p.findall("measure") for p in score.findall("part")):
+        for k, m in enumerate(ms, 1):
+            m.attrib.pop(signs.DROP, None)
+            if drop and (m.get("number") or "").isdigit():
+                m.set("number", str(k))
+    return {f - sum(1 for i in drop if i + 1 < f) for f in flagged if f - 1 not in drop}
 
 
 def _text_to_played_part(score: ET.Element):

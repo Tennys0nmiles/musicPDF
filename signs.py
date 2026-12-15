@@ -18,7 +18,7 @@ and its line or space; a note not matched is left as read.
 """
 from collections import Counter
 from fractions import Fraction
-import os
+import copy, os
 import xml.etree.ElementTree as ET
 
 from omr import Book, System
@@ -86,9 +86,10 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     for pi, part in enumerate(score.findall("part")):
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
         _fix_times(part, times.get(pi, []))
-    printed, dots = _printed_notes(book, music)
+    printed, dots, shapes = _printed_notes(book, music)
     doubtful = set()
     for pi, part in enumerate(score.findall("part")):
+        _add_chord_notes(part, pi, shapes, book)
         _fix_accidentals(part, pi, printed)
         doubtful |= {(pi, mi) for mi in _fix_dots(part, pi, dots)}
     _fix_rests(score, _missed_rests(book, music))
@@ -96,9 +97,49 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     digits = {}
     for page, glyphs in music.items():
         digits[page] = [g for g in glyphs if DIGITS[0] <= g[4] <= CUT]
-    return doubtful | {(h.part, h.measure) for h in book.heads
-                       if any(g[0] <= h.box[0] + h.box[2] / 2 <= g[2] and g[1] <= h.box[1] + h.box[3] / 2 <= g[3]
-                              for g in digits.get(h.sheet - 1, []))}
+    in_time = [h for h in book.heads
+               if any(g[0] <= h.box[0] + h.box[2] / 2 <= g[2] and g[1] <= h.box[1] + h.box[3] / 2 <= g[3]
+                      for g in digits.get(h.sheet - 1, []))]
+    dropped = _time_bars(score, book, in_time)
+    return doubtful | {(h.part, h.measure) for h in in_time if h.measure not in dropped}
+
+
+DROP = "mp-drop"   # a bar to take out once the repairs that count bars as the reader did are done
+
+
+def _time_bars(score: ET.Element, book: Book, in_time: list) -> set[int]:
+    """Bars that hold nothing but a time signature read as notes. The reader can take a C
+    or a cut C for a whole note, and when a barline follows (a repeat's start) it makes a
+    bar of its own of it, a bar too many at the head of the line. Such a bar, where every
+    note of every part is a head standing in a printed time signature, at a line's head,
+    is emptied and marked to be dropped (fixup.drop_marked). Returns their indices."""
+    count: dict[tuple, int] = {}
+    for h in in_time:
+        count[(h.part, h.measure)] = count.get((h.part, h.measure), 0) + 1
+    firsts = {s.stacks[0].measure for s in book.systems if s.stacks}
+    parts = [p.findall("measure") for p in score.findall("part")]
+    out = set()
+    for i in sorted({m for _, m in count} & firsts):
+        if any(i >= len(ms) for ms in parts) or i + 1 >= min(len(ms) for ms in parts):
+            continue
+        bars = [ms[i] for ms in parts]
+        ok = True
+        for pi, m in enumerate(bars):
+            notes = [n for n in m.iter("note") if n.find("grace") is None]
+            heads = [n for n in notes if n.find("rest") is None]
+            rests = [n for n in notes if n.find("rest") is not None]
+            if len(heads) != count.get((pi, i), 0) or any(r.find("rest").get("measure") != "yes" for r in rests):
+                ok = False
+                break
+        if not ok:
+            continue
+        for m in bars:
+            for el in list(m):
+                if el.tag in ("note", "backup", "forward"):
+                    m.remove(el)
+            m.set(DROP, "yes")
+        out.add(i)
+    return out
 
 
 def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
@@ -248,6 +289,12 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
         for events in line_keys.values():
             for m, _, k in events:
                 shown.setdefault(m, set()).add(k)
+        # The key each part had before this line, and whether some part shows a change at
+        # its head (a key change is for every part of the line).
+        before = {part: next((f for _, f in reversed(keys.get(part, [])) if f is not None), None) for part in line_keys}
+        heads_of = {part: {f for m, f, _ in events if m == first.measure} for part, events in line_keys.items()}
+        changed = {part for part, fs in heads_of.items()
+                   if len(fs - {None}) == 1 and before[part] is not None and (fs - {None}) != {before[part]}}
         for part, events in line_keys.items():
             by_m: dict[int, set] = {}
             for m, f, _ in events:
@@ -256,7 +303,12 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                 by_m.setdefault(m, set()).add(f)
             for m, fs in by_m.items():
                 known = fs - {None}
-                # (staves of one part that disagree: not known either)
+                if len(known) > 1 and m == first.measure and before[part] in known and not changed - {part}:
+                    # The staves of one part carry one key. Where they disagree at a line's head
+                    # and no other part changes key there, the part keeps the key it had: the
+                    # other "key" is a chord's accidentals set close to the clef.
+                    known = {before[part]}
+                # (staves of one part that disagree otherwise: not known)
                 keys.setdefault(part, []).append((m, known.pop() if len(known) == 1 else None))
     if not staves or opened < staves:
         return None, None, None
@@ -360,12 +412,13 @@ ALTERS = {FLAT: -1, NATURAL: 0, SHARP: 1, 0xE263: 2, 0xE264: -2}
 ACCIDENTALS = {-1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp", -2: "flat-flat"}
 
 
-def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dict]:
+def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dict, dict]:
     """Each notehead the PDF prints, by (part, staff, measure, time, diatonic number): the
     alteration its accidental gives (None: it has none; "?" when two heads share the key),
-    and whether an augmentation dot follows it."""
+    whether an augmentation dot follows it, and the heads themselves (glyph, page, staff space)."""
     out: dict[tuple, object] = {}
     dotted: dict[tuple, object] = {}
+    shape: dict[tuple, int] = {}
     for system in book.systems:
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
@@ -396,11 +449,12 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
                 acc = max(near, key=lambda a: a[2]) if near else None
                 key = (part, staff, st.measure, t, diatonic)
                 out[key] = "?" if key in out else ALTERS[acc[4]] if acc else None
+                shape.setdefault(key, []).append((h, system.sheet, il))
                 # its dot: just right of it, in its space or (on a line) the space above
                 dot = any(0 <= d[0] - h[2] <= 1.5 * il and yc - 0.8 * il <= (d[1] + d[3]) / 2 <= yc + 0.3 * il
                           for d in dots)
                 dotted[key] = "?" if key in dotted else dot
-    return out, dotted
+    return out, dotted, shape
 
 
 def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]) -> set[int]:
@@ -695,6 +749,97 @@ def _set_alter(note: ET.Element, alter: int, printed: bool):
             i = next((i for i, el in enumerate(note) if el.tag in later), len(note))
             note.insert(i, acc)
         acc.text = ACCIDENTALS[alter]
+
+
+# The note values a head of each shape can have (black: a quarter or shorter)
+HEAD_TYPES = {0xE0A4: {"quarter", "eighth", "16th", "32nd", "64th", "128th"}, 0xE0A3: {"half"},
+              0xE0A2: {"whole"}, 0xE0A0: {"breve"}}
+NOTE_ORDER = ("grace", "cue", "chord", "pitch", "unpitched", "rest", "duration", "tie", "instrument", "footnote",
+              "level", "voice", "type", "dot", "accidental", "time-modification", "stem", "notehead",
+              "notehead-text", "staff", "beam", "notations", "lyric", "play", "listen")
+
+
+def _add_chord_notes(part: ET.Element, pi: int, shapes: dict[tuple, list], book: Book) -> int:
+    """Notes printed in a chord that the reader left out of it. The reader often drops a head
+    from a thick chord in old engraving (most notes missed on real scans are of this kind:
+    the rest of the chord read, one head lost). A head printed (in the PDF, or seen by the
+    detector on a scan) where no head the reader saw stands, on a staff and at a time where
+    the reading has a chord of that head's note value, joins the chord: a copy of its note.
+    Its pitch is counted in staff steps from the chord's nearest head the reader saw, a few
+    pixels away, so that a page still slightly tilted or bent (a photo) cannot put it a step
+    off, onto a note the chord has. Its accidental is then set as any note's is (see
+    _fix_accidentals). Returns how many were added."""
+    walk = _walk(part)
+    measures = part.findall("measure")
+    chords: dict[tuple, list] = {}
+    for m, t, el in walk:
+        if el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None and el.find("cue") is None:
+            chords.setdefault((int(el.findtext("staff") or 1), m, t), []).append(el)
+    read: dict[tuple, list] = {}
+    anywhere: dict[int, list] = {}   # every head the reader saw on a page, whatever staff it put it on
+    for hd in book.heads:
+        anywhere.setdefault(hd.sheet, []).append((hd.box[0] + hd.box[2] / 2, hd.box[1] + hd.box[3] / 2))
+        if hd.part == pi:
+            read.setdefault((hd.sheet, hd.staff, hd.measure), []).append(hd)
+
+    def diatonic_of(n):
+        return int(n.findtext("pitch/octave") or 4) * 7 + STEPS.index(n.findtext("pitch/step") or "C")
+
+    added, mine = 0, set()
+    for (p, staff, m, t, _), found in sorted(shapes.items(), key=lambda kv: kv[0][1:]):
+        notes = chords.get((staff, m, t)) if p == pi else None
+        if not notes:
+            continue
+        for h, sheet, il in found:
+            if h[4] not in HEAD_TYPES:
+                continue
+            xc, yc = (h[0] + h[2]) / 2, (h[1] + h[3]) / 2
+            theirs = [(hd, (hd.box[0] + hd.box[2] / 2, hd.box[1] + hd.box[3] / 2)) for hd in read.get((sheet, staff, m), [])]
+            if any(abs(x - xc) < 0.6 * il and abs(y - yc) < 0.5 * il for x, y in anywhere.get(sheet, [])):
+                continue   # the reader has a head here (whatever pitch or staff it gave it)
+            column = [(hd, x, y) for hd, (x, y) in theirs if abs(x - xc) < 1.2 * il]
+            same = [n for n in notes if (n.findtext("type") or "") in HEAD_TYPES[h[4]]]
+            if not column or not same:
+                continue
+            # The staff's diatonic number at position 0 (its middle line), from the chord's notes
+            # set against the heads the reader saw at that spot, top to bottom.
+            heads_down = sorted(column, key=lambda c: c[2])
+            notes_down = sorted((n for n in notes if id(n) not in mine), key=diatonic_of, reverse=True)
+            if len(heads_down) != len(notes_down):
+                continue
+            zero = {diatonic_of(n) + hd.pitch for n, (hd, _, _) in zip(notes_down, heads_down)}
+            if len(zero) != 1:
+                continue
+            near_hd, _, near_y = min(column, key=lambda c: abs(c[2] - yc))
+            position = near_hd.pitch + round((yc - near_y) / (il / 2))
+            diatonic = zero.pop() - position
+            if diatonic in {diatonic_of(n) for n in notes}:
+                continue
+            like = min(same, key=lambda n: abs(diatonic - diatonic_of(n)))
+            voice = like.findtext("voice")
+            group = [n for n in notes if n.findtext("voice") == voice]
+            new = ET.Element("note")
+            for el in like:
+                if el.tag in ("tie", "accidental", "beam", "notations", "lyric", "play", "listen", "chord"):
+                    continue
+                new.append(copy.deepcopy(el))
+            pitch = new.find("pitch")
+            for el in list(pitch):
+                pitch.remove(el)
+            ET.SubElement(pitch, "step").text = STEPS[diatonic % 7]
+            ET.SubElement(pitch, "octave").text = str(diatonic // 7)
+            new.insert(0, ET.Element("chord"))
+            new[:] = sorted(new, key=lambda el: NOTE_ORDER.index(el.tag) if el.tag in NOTE_ORDER else len(NOTE_ORDER))
+            m_el = measures[m]
+            kids = list(m_el)
+            i = max(kids.index(n) for n in group)
+            while i + 1 < len(kids) and kids[i + 1].tag == "note" and kids[i + 1].find("chord") is not None:
+                i += 1
+            m_el.insert(i + 1, new)
+            notes.append(new)
+            mine.add(id(new))
+            added += 1
+    return added
 
 
 def _fix_accidentals(part: ET.Element, pi: int, printed: dict[tuple, object]):

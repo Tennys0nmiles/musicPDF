@@ -206,6 +206,83 @@ signs.fix(score5, book5)
 got = [("r" if n.find("rest") is not None else n.findtext("pitch/step")) + n.findtext("duration") for n in score5.iter("note")]
 checks[f"a rest the print does not show, which made the bar run over, taken out ({' '.join(got)})"] = got == ["r2", "C2"]
 
+# A chord E4 G4 C5 on one treble staff; the reader saw the E and the C, not the G. The
+# print's G head joins the chord, pitched from the heads read beside it.
+def head(x, y, cp=0xE0A4):
+    return glyph(x, y, cp, w=20, h=16)
+
+
+system6 = System(sheet=1, staves=[TREBLE], staff_parts=[(0, 1)], stacks=[Stack(0, 10, 500, [(210, Fraction(0))])])
+book6 = Book(mxl=Path("x"), pages=[], systems=[system6],
+             text=Print({0: [glyph(20, 150, 0xE050, h=150), head(200, 180), head(200, 160), head(200, 130)]}),
+             heads=[Head(1, 0, 0, 1, 4, 0.9, (200, 172, 20, 16)), Head(1, 0, 0, 1, -1, 0.9, (200, 122, 20, 16))])
+chord = "<note>%s<pitch><step>%s</step><octave>%d</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>"
+score6 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+<time><beats>1</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+%s%s</measure></part></score-partwise>""" % (chord % ("", "E", 4), chord % ("<chord/>", "C", 5)))
+signs.fix(score6, book6)
+got = sorted(n.findtext("pitch/step") + n.findtext("pitch/octave") for n in score6.iter("note"))
+checks[f"a head of a chord the reader dropped put back ({' '.join(got)})"] = got == ["C5", "E4", "G4"]
+
+# Two lines of a piano part in no key. The second opens on a chord whose flats (B, E: the
+# order of a key of two flats) stand near the clef, on the treble staff only; the reader
+# took them for a key. The part keeps its key: the chord keeps its flats, the B of the
+# next bar is natural.
+T2, B2 = (600.0, 680.0), (800.0, 880.0)
+system7a = System(sheet=1, staves=[TREBLE, BASS], staff_parts=[(0, 1), (0, 2)], stacks=[Stack(0, 10, 900, [(210, Fraction(0))])])
+system7b = System(sheet=1, staves=[T2, B2], staff_parts=[(0, 1), (0, 2)],
+                  stacks=[Stack(1, 10, 480, [(210, Fraction(0))]), Stack(2, 480, 900, [(570, Fraction(0))])])
+music7 = [glyph(20, 150, 0xE050, h=150), glyph(20, 320, 0xE062, h=70), head(200, 140), head(200, 340),
+          glyph(20, 650, 0xE050, h=150), glyph(20, 820, 0xE062, h=70),
+          (140, 640 + 0.7 * IL - 2.5 * IL, 154, 640 + 0.7 * IL, signs.FLAT),
+          (160, 610 + 0.7 * IL - 2.5 * IL, 174, 610 + 0.7 * IL, signs.FLAT),
+          head(200, 640), head(200, 610), head(200, 840), head(560, 640), head(560, 840)]
+book7 = Book(mxl=Path("x"), pages=[], systems=[system7a, system7b], text=Print({0: music7}))
+n7 = "<note>%s<pitch><step>%s</step>%s<octave>%d</octave></pitch><duration>4</duration><voice>%d</voice><type>whole</type><staff>%d</staff></note>"
+back = "<backup><duration>4</duration></backup>"
+score7 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+<time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves>
+<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+%s%s%s</measure>
+<measure number="2"><attributes><key><fifths>-2</fifths></key></attributes>%s%s%s%s</measure>
+<measure number="3">%s%s%s</measure></part></score-partwise>""" % (
+    n7 % ("", "B", "", 4, 1, 1), back, n7 % ("", "D", "", 3, 5, 2),
+    n7 % ("", "B", "<alter>-1</alter>", 4, 1, 1), n7 % ("<chord/>", "E", "<alter>-1</alter>", 5, 1, 1), back, n7 % ("", "D", "", 3, 5, 2),
+    n7 % ("", "B", "<alter>-1</alter>", 4, 1, 1), back, n7 % ("", "D", "", 3, 5, 2)))
+signs.fix(score7, book7)
+def named(n):
+    return n.findtext("pitch/step") + {"-1": "b"}.get(n.findtext("pitch/alter") or "", "") + n.findtext("pitch/octave")
+ms7 = score7.find("part").findall("measure")
+fifths = [int(f.text) for f in score7.iter("fifths")]
+got = [named(n) for n in ms7[1].findall("note") if n.findtext("staff") == "1"] + [named(ms7[2].find("note"))]
+checks[f"a chord's flats by the clef not taken for a key (keys {fifths}, notes {' '.join(got)})"] = \
+    set(fifths) == {0} and got == ["Bb4", "Eb5", "B4"]
+
+# A line that opens with a cut C the reader took for a whole note: with the repeat sign
+# after it, a bar of its own. The bar goes; what it set moves to the next.
+import fixup  # noqa: E402
+system8 = System(sheet=1, staves=[TREBLE], staff_parts=[(0, 1)],
+                 stacks=[Stack(0, 10, 120, [(90, Fraction(0))]), Stack(1, 120, 900, [(210, Fraction(0))])])
+book8 = Book(mxl=Path("x"), pages=[], systems=[system8],
+             text=Print({0: [glyph(20, 150, 0xE050, h=150), (75, 120, 105, 160, signs.CUT), head(200, 130)]}),
+             heads=[Head(1, 0, 0, 1, -1, 0.5, (80, 132, 20, 16)), Head(1, 1, 0, 1, -1, 0.9, (200, 122, 20, 16))])
+whole = "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>"
+score8 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+<time symbol="cut"><beats>2</beats><beat-type>2</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+<direction><direction-type><words>CHORUS</words></direction-type></direction>%s</measure>
+<measure number="2"><barline location="left"><repeat direction="forward"/></barline>%s</measure>
+</part></score-partwise>""" % (whole, whole))
+signs.fix(score8, book8)
+fixup.drop_marked(score8, set())
+ms8 = score8.find("part").findall("measure")
+got = [(m.get("number"), m.findtext("attributes/divisions"), m.findtext("attributes/time/beats"),
+        m.findtext("direction/direction-type/words"), len(m.findall("note"))) for m in ms8]
+checks[f"a cut C read as a bar of its own: the bar dropped, its settings kept ({got})"] = \
+    got == [("1", "1", "2", "CHORUS", 1)] and ms8[0].find("barline/repeat") is not None
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

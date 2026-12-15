@@ -68,9 +68,17 @@ pages go through `photos.py` straightening, the way the app sees them.
 ## Bringing it in, in stages (each kept only if it passes Evaluation below)
 
 1. Detector glyphs go to `signs.py` for pages with no PDF glyphs (scans, photos, PDFs
-   made of pictures).
+   made of pictures). **In (2026-12-15).** Alone it changed little on real pages (real
+   1928 scans 76 -> 75 of 121 bars, their photos 61 -> 62).
 2. Detector noteheads recover heads the reader missed and drop false ones (it already
-   has `_dropped_heads` and untimed notes to hook into).
+   has `_dropped_heads` and untimed notes to hook into). **Begun (2026-12-15):** a head
+   printed where the reader saw none, at a chord's time and of its note value, joins the
+   chord (`signs._add_chord_notes`), pitched in steps from the chord's heads the reader
+   saw beside it (pitching it from the staff lines instead put it a step off on bent
+   photos: photos fell 61 -> 45). With two other sign rules (a part's staves carry one
+   key; a time signature read as a bar of notes is dropped) real scans went 76 -> 87 of
+   121 bars (SER 14.6 -> 12.5%), their photos 61 -> 67; development sets unchanged or up.
+   Dropping false heads is still to do.
 3. Our own assembly (`reader/`) works from detections: heads to stems, beams to
    rhythm, voices, with bar arithmetic as the judge. Audiveris becomes the fallback,
    then goes.
