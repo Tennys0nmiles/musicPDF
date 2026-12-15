@@ -1,11 +1,14 @@
 """A minimal PDF writer: pages of filled and stroked paths and text in the standard PDF
-fonts (Times, Helvetica), which every PDF viewer provides, so nothing is embedded.
+fonts (Times, Helvetica), which every PDF viewer provides, so nothing is embedded. Text with
+letters those fonts lack (Cyrillic, Greek, Hebrew...) is set in Liberation Serif, which has
+Times's widths, embedded in the file (fonts/: SIL Open Font License).
 
 Coordinates are in points (1/72 inch) with the origin at the top left and y pointing
 down, like the layout; they are flipped to PDF's bottom-left origin on output.
 """
 import math, zlib
 
+from . import ttf
 from .fontmetrics import WIDTHS
 
 FONTS = {name: f"F{i}" for i, name in enumerate(WIDTHS, 1)}
@@ -21,7 +24,23 @@ def _encode(s: str) -> bytes:
     return s.replace("♯", "#").replace("♭", "b").replace("♮", "").encode("cp1252", errors="replace")
 
 
+def _plain(s: str) -> str:
+    return s.replace("♯", "#").replace("♭", "b").replace("♮", "")
+
+
+def needs_unicode(s: str) -> bool:
+    """Has the text a letter the standard fonts (Windows-1252) lack?"""
+    try:
+        _plain(s).encode("cp1252")
+        return False
+    except UnicodeEncodeError:
+        return True
+
+
 def text_width(s: str, font: str, size: float) -> float:
+    if needs_unicode(s):
+        f = ttf.load(font)
+        return sum(f.width(f.glyph(ch)) for ch in _plain(s)) * size / 1000
     w = WIDTHS[font]
     return sum(w[c - 32] if 32 <= c <= 255 else 500 for c in _encode(s)) * size / 1000
 
@@ -31,6 +50,7 @@ class Page:
         self.width, self.height = width, height
         self.ops: list[str] = []
         self._color = (0, 0, 0)
+        self.unicode: dict[str, dict[int, str]] = {}   # standard font -> glyphs used of its stand-in
 
     # -- state
     def _set_color(self, rgb):
@@ -95,6 +115,17 @@ class Page:
             w = text_width(s, font, size)
             x -= w / 2 if anchor == "center" else w
         self._set_color(color)
+        if needs_unicode(s):
+            f = ttf.load(font)
+            used = self.unicode.setdefault(font, {})
+            gids = []
+            for ch in _plain(s):
+                g = f.glyph(ch)
+                used.setdefault(g, ch if g == f.cmap.get(ord(ch)) else "?")
+                gids.append(g)
+            self.ops.append(f"BT /U{FONTS[font][1:]} {_num(size)} Tf {_num(x)} {_num(self._y(y))} Td <" +
+                            "".join(f"{g:04X}" for g in gids) + "> Tj ET")
+            return
         raw = _encode(s).replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
         self.ops.append(f"BT /{FONTS[font]} {_num(size)} Tf {_num(x)} {_num(self._y(y))} Td (" +
                         raw.decode("latin-1") + ") Tj ET")
@@ -124,6 +155,13 @@ def write(pages: list[Page], title: str = "") -> bytes:
     font_ids = {name: add(f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>".encode())
                 for name in FONTS}
     fonts = " ".join(f"/{FONTS[n]} {i} 0 R" for n, i in font_ids.items())
+    used: dict[str, dict[int, str]] = {}
+    for p in pages:
+        for name, glyphs in p.unicode.items():
+            used.setdefault(name, {}).update(glyphs)
+    files: dict[str, int] = {}   # one embedded file per face, even when two styles share it
+    for name, glyphs in used.items():
+        fonts += f" /U{FONTS[name][1:]} {_embed(ttf.load(name), glyphs, add, files)} 0 R"
     kids = []
     for p in pages:
         data = zlib.compress("\n".join(p.ops).encode("latin-1"))
@@ -132,7 +170,10 @@ def write(pages: list[Page], title: str = "") -> bytes:
                         f"/Resources << /Font << {fonts} >> >> /Contents {content} 0 R >>".encode()))
     objs[catalog - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode()
     objs[pages_id - 1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>".encode()
-    info = add(b"<< /Producer (musicPDF) /Title (" + _encode(title).replace(b"(", b"\\(").replace(b")", b"\\)") + b") >>")
+    if needs_unicode(title):
+        info = add(b"<< /Producer (musicPDF) /Title <FEFF" + title.encode("utf-16-be").hex().upper().encode() + b"> >>")
+    else:
+        info = add(b"<< /Producer (musicPDF) /Title (" + _encode(title).replace(b"(", b"\\(").replace(b")", b"\\)") + b") >>")
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for i, b in enumerate(objs, 1):
@@ -143,3 +184,36 @@ def write(pages: list[Page], title: str = "") -> bytes:
     out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
     out += f"trailer\n<< /Size {len(objs) + 1} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
+
+
+def _embed(f: ttf.TrueType, glyphs: dict[int, str], add, files: dict[str, int]) -> int:
+    """A Type 0 font over the TrueType file (glyph indices as character codes), with the
+    widths of the glyphs used and a map back to their characters (for search and copy)."""
+    if f.name not in files:
+        data = zlib.compress(f.data)
+        files[f.name] = add(f"<< /Length {len(data)} /Length1 {len(f.data)} /Filter /FlateDecode >>\nstream\n".encode()
+                            + data + b"\nendstream")
+    k = 1000 / f.upem
+    flags = 2 | 32 | (64 if f.italic_angle else 0)   # serif, nonsymbolic, italic
+    desc = add((f"<< /Type /FontDescriptor /FontName /{f.name} /Flags {flags} "
+                f"/FontBBox [{' '.join(_num(v * k) for v in f.bbox)}] /ItalicAngle {_num(f.italic_angle)} "
+                f"/Ascent {_num(f.ascent * k)} /Descent {_num(f.descent * k)} /CapHeight {_num(f.cap_height * k)} "
+                f"/StemV 80 /FontFile2 {files[f.name]} 0 R >>").encode())
+    widths = " ".join(f"{g} [{_num(f.width(g))}]" for g in sorted(glyphs))
+    cid = add((f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{f.name} "
+               f"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+               f"/FontDescriptor {desc} 0 R /CIDToGIDMap /Identity /DW 500 /W [{widths}] >>").encode())
+    cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+            "/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
+            "1 begincodespacerange <0000> <FFFF> endcodespacerange\n")
+    items = sorted(glyphs.items())
+    for i in range(0, len(items), 100):   # (at most 100 to a block)
+        chunk = items[i:i + 100]
+        cmap += f"{len(chunk)} beginbfchar\n" + "\n".join(
+            f"<{g:04X}> <{ch.encode('utf-16-be').hex().upper()}>" for g, ch in chunk) + "\nendbfchar\n"
+    cmap += "endcmap CMapName currentdict /CMap defineresource pop end end"
+    data = zlib.compress(cmap.encode())
+    to_unicode = add(f"<< /Length {len(data)} /Filter /FlateDecode >>\nstream\n".encode() + data + b"\nendstream")
+    return add((f"<< /Type /Font /Subtype /Type0 /BaseFont /{f.name} /Encoding /Identity-H "
+                f"/DescendantFonts [{cid} 0 R] /ToUnicode {to_unicode} 0 R >>").encode())
