@@ -26,6 +26,18 @@ TEXT_SIGNS = {0xED60: "♭", 0xED61: "♮", 0xED62: "♯", 0xE260: "♭", 0xE261
 SMUFL_FONTS = {"Leland", "Bravura", "Petaluma", "MuseJazz", "Sebastian", "Gootville", "Leipzig",
                "Gonville", "Emmentaler", "MScore", "Maestro", "FinaleMaestro", "FinaleJazz", "FinaleBroadway",
                "FinaleAsh", "FinaleEngraver", "FinaleLegacy"}
+# Older music fonts (Finale's Maestro before SMuFL, Sibelius' Opus, Adobe's Sonata...) set
+# their signs at plain letters and marks: "&" a treble clef, "œ" a notehead, "˙" a
+# half note's head, "p" and "f" dynamics. They are no words; only an accidental set right after
+# a chord's letter ("B" then a Maestro "b") is kept, as the sign it is.
+LEGACY_MUSIC_FONTS = re.compile(
+    r"(Maestro(Wide|Percussion)?|Petrucci|Sonata|Opus(Special(Extra)?|Chords|Ornaments|Percussion|Metronome)?"
+    r"|Jazz(Perc)?|Engraver(FontSet)?|BroadwayCopyist(Perc)?|Helsinki(Special)?|Inkpen2(Special)?"
+    r"|Reprise(Special)?|Tamburo|Toccata|GoldenAge|Kousaku)(Std)?(-\w+)?")
+LEGACY_ACCIDENTALS = {"b": "\u266d", "#": "\u266f", "n": "\u266e"}
+# ...and a dynamic set in the same line as words ("più f"), as its letters
+LEGACY_DYNAMICS = {"p": "p", "f": "f", "m": "m", "s": "s", "z": "z", "r": "r", "F": "mf", "P": "mp",
+                   "\u0192": "ff", "\u03c0": "pp", "S": "sf", "Z": "sfz"}
 # Bravura's and Petaluma's own codes for the larger noteheads MuseScore prints with them
 ALTERNATES = {"Bravura": {0xF4BC: 0xE0A2, 0xF4BD: 0xE0A3, 0xF4BE: 0xE0A4},
               "Petaluma": {0xF4BC: 0xE0A2, 0xF4BD: 0xE0A3, 0xF4BE: 0xE0A4}}
@@ -96,6 +108,15 @@ COMBINING = {"\u00b4": "\u0301", "`": "\u0300", "\u00a8": "\u0308", "^": "\u0302
              "\u02dc": "\u0303", "~": "\u0303", "\u00b8": "\u0327", "\u02c7": "\u030c"}
 
 
+def _beside(c: tuple, box: tuple, left: float, top: float, k: float) -> bool:
+    """Does the PDF box (l, b, r, t in points) stand on the kept character c's line, just
+    after it?"""
+    l, b, r, t = box
+    x0, y1 = (l - left) * k, (top - b) * k
+    h = c[3] - c[1]
+    return abs(y1 - c[3]) < 0.6 * h and -0.2 * h < x0 - c[2] < 1.5 * h
+
+
 def _accent(ch: str) -> bool:
     return ch in COMBINING or unicodedata.category(ch[0]) == "Mn"
 
@@ -105,7 +126,7 @@ class PdfText:
         import pypdfium2
         import pypdfium2.raw as raw
         # per page: (x0, y0, x1, y1 in page pixels, character, its index in the PDF's text,
-        # a space before it there, the index of the character kept before it)
+        # a space before it there, the index of the character kept before it, italic)
         self.chars: dict[int, list[tuple]] = {}
         # per page: (x0, y0, x1, y1 in page pixels, code point) of signs in a SMuFL font
         self.music: dict[int, list[tuple]] = {}
@@ -155,9 +176,19 @@ class PdfText:
                     if not ch or ch.isspace():
                         gap = True
                         continue
-                    if any(PUA[0] <= ord(c) <= PUA[1] for c in ch):
-                        raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
-                        font = name.value.decode("latin-1").split("+", 1)[-1].replace(" ", "")
+                    raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
+                    font = name.value.decode("latin-1").split("+", 1)[-1].replace(" ", "")
+                    pua = any(PUA[0] <= ord(c) <= PUA[1] for c in ch)
+                    if not pua and LEGACY_MUSIC_FONTS.fullmatch(font):
+                        if ch in LEGACY_ACCIDENTALS and last == j - 1 and out and out[-1][4] in "ABCDEFG":
+                            ch = LEGACY_ACCIDENTALS[ch]
+                        elif ch in LEGACY_DYNAMICS and last >= j - 2 and out and out[-1][4].isalpha() \
+                                and _beside(out[-1], tp.get_charbox(j), left, top, k):
+                            ch = LEGACY_DYNAMICS[ch]
+                        else:
+                            gap = True
+                            continue
+                    if pua:
                         if font.endswith("Text") and font[:-4] in SMUFL_FONTS and ord(ch[0]) in TEXT_SIGNS:
                             ch = TEXT_SIGNS[ord(ch[0])]   # a sign in a word: kept as text
                         else:
@@ -170,7 +201,8 @@ class PdfText:
                     l, b, r, t = tp.get_charbox(j)
                     if r <= l or t <= b:
                         continue
-                    out.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ch, j, gap, last))
+                    italic = bool(flags.value & 64) or bool(re.search(r"Ital|Obli|Slant|Kursiv", font))
+                    out.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ch, j, gap, last, italic))
                     gap, last = False, j
                 if music:
                     music += _dropped_twins(page, music, left, top, k, raw, ctypes, lily)
@@ -207,29 +239,69 @@ class PdfText:
             prev = c
         return out
 
-    def words_in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0) -> list[tuple[str, float, float]]:
+    def words_in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0,
+                     style: bool = False) -> list[tuple]:
         """The words of one line of text in the box (see in_box), left to right, each with
-        its left and right edge in page pixels."""
+        its left and right edge in page pixels (and with `style`, whether it is all in italics)."""
         x, y, w, h = box
-        cs = sorted((c for c in self.chars.get(page, [])
-                     if x - pad <= (c[0] + c[2]) / 2 <= x + w + pad and y - pad <= (c[1] + c[3]) / 2 <= y + h + pad),
-                    key=lambda c: (c[0] + c[2]) / 2)
-        if not cs:
-            return []
-        height = sorted(c[3] - c[1] for c in cs)[len(cs) // 2]
-        words: list[list] = []
-        prev = None
-        for c in cs:
-            if prev is not None and _accent(c[4]):
-                words[-1][0] += COMBINING.get(c[4], c[4])
-                continue
-            if prev is None or (c[6] if c[7] == prev[5] else c[0] - prev[2] > 0.2 * height):
-                words.append([c[4], c[0], c[2]])
+        cs = [c for c in self.chars.get(page, [])
+              if x - pad <= (c[0] + c[2]) / 2 <= x + w + pad and y - pad <= (c[1] + c[3]) / 2 <= y + h + pad]
+        words = _words(cs)
+        return words if style else [(t, a, b) for t, a, b, _ in words]
+
+    def line_near(self, page: int, box: tuple[int, int, int, int], baseline: float) -> list[tuple[str, float, float, bool]]:
+        """The words (as words_in_box with style) of the line of text in the box whose
+        letters stand nearest `baseline`, whole even where the box cuts through it."""
+        x, y, w, h = box
+        sel = [c for c in self.chars.get(page, []) if x <= (c[0] + c[2]) / 2 <= x + w and c[3] > y and c[1] < y + h]
+        lines: list[list] = []   # [top, bottom, chars], as in_box finds them
+        for c in sorted(sel, key=lambda c: -(c[3] - c[1])):
+            for ln in lines:
+                if min(c[3], ln[1]) - max(c[1], ln[0]) > 0.3 * min(c[3] - c[1], ln[1] - ln[0]):
+                    ln[0], ln[1] = min(ln[0], c[1]), max(ln[1], c[3])
+                    ln[2].append(c)
+                    break
             else:
-                words[-1][0] += c[4]
-                words[-1][2] = c[2]
-            prev = c
-        return [(unicodedata.normalize("NFC", t), a, b) for t, a, b in words]
+                lines.append([c[1], c[3], [c]])
+        if not lines:
+            return []
+        def foot(ln):   # the letters' baseline: the usual bottom of its letters
+            bottoms = sorted(c[3] for c in ln[2] if c[4].isalnum()) or [ln[1]]
+            return bottoms[len(bottoms) // 2]
+        return _words(min(lines, key=lambda ln: abs(foot(ln) - baseline))[2])
+
+    def words_at(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0,
+                 avoid: list[tuple[int, int, int, int]] = ()) -> list[tuple[str, float, float, bool]]:
+        """The printed words a box catches, whole: a reader's box may stop short of a word's
+        first or last letter ("нал" of "знал"). The box's line only (the one nearest its
+        middle); a word grows only by letters the PDF writes in one string with it, on that
+        line, and not into the `avoid` boxes (the other syllables)."""
+        x, y, w, h = box
+        chars = self.chars.get(page, [])
+        cx = lambda c: (c[0] + c[2]) / 2
+        cy = lambda c: (c[1] + c[3]) / 2
+        inside = [c for c in chars if x - pad <= cx(c) <= x + w + pad and y - pad <= cy(c) <= y + h + pad]
+        if not inside:
+            return []
+        letters = [c for c in inside if c[4].isalnum()] or inside   # (dots and commas are short)
+        height = sorted(c[3] - c[1] for c in letters)[len(letters) // 2]
+        line = cy(min(letters, key=lambda c: abs(cy(c) - (y + h / 2))))
+        core = [c for c in letters if abs(cy(c) - line) < 0.5 * height]
+        top, bottom = min(c[1] for c in core), max(c[3] for c in core)
+        on_line = lambda c: c[1] < bottom and c[3] > top   # (a full stop, a comma too)
+        free = lambda c: not any(a <= cx(c) <= a + aw and b <= cy(c) <= b + bh for a, b, aw, bh in avoid)
+        sel = {c[5]: c for c in inside if on_line(c)}
+        by_index = {c[5]: c for c in chars}
+        after = {c[7]: c for c in chars if not c[6]}   # the character written right after one
+        grow = list(sel.values())
+        while grow:
+            c = grow.pop()
+            for n in (by_index.get(c[7]) if not c[6] else None, after.get(c[5])):
+                if n is not None and n[5] not in sel and on_line(n) and free(n) \
+                        and min(abs(n[0] - c[2]), abs(c[0] - n[2])) < 0.6 * height:
+                    sel[n[5]] = n
+                    grow.append(n)
+        return _words(list(sel.values()))
 
     def in_box(self, page: int, box: tuple[int, int, int, int], pad: float = 0.0) -> str:
         """The text whose characters' centres lie in the box (page 0-based, box x, y, w, h
@@ -269,6 +341,30 @@ class PdfText:
                 prev = c
             text.append(unicodedata.normalize("NFC", s))
         return " ".join(text)
+
+
+def _words(cs: list[tuple]) -> list[tuple[str, float, float, bool]]:
+    """Characters of one line as words, left to right: (text, left, right, all italic)."""
+    cs = sorted(cs, key=lambda c: (c[0] + c[2]) / 2)
+    if not cs:
+        return []
+    height = sorted(c[3] - c[1] for c in cs)[len(cs) // 2]
+    words: list[list] = []
+    prev = None
+    for c in cs:
+        if prev is not None and _accent(c[4]):
+            words[-1][0] += COMBINING.get(c[4], c[4])
+            continue
+        # a break: where the PDF writes a space between characters it writes one after the
+        # other; between others (separate runs), where they stand apart
+        if prev is None or (c[6] if c[7] == prev[5] else c[0] - prev[2] > 0.2 * height):
+            words.append([c[4], c[0], c[2], c[8]])
+        else:
+            words[-1][0] += c[4]
+            words[-1][2] = c[2]
+            words[-1][3] = words[-1][3] and c[8]
+        prev = c
+    return [(unicodedata.normalize("NFC", t), a, b, it) for t, a, b, it in words]
 
 
 def _octave_clefs(music: list[tuple], chars: list[tuple]) -> list[tuple]:
