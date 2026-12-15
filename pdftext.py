@@ -26,6 +26,9 @@ TEXT_SIGNS = {0xED60: "♭", 0xED61: "♮", 0xED62: "♯", 0xE260: "♭", 0xE261
 SMUFL_FONTS = {"Leland", "Bravura", "Petaluma", "MuseJazz", "Sebastian", "Gootville", "Leipzig",
                "Gonville", "Emmentaler", "MScore", "Maestro", "FinaleMaestro", "FinaleJazz", "FinaleBroadway",
                "FinaleAsh", "FinaleEngraver", "FinaleLegacy"}
+# Bravura's and Petaluma's own codes for the larger noteheads MuseScore prints with them
+ALTERNATES = {"Bravura": {0xF4BC: 0xE0A2, 0xF4BD: 0xE0A3, 0xF4BE: 0xE0A4},
+              "Petaluma": {0xF4BC: 0xE0A2, 0xF4BD: 0xE0A3, 0xF4BE: 0xE0A4}}
 # LilyPond glyph names -> SMuFL code points (the signs signs.py reads)
 LILY = {"clefs.G": 0xE050, "clefs.G_change": 0xE07A, "clefs.F": 0xE062, "clefs.F_change": 0xE07C,
         "clefs.C": 0xE05C, "clefs.C_change": 0xE07B,
@@ -161,7 +164,8 @@ class PdfText:
                             gap = True
                             if font in SMUFL_FONTS:
                                 l, b, r, t = tp.get_charbox(j)
-                                music.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ord(ch[0])))
+                                code = ALTERNATES.get(font, {}).get(ord(ch[0]), ord(ch[0]))
+                                music.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, code))
                             continue
                     l, b, r, t = tp.get_charbox(j)
                     if r <= l or t <= b:
