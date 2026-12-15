@@ -83,6 +83,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     guessed_rhythm = rhythm.solve(score)
     import columns   # the bars still in doubt, timed from where their notes stand
     guessed_rhythm |= columns.solve(score)
+    _shared_ties(score)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used) | guessed_rhythm
     for pi, part in enumerate(score.findall("part")):
@@ -187,6 +188,47 @@ def _slurs_to_ties(score: ET.Element):
                 a_nots.remove(a_sl)
                 b_nots.remove(b_sl)
                 for note, kind in ((x, "start"), (y, "stop")):
+                    nots = note.find("notations")
+                    if nots is None:
+                        nots = ET.SubElement(note, "notations")
+                    ET.SubElement(nots, "tied", {"type": kind})
+                    kids = list(note)
+                    at_ = max(i for i, c in enumerate(kids) if c.tag in ("duration", "tie", "chord", "pitch", "rest", "unpitched", "grace", "cue")) + 1
+                    note.insert(at_, ET.Element("tie", {"type": kind}))
+
+
+def _shared_ties(score: ET.Element):
+    """Two voices on a staff sharing a head, one tied on into it and the other not: the
+    reader drew the tie for one voice only. One key cannot be held and struck again at
+    once, so where the other voice's note before has that pitch too and ends there, it is
+    tied on as well (Rimsky-Korsakov's op. 11 no. 1, inner voices in triplets)."""
+    for part in score.findall("part"):
+        for m in part.findall("measure"):
+            pos = last = 0
+            notes = []   # (note, staff, voice, onset, end, pitch)
+            for el in m:
+                if el.tag == "backup":
+                    pos -= int(el.findtext("duration") or 0)
+                elif el.tag == "forward":
+                    pos += int(el.findtext("duration") or 0)
+                elif el.tag == "note" and el.find("grace") is None and el.find("cue") is None:
+                    d = int(el.findtext("duration") or 0)
+                    if el.find("chord") is None:
+                        last, pos = pos, pos + d
+                    p = el.find("pitch")
+                    if p is not None:
+                        notes.append((el, el.findtext("staff", "1"), el.findtext("voice", "1"), last, last + d,
+                                      (p.findtext("step"), float(p.findtext("alter") or 0), p.findtext("octave"))))
+            for y, s, v, on, _, k in notes:
+                if any(t.get("type") == "stop" for t in y.findall("tie")) or y.find("lyric") is not None:
+                    continue
+                if not any(z[1] == s and z[2] != v and z[3] == on and z[5] == k
+                           and any(t.get("type") == "stop" for t in z[0].findall("tie")) for z in notes):
+                    continue
+                before = [x for x in notes if x[1] == s and x[2] == v and x[4] == on and x[3] < on and x[5] == k]
+                if not before or any(t.get("type") == "start" for t in before[0][0].findall("tie")):
+                    continue
+                for note, kind in ((before[0][0], "start"), (y, "stop")):
                     nots = note.find("notations")
                     if nots is None:
                         nots = ET.SubElement(note, "notations")

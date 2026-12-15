@@ -47,6 +47,17 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     clefs, keys, times = _printed(book, music)
     if clefs is None:
         return set()
+    # A time printed on some parts' staves holds for the parts that show none there (a
+    # line's cue or ossia staves often print no time), where the parts that show one agree.
+    shown: dict[int, set] = {}
+    for events in times.values():
+        for m, ts in events:
+            shown.setdefault(m, set()).add(ts)
+    for pi in range(len(score.findall("part"))):
+        own = {m for m, _ in times.get(pi, [])}
+        extra = [(m, next(iter(ts))) for m, ts in shown.items() if len(ts) == 1 and m not in own]
+        if extra:
+            times[pi] = sorted(times.get(pi, []) + extra)
     for pi, part in enumerate(score.findall("part")):
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
         _fix_times(part, times.get(pi, []))

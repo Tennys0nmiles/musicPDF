@@ -7,18 +7,20 @@ every such bar the true times fit the positions the reader already has. So the t
 be found again: the bar's notes and rests, from all its staves and parts, are put into
 columns by their place across the page; each column gets a time, from left to right; and
 each note's length (as printed, or one likely misreading away: a triplet, a dot lost or
-made up, a beam or flag too many or too few) must end it exactly where a later note of its
+made up, a beam or flag too many or too few, a quarter that was a 16th with all its beams
+lost) must end it exactly where a later note of its
 part starts, or at the bar's end. The notes then link up into voices that fill the bar.
 
 The search keeps the best few ways of timing the columns at each step (a beam search). For
 each finished one, every part's notes are linked into voices all at once, as an assignment
 problem: each note followed by a later one (exactly, or with a rest the reader missed
 between) or ending its voice; a link that breaks the reader's own voices (mostly right)
-costs something, one that hops to the other staff a little. A beam or flag misread over a
+costs something, one that hops to the other staff a little (unless the reader's voice
+itself goes over: its beams cross the staves). A beam or flag misread over a
 run of like notes is one misreading, not one per note. Then each way is scored: what it
 changes; the spacing (a longer time never gets clearly less room than a shorter one, nor
-hardly more than one a third as long; the room from the last note to the barline counts
-too); a voice hopping between the staves; and the rests put where a voice has a hole (the
+hardly more than one a third as long, nor one twice as long beside it no more; the room
+from the last note to the barline counts too, with a little slack for the barline's own); a voice hopping between the staves; and the rests put where a voice has a hole (the
 reader misses rests; a triplet rest only between two notes of a voice); a note of a quarter
 or longer made a triplet (their brackets are rarely lost: unmarked triplets are beamed
 eighths and shorter). A way that leaves a note with no voice to come from, a hole no rests
@@ -51,7 +53,8 @@ TRIPLET_LONG = 1.5  # each note made a triplet of a quarter or longer (unbeamed:
                     # rarely lost)
 UNTRIPLET = 1.5
 DOT = 1.5           # a dot added or taken off
-DOUBLE = 2.5        # twice or half as long (a beam or flag misread)
+DOUBLE = 2.5         # twice or half as long (a beam or flag misread)
+QUARTER = 3.0        # a quarter that was a 16th: all its beams lost
 GAP = 4.0           # a note whose end meets nothing of its part
 ORPHAN = 3.0        # a note that nothing of its part leads to (not at the bar's start)
 INCOMPLETE = 5.0    # a triplet group that does not add up to a whole beat
@@ -65,6 +68,7 @@ UNSEEN = 1.0        # a length changed whose new end meets no note of another vo
 TO_END = 2.0        # a length changed to reach the bar's end (its room to the barline counts)
 SPACE = 1.0         # each pair of gaps between columns where the shorter time has clearly more
 SLACK, ROOM = 1.15, 4   # room (engravers give a longer time more room, never less); or a time
+END = 1.3               # more slack for the room to the barline (it has the barline's padding)
 ADJACENT = 0.7          # two gaps side by side, one twice as long or more with no more room (6.4%
                         # of right bars, 52% of wrong ones)
 FLAT = 3                # three times as long or more has hardly more room (3.1% of right bars, 39%
@@ -258,6 +262,8 @@ def _candidates(e: Ev) -> list[tuple[Fraction, float, str]]:
             add(plain * 2 * e.tup, DOUBLE, "x2")
         if k + 1 < len(TYPES):
             add(plain / 2 * e.tup, DOUBLE, "x1/2")
+        if e.type == "quarter" and not e.rest:   # 16ths that lost all their beams
+            add(plain / 4 * e.tup, QUARTER, "x1/4")
     e.full = {w: c for c, w in full.values()}
 
     def shared(c, w):
@@ -285,12 +291,14 @@ def _inversions(gaps: list[tuple[Fraction, float]], new: tuple[Fraction, float] 
     longer none: all pairs, or the new gap's with the others."""
     pairs = ((a, new) for a in gaps) if new is not None else ((gaps[i], b) for i in range(len(gaps)) for b in gaps[i + 1:])
     n = 0
-    for (ta, xa), (tb, xb) in pairs:
-        if ta == tb or not ta or not tb:
+    for a, b in pairs:
+        if a[0] == b[0] or not a[0] or not b[0]:
             continue
-        if ta > tb:
-            ta, xa, tb, xb = tb, xb, ta, xa
-        n += xa > xb * SLACK + ROOM or (tb >= FLAT * ta and xb <= xa * 1.1)
+        if a[0] > b[0]:
+            a, b = b, a
+        (ta, xa), (tb, xb) = a[:2], b[:2]
+        slack = SLACK * END if len(a) > 2 else SLACK   # (the barline's padding)
+        n += xa > xb * slack + ROOM or (tb >= FLAT * ta and xb <= xa * 1.1)
     return n
 
 
@@ -317,7 +325,7 @@ def _gaps(cols, times, end=None) -> list[tuple[Fraction, float]]:
     column's to the barline (in right bars it is about as wide as a gap of that time inside)."""
     out = [(times[k] - times[k - 1], cols[k][0].x - cols[k - 1][0].x) for k in range(1, len(times))]
     if end is not None and end[1] and len(times) == len(cols):
-        out.append((end[0] - times[-1], end[1] - cols[-1][0].x))
+        out.append((end[0] - times[-1], end[1] - cols[-1][0].x, True))
     return out
 
 
@@ -388,7 +396,7 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
         cost = fixed
         if width:
             gaps = _gaps(cols, times)
-            cost += _spacing(gaps, (end - times[-1], width - cols[-1][0].x))
+            cost += _spacing(gaps, (end - times[-1], width - cols[-1][0].x, True))
         for n in range(len(evs)):
             best = min([matched[n]] + [c for d, c in cands[n] if times[col[n]] + d == end])
             cost += GAP if best == inf else best
@@ -412,10 +420,10 @@ def _link(pe: list[Ev], times, length: Fraction, chosen: dict, add, memo: dict |
     time, so it makes voices). Returns the voices (with the rests put in) and what the
     rests and loose ends cost."""
     n, t = len(pe), [times[e.col] for e in pe]
-    after: dict[int, Ev] = {}   # the reader's next note in each voice
-    voices: dict[tuple, list[Ev]] = {}
+    after: dict[int, Ev] = {}   # the reader's next note in each voice (a voice keeps its number
+    voices: dict[str, list[Ev]] = {}   # when its beams take it over to the other staff)
     for e in sorted(pe, key=lambda e: (e.on, e.x)):
-        voices.setdefault((e.staff, e.voice), []).append(e)
+        voices.setdefault(e.voice, []).append(e)
     for v in voices.values():
         for a, b in zip(v, v[1:]):
             after[id(a)] = b
@@ -449,8 +457,9 @@ def _link(pe: list[Ev], times, length: Fraction, chosen: dict, add, memo: dict |
             if best is None:
                 memo[key] = None
                 continue
-            C[i, j] = (best[0] + (HOP if e.staff != f.staff else 0) + (0.1 if e.voice != f.voice else 0)
-                       + (0 if after.get(id(e)) is f else LINK) + 0.001 * float(t[j] - t[i]))
+            own = after.get(id(e)) is f
+            C[i, j] = (best[0] + (HOP if e.staff != f.staff and not own else 0) + (0.1 if e.voice != f.voice else 0)
+                       + (0 if own else LINK) + 0.001 * float(t[j] - t[i]))
             how[i, j] = best
             memo[key] = (C[i, j], best)
         ends = [(c + (TO_END if w != "keep" else 0), (d, c, w), None) for d, c, w in e.cands if t[i] + d == length]
@@ -486,6 +495,8 @@ def _link(pe: list[Ev], times, length: Fraction, chosen: dict, add, memo: dict |
                 k = succ[i]
                 _, cand, hole = how[i, k]
                 chosen[id(e)] = cand
+                if e.staff != pe[k].staff and after.get(id(e)) is not pe[k]:
+                    cost += add("hop", HOP)
                 if hole is not None:
                     ch.append(Rest(e.part, e.staff, t[i] + cand[0], t[k] - t[i] - cand[0], tup=hole[1]))
                     cost += add("fill", TRIPLET_FILL if hole[1] else FILL)
@@ -522,9 +533,6 @@ def _voices_for(times, cols, length, width=None, memo=None):
         got, c = _link(pe, times, length, chosen, add, memo)
         chains += got
         cost += c
-    for ch in chains:
-        notes = [e for e in ch if isinstance(e, Ev)]
-        cost += add("hop", HOP * sum(a.staff != b.staff for a, b in zip(notes, notes[1:])))
     # what the lengths change: a beam or flag misread over a run of notes in a voice is one
     # misreading (the run's first note pays, the others a little); triplets are paid for by
     # their group (below)

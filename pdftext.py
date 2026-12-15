@@ -166,7 +166,10 @@ class PdfText:
                     if lily and not raw.FPDFText_IsGenerated(tp.raw, j):
                         raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
                         if re.search(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
-                            sign = LILY.get(lily_names(tp, j).get(raw.FPDFText_GetUnicode(tp.raw, j), ""))
+                            u = raw.FPDFText_GetUnicode(tp.raw, j)
+                            sign = LILY.get(lily_names(tp, j).get(u, ""))
+                            if not sign and 0x30 <= u <= 0x39 and u not in lily_names(tp, j):
+                                sign = 0xE080 + u - 0x30   # its digits keep their own codes (a time signature's)
                             if sign:
                                 l, b, r, t = tp.get_charbox(j)
                                 music.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, sign))
