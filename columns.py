@@ -43,6 +43,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 import fixup
+from signs import PRINTED_DOT
 
 SAME_X = 4          # tenths: noteheads this close stand in one column
 ORDER_X = 14        # ... this far apart, the right one is clearly later
@@ -254,7 +255,15 @@ def _candidates(e: Ev) -> list[tuple[Fraction, float, str]]:
                     add(plain * Fraction(4, 3), DOUBLE + trip(plain * Fraction(4, 3)), "x2+triplet")
         else:
             add(plain, UNTRIPLET, "untriplet")
-        if e.dots == 0:
+        # (where the print shows the chord's dot, it keeps it: read without, it is put in
+        # unless that costs what a misreading does)
+        printed = any(n.get(PRINTED_DOT) for n in e.members)
+        if printed and e.dots == 0:
+            full[e.dur] = (DOT, "keep")
+            add(plain * Fraction(3, 2) * e.tup, 0.0, "dot+")
+        elif printed:
+            pass
+        elif e.dots == 0:
             add(plain * Fraction(3, 2) * e.tup, DOT, "dot+")
         elif e.dots == 1:
             add(PLAIN[e.type] * e.tup, DOT, "dot-")

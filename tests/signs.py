@@ -287,6 +287,30 @@ checks[f"a cut C read as a bar of its own: the bar dropped, its settings kept ({
 cols = [(st.measure, st.left, st.right) for st in system8.stacks]
 checks[f"the page's bar columns numbered to match ({cols})"] = cols == [(0, 10, 900)]
 
+# A bar of 4/4: a dotted half G4, then a quarter C5. The reader took the dot for a head
+# (an A4 halves chord with the G) and put the C in a voice of its own, three beats in, so
+# the bar came out a beat short ('Taint So, bar 6). The A goes, the G gets its dot back.
+system9 = System(sheet=1, staves=[TREBLE], staff_parts=[(0, 1)],
+                 stacks=[Stack(0, 10, 900, [(210, Fraction(0)), (570, Fraction(3, 4))])])
+book9 = Book(mxl=Path("x"), pages=[], systems=[system9],
+             text=Print({0: [glyph(20, 150, 0xE050, h=150), head(200, 160, 0xE0A3),
+                             (225, 145, 231, 151, signs.AUGMENTATION_DOT), head(560, 130)]}),
+             heads=[Head(1, 0, 0, 1, 2, 0.6, (200, 152, 20, 16)), Head(1, 0, 0, 1, 1, 0.2, (218, 142, 20, 16)),
+                    Head(1, 0, 0, 1, -1, 0.9, (560, 122, 20, 16))])
+n9 = "<note>%s<pitch><step>%s</step><octave>%d</octave></pitch><duration>%d</duration><voice>%d</voice><type>%s</type></note>"
+score9 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+%s%s<backup><duration>2</duration></backup><forward><duration>3</duration></forward>%s</measure>
+</part></score-partwise>""" % (n9 % ("", "G", 4, 2, 1, "half"), n9 % ("<chord/>", "A", 4, 2, 1, "half"),
+                               n9 % ("", "C", 5, 1, 2, "quarter")))
+signs.fix(score9, book9)
+got = [n.findtext("pitch/step") + n.findtext("pitch/octave") + ":" + n.findtext("duration") + "." * len(n.findall("dot"))
+       for n in score9.iter("note")]
+back9 = score9.findtext(".//backup/duration")
+checks[f"a dot read as a head of the chord: the head goes, the dot comes back ({' '.join(got)}, backup {back9})"] = \
+    got == ["G4:3.", "C5:1"] and back9 == "3"
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

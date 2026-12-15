@@ -108,6 +108,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             if _flag(m, expected, (pi, i) in unsure):
                 flagged.add(i + 1)
     flagged = drop_marked(score, flagged, book)
+    for n in score.iter("note"):
+        n.attrib.pop(signs.PRINTED_DOT, None)
     _even_bars(score)
     return tree, sorted(flagged)
 

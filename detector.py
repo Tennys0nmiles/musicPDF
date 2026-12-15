@@ -72,7 +72,29 @@ def page(gray: np.ndarray, space: float | None = None) -> Found | None:
         code = meta["codes"][c]
         if code:
             out.signs.append(((cx - bw / 2) / k, (cy - bh / 2) / k, (cx + bw / 2) / k, (cy + bh / 2) / k, code, s))
+    out.signs = _one_head(out.signs, space)
     return out
+
+
+HEADS = (0xE0A0, 0xE0FF)
+
+
+def _one_head(signs: list, space: float) -> list:
+    """Heads of different shapes found at one place are one head, of the likelier shape,
+    scored by their sum: on an old print the network may split a head between black and
+    half (0.48 and 0.47), each under the score a sign is taken from, though it is sure there
+    is a head. (Two heads are never so close: a step apart is half a staff space.)"""
+    heads = sorted((g for g in signs if HEADS[0] <= g[4] <= HEADS[1]), key=lambda g: -g[5])
+    rest = [g for g in signs if not HEADS[0] <= g[4] <= HEADS[1]]
+    kept: list[list] = []
+    for g in heads:
+        x, y = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+        same = next((o for o in kept if abs(o[6] - x) < 0.3 * space and abs(o[7] - y) < 0.3 * space), None)
+        if same is None:
+            kept.append([*g, x, y])
+        else:
+            same[5] = min(1.0, same[5] + g[5])
+    return rest + [tuple(o[:6]) for o in kept]
 
 
 def _tiles(session, meta, ink: np.ndarray) -> list:

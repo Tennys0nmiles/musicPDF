@@ -49,6 +49,7 @@ def _music(book: Book) -> dict[int, list[tuple]]:
     if got is not None:
         return got
     music = dict(getattr(book.text, "music", None) or {}) if book.text else {}
+    seen: dict[int, list[tuple]] = {}
     need = sorted({s.sheet - 1 for s in book.systems if not music.get(s.sheet - 1)})
     if need and book.pages and os.environ.get("MUSICPDF_DETECTOR", "1") != "0":
         import detector
@@ -58,7 +59,12 @@ def _music(book: Book) -> dict[int, list[tuple]]:
                 if found is None:
                     break
                 music[i] = [g[:5] for g in found.signs if g[5] >= SURE]
+                # (a head of any shape it reports at all: whether ink is a head at all is
+                # surer than which head it is, and on old prints the network often splits a
+                # head between black and half, each under SURE)
+                seen[i] = [g[:5] for g in found.signs if HEADS[0] <= g[4] <= HEADS[1]]
     book._signs = music
+    book._heads_seen = seen
     return music
 
 
@@ -89,6 +95,7 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     printed, dots, shapes = _printed_notes(book, music)
     doubtful = set()
     for pi, part in enumerate(score.findall("part")):
+        _drop_chord_notes(part, pi, shapes, book, music)
         _add_chord_notes(part, pi, shapes, book)
         _fix_accidentals(part, pi, printed)
         doubtful |= {(pi, mi) for mi in _fix_dots(part, pi, dots)}
@@ -104,7 +111,8 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     return doubtful | {(h.part, h.measure) for h in in_time if h.measure not in dropped}
 
 
-DROP = "mp-drop"   # a bar to take out once the repairs that count bars as the reader did are done
+DROP = "mp-drop"
+PRINTED_DOT = "mp-dot"   # on a note found in print whose chord's dot is printed: "1"   # a bar to take out once the repairs that count bars as the reader did are done
 
 
 def _time_bars(score: ET.Element, book: Book, in_time: list) -> set[int]:
@@ -488,6 +496,12 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]) -> set[int
                     for n in notes if n.find("pitch") is not None]
             if not seen or "?" in seen:
                 continue
+            if all(x is True for x in seen):
+                # (the chord's dot is printed, for the repairs that follow: columns.py does not
+                # time it otherwise. A dot not seen is no such word: a small dot is easily
+                # lost on a photo)
+                for n in notes:
+                    n.set(PRINTED_DOT, "1")
             want, have = any(seen), len(notes[0].findall("dot"))
             if have > 1 or want == bool(have):
                 continue
@@ -497,7 +511,7 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]) -> set[int
             if new.denominator != 1 or any(int(n.findtext("duration") or 0) != dur for n in notes):
                 continue
             staff_s, voice = notes[0].findtext("staff") or "1", notes[0].findtext("voice") or "1"
-            if _voice_end(m, staff_s, voice, div) == full:
+            if _fills(m, staff_s, voice, div, full):
                 continue   # the bar adds up as read
             last = list(m).index(notes[-1])
             back = next((el for el in list(m)[last + 1:] if el.tag == "backup"), None)
@@ -511,7 +525,7 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]) -> set[int
                     n.remove(n.find("dot"))
             if back is not None:
                 back.find("duration").text = str(int(old_back) + int(new) - dur)
-            if _voice_end(m, staff_s, voice, div) == full:
+            if _fills(m, staff_s, voice, div, full):
                 left[mi] -= 1
             else:   # does not add up: as read
                 for n in notes:
@@ -722,6 +736,21 @@ def _walk_measure(m: ET.Element, div: int):
             t += Fraction(int(el.findtext("duration") or 0), 4 * div)
 
 
+def _fills(m: ET.Element, staff: str, voice: str, div: int, full) -> bool:
+    """Whether a voice fills the bar: it ends at the bar's end, or where another voice of
+    its staff starts that does (the reader split one line of notes in two where it lost a
+    dot; fixup._chain_voices makes them one again)."""
+    end = _voice_end(m, staff, voice, div)
+    if end == full:
+        return True
+    starts: dict[str, Fraction] = {}
+    for _, t, el in _walk_measure(m, div):
+        if (el.findtext("staff") or "1") == staff and el.find("grace") is None:
+            v = el.findtext("voice") or "1"
+            starts.setdefault(v, t * 4 * div)
+    return any(v != voice and start == end and _voice_end(m, staff, v, div) == full for v, start in starts.items())
+
+
 def _voice_end(m: ET.Element, staff: str, voice: str, div: int) -> Fraction:
     """Where a voice's last note ends, in divisions."""
     end = Fraction(0)
@@ -757,6 +786,104 @@ HEAD_TYPES = {0xE0A4: {"quarter", "eighth", "16th", "32nd", "64th", "128th"}, 0x
 NOTE_ORDER = ("grace", "cue", "chord", "pitch", "unpitched", "rest", "duration", "tie", "instrument", "footnote",
               "level", "voice", "type", "dot", "accidental", "time-modification", "stem", "notehead",
               "notehead-text", "staff", "beam", "notations", "lyric", "play", "listen")
+
+
+def _diatonic(n: ET.Element) -> int:
+    return int(n.findtext("pitch/octave") or 4) * 7 + STEPS.index(n.findtext("pitch/step") or "C")
+
+
+def _drop_chord_notes(part: ET.Element, pi: int, shapes: dict[tuple, list], book: Book,
+                      music: dict[int, list[tuple]]) -> int:
+    """Notes of a chord whose head the print does not show. The reader takes other ink
+    beside a chord for a head of it: a dotted note's dot (a dotted half read as two halves
+    a step apart), an accidental, a stem's end. Where the print (the PDF's glyphs, or the
+    detector on a scan) shows heads of the chord, each head the reader saw in it is matched
+    to a printed head on the page at its place, one to one; a note whose head has none
+    goes, with the head. Only notes of a chord that keeps others, alone on its staff at
+    its time: the chord's time and length stay as read. Returns how many went."""
+    chords: dict[tuple, list] = {}
+    for m, t, el in _walk(part):
+        if el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None and el.find("cue") is None:
+            chords.setdefault((int(el.findtext("staff") or 1), el.findtext("voice") or "1", m, t), []).append(el)
+    printed: dict[tuple, list] = {}
+    for (p, staff, m, t, _), found in shapes.items():
+        if p == pi:
+            printed.setdefault((staff, m, t), []).extend(found)
+    read: dict[tuple, list] = {}
+    for hd in book.heads:
+        if hd.part == pi:
+            read.setdefault((hd.sheet, hd.staff, hd.measure), []).append(hd)
+    on_page: dict[int, list] = {}
+    for page, glyphs in music.items():
+        glyphs = getattr(book, "_heads_seen", {}).get(page, glyphs)   # (a scan: every head the detector saw)
+        on_page[page + 1] = [((g[0] + g[2]) / 2, (g[1] + g[3]) / 2) for g in glyphs if HEADS[0] <= g[4] <= HEADS[1]]
+    measures = part.findall("measure")
+    dropped = 0
+    for (staff, _, m, t), notes in chords.items():
+        found = printed.get((staff, m, t))
+        if len(notes) < 2 or not found:
+            continue
+        sheet, il = found[0][1], found[0][2]
+        xc = sorted((h[0] + h[2]) / 2 for h, _, _ in found)[len(found) // 2]
+        # (every head the reader saw there: another voice's head at this place makes the
+        # count differ, and the chord is left alone)
+        column = [hd for hd in read.get((sheet, staff, m), []) if abs(hd.box[0] + hd.box[2] / 2 - xc) < 1.2 * il]
+        if len(column) != len(notes):
+            continue
+        heads_down = sorted(column, key=lambda hd: hd.box[1] + hd.box[3] / 2)
+        notes_down = sorted(notes, key=_diatonic, reverse=True)
+        if len({_diatonic(n) + hd.pitch for n, hd in zip(notes_down, heads_down)}) != 1:
+            continue   # the reading's notes and the heads it saw do not line up
+        # each head the reader saw matched to a printed head at its place, nearest first
+        centres = [(hd.box[0] + hd.box[2] / 2, hd.box[1] + hd.box[3] / 2) for hd in heads_down]
+        # (a step is half a space: a head a step off is the reader's misreading of a printed
+        # one, as one head read in the middle of two that touch, and goes; the printed ones
+        # are put in by _add_chord_notes)
+        near = sorted((abs(x - px) / il + abs(y - py) / il, i, j) for i, (x, y) in enumerate(centres)
+                      for j, (px, py) in enumerate(on_page.get(sheet, []))
+                      if abs(x - px) < 0.6 * il and abs(y - py) < 0.3 * il)
+        matched, used = set(), set()
+        for _, i, j in near:
+            if i not in matched and j not in used:
+                matched.add(i)
+                used.add(j)
+        false = [notes_down[i] for i in range(len(notes_down)) if i not in matched]
+        if not false or len(false) == len(notes):
+            continue
+        # (the heads go too: a printed head the reader then lacks can join the chord in
+        # _add_chord_notes, a head it read at the wrong pitch so put right)
+        for i in range(len(heads_down)):
+            if i not in matched:
+                book.heads.remove(heads_down[i])
+        bar = measures[m]
+        first = next((n for n in notes if n.find("chord") is None), None)
+        if first is None:
+            continue
+        if any(n is first for n in false):
+            # The chord's first note goes: it keeps its place in the bar (its lyric, beams,
+            # slurs) and takes the pitch and ties of a note of the chord that stays.
+            heir = next(n for n in notes if n.find("chord") is not None and not any(n is f for f in false))
+            for el in [el for el in first if el.tag in ("pitch", "accidental", "tie")]:
+                first.remove(el)
+            for tied in [(nt, x) for nt in first.findall("notations") for x in nt.findall("tied")]:
+                tied[0].remove(tied[1])
+            for el in heir:
+                if el.tag in ("pitch", "accidental", "tie"):
+                    first.append(copy.deepcopy(el))
+            ties = [copy.deepcopy(x) for nt in heir.findall("notations") for x in nt.findall("tied")]
+            if ties:
+                nt = first.find("notations")
+                if nt is None:
+                    nt = ET.SubElement(first, "notations")
+                nt.extend(ties)
+            first[:] = sorted(first, key=lambda el: NOTE_ORDER.index(el.tag) if el.tag in NOTE_ORDER else len(NOTE_ORDER))
+            bar.remove(heir)
+            false = [n for n in false if n is not first]
+            dropped += 1
+        for n in false:
+            bar.remove(n)
+            dropped += 1
+    return dropped
 
 
 def _add_chord_notes(part: ET.Element, pi: int, shapes: dict[tuple, list], book: Book) -> int:
