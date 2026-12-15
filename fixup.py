@@ -1295,12 +1295,7 @@ def _flag(m: ET.Element, expected: int | None, unsure: bool = False) -> bool:
 
 # ------------------------------------------------------------------ text
 
-def _clean(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s)          # "ﬂy" -> "fly"
-    s = re.sub(r"(?<=[a-z])\|(?=[a-z])", "l", s)    # "Les|ie" -> "Leslie": a thin l read as a bar
-    s = re.sub(r"(?<=[A-Z])\|(?=[A-Z])", "I", s)    # "W|LL" -> "WILL"
-    # OCR "G00d" -> "Good": zeros after a letter, within a word or ending it
-    return re.sub(r"(?<=[A-Za-z])0+(?=[A-Za-z]|\b)", lambda m: "o" * len(m.group()), s)
+_clean = lyrics.clean_text
 
 
 def _fix_text(score: ET.Element):
@@ -1321,13 +1316,30 @@ def _use_pdf_text(score: ET.Element, book: Book):
     for mk in book.texts:
         old = norm(_clean(mk.text))
         new = norm(book.text.in_box(mk.sheet - 1, mk.box, pad=mk.box[3] / 4))
+        # (the reader knows the Latin alphabet only: "Нет" comes out as "HeT")
         if old and new and new != old and \
-                difflib.SequenceMatcher(None, old.casefold(), new.casefold()).ratio() >= 0.5:
+                difflib.SequenceMatcher(None, old.casefold(), _latin_look(new).casefold()).ratio() >= 0.5:
             fixes[old] = new
     for tag in ("credit-words", "words", "work-title", "movement-title", "part-name", "part-abbreviation"):
         for el in score.iter(tag):
             if norm(el.text) in fixes:
                 el.text = fixes[norm(el.text)]
+
+
+# Cyrillic and Greek letters as a reader that knows only Latin letters takes them
+LOOKS_LATIN = str.maketrans({
+    "А": "A", "В": "B", "Е": "E", "З": "3", "И": "N", "К": "K", "Л": "JI", "М": "M", "Н": "H", "О": "O", "П": "N",
+    "Р": "P", "С": "C", "Т": "T", "У": "Y", "Х": "X", "Ь": "b", "Я": "R", "Ы": "bI", "Ю": "IO", "Ш": "III", "Г": "r",
+    "а": "a", "в": "B", "е": "e", "ё": "e", "з": "3", "и": "u", "й": "u", "к": "K", "л": "JI", "м": "M", "н": "H",
+    "о": "o", "п": "n", "р": "p", "с": "c", "т": "T", "у": "y", "х": "x", "ь": "b", "я": "R", "ы": "bI",
+    "ю": "IO", "ш": "III", "г": "r", "д": "A", "ж": "x", "ц": "u", "щ": "III", "ч": "y", "ф": "o", "Д": "A",
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P",
+    "Τ": "T", "Υ": "Y", "Χ": "X", "α": "a", "β": "B", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v",
+    "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "ω": "w"})
+
+
+def _latin_look(text: str) -> str:
+    return text.translate(LOOKS_LATIN)
 
 
 NOT_A_TITLE = re.compile(r"copyright|©|typeset|\(c\)|all rights|www\.|\.com\b|\bfor use\b|permission", re.I)
@@ -1603,7 +1615,9 @@ def _reread_directions(score: ET.Element, book: Book):
     parts = score.findall("part")
     for pi, part in enumerate(parts):
         for mi, m in enumerate(part.findall("measure")):
-            for w in m.iter("words"):
+            # (not the words lyrics.py moved out of the lyric line: those are as printed)
+            for w in [w for d in m.iter("direction") if not (d.get("id") or "").startswith("mp-printed")
+                      for w in d.iter("words")]:
                 old = (w.text or "").strip()
                 if len(old) < 3:
                     continue

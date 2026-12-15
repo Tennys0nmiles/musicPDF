@@ -44,6 +44,23 @@ def dictionary() -> frozenset[str]:
     return frozenset()
 
 
+def clean_text(s: str) -> str:
+    """Slips of reading text from pixels that can be undone without the page."""
+    s = unicodedata.normalize("NFKC", s)          # "ﬂy" -> "fly"
+    s = re.sub(r"(?<=[a-z])\|(?=[a-z])", "l", s)    # "Les|ie" -> "Leslie": a thin l read as a bar
+    s = re.sub(r"(?<=[A-Z])\|(?=[A-Z])", "I", s)    # "W|LL" -> "WILL"
+    # OCR "G00d" -> "Good": zeros after a letter, within a word or ending it
+    return re.sub(r"(?<=[A-Za-z])0+(?=[A-Za-z]|\b)", lambda m: "o" * len(m.group()), s)
+
+
+# Performance words a lyric line may carry; set in italics, they are directions, not lyrics.
+DIRECTION_WORD = re.compile(
+    r"(cresc|decresc|dim|dimin|rit|ritard|riten|rall|allarg|accel|string|stringendo|espr|espress|"
+    r"marc|marcato|ten|sost|dolce|leg|legato|stacc|poco|molto|più|piu|meno|sempre|subito|sub|a tempo|tempo|"
+    r"morendo|smorz|perdendosi|calando|animato|agitato|cantabile|sotto voce|mezza voce|simile|sim|"
+    r"ad lib|colla voce|rubato|tranquillo|lento|largo|andante|allegro|moderato)\b\.?(\s.*)?", re.I)
+
+
 def _norm(text: str) -> str:
     """Comparable form of a word: lower case, straight apostrophes, letters only."""
     t = unicodedata.normalize("NFKC", text).replace("’", "'").lower()
@@ -211,12 +228,8 @@ def _recover_missing(score: ET.Element, book: Book) -> int:
         heads = [h for h in book.heads if h.sheet == system.sheet and h.part == 0 and h.staff == 1
                  and staff_top - 6 * il < h.box[1] < staff_bottom + 2 * il and left <= h.box[0] <= right]
         for base, th, syls in lines:
-            for text, x0, x1, conf in _ocr_line(book, system.sheet, (left, base - int(1.4 * th), right, base + th // 2)):
-                # A held syllable's "____" line runs into the word and drags confidence down.
-                text = re.sub(r"[_\-—–|]+$", "", re.sub(r"^[_\-—–|]+", "", text))
-                if conf < (60 if predicted else 50) or not re.search(r"[A-Za-z]{2,}|^[AaI]$", text) \
-                        or not is_word(text):
-                    continue
+            band = (left, base - int(1.4 * th), right, base + th // 2)
+            for text, x0, x1, syllabic in _line_words(book, system.sheet, band, predicted):
                 x1 = min(x1, x0 + int(0.6 * th * len(text)))  # the letters, not the line after them
                 if any(min(x1, li.box[0] + li.box[2]) - max(x0, li.box[0]) > 0.3 * min(x1 - x0, li.box[2])
                        for li in syls):
@@ -231,10 +244,47 @@ def _recover_missing(score: ET.Element, book: Book) -> int:
                 if note is None or note.find("lyric") is not None:
                     continue
                 ly = ET.SubElement(note, "lyric", {"number": "1"})
-                ET.SubElement(ly, "syllabic").text = "single"
+                ET.SubElement(ly, "syllabic").text = syllabic
                 ET.SubElement(ly, "text").text = text
                 added += 1
     return added
+
+
+HYPHENS = "-_\u2010\u2011\u2012\u2013\u2014\u2015"
+
+
+def _line_words(book: Book, sheet: int, band: tuple[int, int, int, int], predicted: bool) -> list[tuple[str, int, int, str]]:
+    """The words of a lyric line: (text, x0, x1, syllabic). A born-digital page gives its
+    own words, in any alphabet (no italic performance words: "cresc."); a picture of a page
+    is read, keeping confident dictionary words only."""
+    x0, y0, x1, y1 = band
+    if getattr(book, "text", None) is not None and book.text.chars.get(sheet - 1):
+        # The line printed nearest where the band expects one, whole (a word may start left
+        # of the first bar, under its first note; the band's height is a guess on a line
+        # the reader found no lyrics on).
+        th = (y1 - y0) / 1.9   # (the band: 1.4 text heights above the baseline, half one below)
+        reach = 2 * (y1 - y0)
+        words = [w for w in book.text.line_near(sheet - 1, (x0 - reach, int(y0 - th), x1 - x0 + 2 * reach, int(y1 - y0 + 2 * th)),
+                                                 y1 - th / 2)
+                 if w[2] > x0 and w[1] < x1]
+        out = []
+        for k, (t, a, b, italic) in enumerate(words):
+            core = t.strip(HYPHENS)
+            if not core or italic or not re.search(r"[^\W\d_]", core):
+                continue
+            before = t[0] in HYPHENS or (k > 0 and not words[k - 1][0].strip(HYPHENS))
+            after = t[-1] in HYPHENS or (k + 1 < len(words) and not words[k + 1][0].strip(HYPHENS))
+            kind = {(False, False): "single", (False, True): "begin", (True, True): "middle", (True, False): "end"}[before, after]
+            out.append((_unligature(core), int(a), int(b), kind))
+        return out
+    out = []
+    for text, a, b, conf in _ocr_line(book, sheet, band):
+        # A held syllable's "____" line runs into the word and drags confidence down.
+        text = re.sub(r"[_\-—–|]+$", "", re.sub(r"^[_\-—–|]+", "", text))
+        if conf < (60 if predicted else 50) or not re.search(r"[A-Za-z]{2,}|^[AaI]$", text) or not is_word(text):
+            continue
+        out.append((text, a, b, "single"))
+    return out
 
 
 def _note_for_head(measures: list[ET.Element], book: Book, head) -> ET.Element | None:
@@ -365,6 +415,33 @@ def _split(score: ET.Element, book: Book, ly: ET.Element, li: LyricItem) -> bool
     return True
 
 
+def _bar_of_item(book: Book, li: LyricItem) -> int | None:
+    """The bar (0-based) a lyric item stands under, by its place on its line."""
+    if not 0 <= li.system < len(book.systems):
+        return None
+    x = li.box[0] + li.box[2] / 2
+    return next((st.measure for st in book.systems[li.system].stacks if st.left <= x <= st.right), None)
+
+
+def _to_direction(score: ET.Element, ly: ET.Element, text: str):
+    """A performance word read as a syllable ("marc." under the voice line) becomes what
+    it is: a direction under the staff, at its note."""
+    for part in score.findall("part"):
+        for m in part.findall("measure"):
+            for k, el in enumerate(m):
+                if el.tag == "note" and any(x is ly for x in el.findall("lyric")):
+                    el.remove(ly)
+                    n = sum(1 for _ in score.iter("direction"))
+                    d = ET.Element("direction", {"placement": "below", "id": f"mp-printed-{n}"})
+                    ET.SubElement(ET.SubElement(d, "direction-type"), "words", {"font-style": "italic"}).text = text
+                    ET.SubElement(d, "staff").text = el.findtext("staff") or "1"
+                    # before the note (and before the chord it heads; a direction ends a chord)
+                    while k > 0 and m[k].find("chord") is not None:
+                        k -= 1
+                    m.insert(k, d)
+                    return
+
+
 def _recover_printed(score: ET.Element, book: Book) -> int:
     """A born-digital PDF: put back printed syllables Audiveris did not see at all (a lone
     "o" of "o-cean"), each on the bare voice note right above it."""
@@ -482,29 +559,58 @@ def fix(score: ET.Element, book: Book):
 
     # Align MusicXML lyrics with Audiveris' lyric items by their text.
     syls = _syllables(book)
-    a = [unicodedata.normalize("NFKC", ly.findtext("text")) for ly in lyrics]
-    b = [re.sub(r"\s*\.{2,}$|\s+\.$", "", s["item"].value) for s in syls]
+    # (the score's text was cleaned already, "K0" -> "Ko": compare cleaned text with cleaned)
+    a = [clean_text(ly.findtext("text")) for ly in lyrics]
+    b = [clean_text(re.sub(r"\s*\.{2,}$|\s+\.$", "", s["item"].value)) for s in syls]
     match: dict[int, dict] = {}
     for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
         for k in range(blk.size):
             match[blk.a + k] = syls[blk.b + k]
+    # Left over (the two list their lines in another order): the same text in the same bar,
+    # if it is the only one of its kind left there on both sides.
+    bar_of = {id(ly): mi for part in score.findall("part")
+              for mi, m in enumerate(part.findall("measure")) for ly in m.iter("lyric")}
+    taken = {id(s) for s in match.values()}
+    free_a = [(i, bar_of.get(id(lyrics[i]))) for i in range(len(a)) if i not in match]
+    free_b = [(k, _bar_of_item(book, syls[k]["item"])) for k in range(len(b)) if id(syls[k]) not in taken]
+    for i, bar in free_a:
+        same = [k for k, kb in free_b if b[k] == a[i] and kb == bar is not None]
+        if len(same) == 1 and sum(a[j] == a[i] and jb == bar for j, jb in free_a) == 1:
+            match[i] = syls[same[0]]
 
     # A born-digital PDF prints each syllable as text: take it as printed. Where it prints
     # several words in one item's box, Audiveris read them as one ("heartbeau"): give each
     # word after the first to the note above it.
     if getattr(book, "text", None) is not None:
-        split = []
+        split, directions = [], []
+        printed_ids = set()   # syllables as the PDF prints them: no spelling guesses on those
+        boxes: dict[int, list] = {}   # sheet -> the boxes of all syllables read on it
+        for s in syls:
+            boxes.setdefault(s["item"].sheet, []).append(s["item"].box)
         for i, s in match.items():
             li = s["item"]
-            printed = _unligature(book.text.in_box(li.sheet - 1, li.box, pad=li.box[3] / 4).strip("-_ "))
+            others = [b for b in boxes.get(li.sheet, []) if b != li.box]
+            words = [(w, it) for w, a, b, it in book.text.words_at(li.sheet - 1, li.box, pad=li.box[3] / 4, avoid=others)
+                     if w.strip(HYPHENS)]
+            printed = _unligature(" ".join(w for w, _ in words).strip("-_ "))
             t = lyrics[i].find("text")
-            if not s["extender"] and _split(score, book, lyrics[i], li):
+            if printed:
+                printed_ids.add(id(lyrics[i]))
+            if words and all(it for _, it in words) and DIRECTION_WORD.fullmatch(printed):
+                # "marc." under the voice: no syllable (its own words only, not one beside it)
+                directions.append((i, printed))
+            elif not s["extender"] and _split(score, book, lyrics[i], li):
                 split.append(i)
             elif printed and " " not in printed and printed != t.text:
                 t.text = printed
         for i in split:
             del match[i]  # (its connector follows the last word, not this one)
+        for i, text in directions:
+            _to_direction(score, lyrics[i], text)
+            del match[i]
         _recover_printed(score, book)
+    else:
+        printed_ids = set()
 
     # Extenders vs hyphens, from where the connector sits.
     for i, ly in enumerate(lyrics):
@@ -516,10 +622,12 @@ def fix(score: ET.Element, book: Book):
             _set_syllabic(ly, "single" if syl == "begin" else "end")
             if ly.find("extend") is None:
                 ly.insert(list(ly).index(ly.find("text")) + 1, ET.Element("extend"))
-            if i + 1 < len(lyrics):
-                nxt = lyrics[i + 1].findtext("syllabic", "single")
+            # the next syllable of the same verse starts a word
+            later = next((x for x in lyrics[i + 1:] if x.get("number", "1") == ly.get("number", "1")), None)
+            if later is not None:
+                nxt = later.findtext("syllabic", "single")
                 if nxt in ("middle", "end"):
-                    _set_syllabic(lyrics[i + 1], "begin" if nxt == "middle" else "single")
+                    _set_syllabic(later, "begin" if nxt == "middle" else "single")
     _renumber(score, book)
     _relink(score)
     _recover_missing(score, book)
@@ -529,6 +637,8 @@ def fix(score: ET.Element, book: Book):
         return
     item_of = {id(lyrics[i]): s for i, s in match.items()}
     for word in _words(score):
+        if any(id(ly) in printed_ids for ly in word):
+            continue
         s = item_of.get(id(word[0]))
         if s is not None and s["prefix"] is not None:  # "1" + "t's": the ink is part of the word
             t = word[0].find("text")
