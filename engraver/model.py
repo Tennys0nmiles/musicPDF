@@ -38,6 +38,7 @@ class Note:
     accidental: str | None = None   # an accidental the source asks to show ("sharp", "natural"...)
     color: str | None = None
     head: str = ""                  # notehead shape if not normal ("x", "slash", "diamond")
+    index: int = -1                 # which of its measure's <note> elements it is (for the editor)
 
 
 @dataclass
@@ -73,6 +74,7 @@ class Event:
     articulations: list[str] = field(default_factory=list)  # staccato, accent, tenuto, fermata
     color: str | None = None
     print_object: bool = True
+    index: int = -1                 # which of its measure's <note> elements it starts with
 
     @property
     def rest(self) -> bool:
@@ -237,6 +239,7 @@ def read(xml: bytes | ET.Element) -> Score:
             meas = Measure(m.get("number", ""), implicit=m.get("implicit") == "yes")
             t, last_onset, end = Fraction(0), Fraction(0), Fraction(0)
             last_event: Event | None = None
+            nk = -1   # <note> elements so far
             for el in m:
                 tag = el.tag
                 if tag == "print":
@@ -268,7 +271,8 @@ def read(xml: bytes | ET.Element) -> Score:
                     t += -d if tag == "backup" else d
                     t = max(t, Fraction(0))
                 elif tag == "note":
-                    ev = _note(el, divisions, t, last_onset, last_event)
+                    nk += 1
+                    ev = _note(el, divisions, t, last_onset, last_event, nk)
                     if ev is None:   # a chord tone, added to the previous event
                         continue
                     if el.find("chord") is None:
@@ -298,7 +302,8 @@ def read(xml: bytes | ET.Element) -> Score:
     return score
 
 
-def _note(el: ET.Element, divisions: int, t: Fraction, last_onset: Fraction, last: "Event | None") -> "Event | None":
+def _note(el: ET.Element, divisions: int, t: Fraction, last_onset: Fraction, last: "Event | None",
+          index: int = -1) -> "Event | None":
     pitch = el.find("pitch")
     unpitched = el.find("unpitched")
     note = None
@@ -307,7 +312,7 @@ def _note(el: ET.Element, divisions: int, t: Fraction, last_onset: Fraction, las
             pp = Pitch(pitch.findtext("step", "C"), round(float(pitch.findtext("alter") or 0)), int(pitch.findtext("octave", "4")))
         else:
             pp = Pitch(unpitched.findtext("display-step", "B"), 0, int(unpitched.findtext("display-octave", "4")))
-        note = Note(pp, color=el.get("color"))
+        note = Note(pp, color=el.get("color"), index=index)
         for tie in el.findall("tie"):
             if tie.get("type") == "start":
                 note.tie_start = True
@@ -344,7 +349,7 @@ def _note(el: ET.Element, divisions: int, t: Fraction, last_onset: Fraction, las
     ev = Event(t, dur, typ, dots, [note] if note else [], int(el.findtext("staff") or 1), el.findtext("voice") or "1",
                grace=grace, cue=el.find("cue") is not None or el.find("type") is not None and el.find("type").get("size") == "cue",
                measure_rest=rest is not None and rest.get("measure") == "yes", stem=el.findtext("stem"),
-               tuplet=tup, color=el.get("color"), print_object=el.get("print-object") != "no")
+               tuplet=tup, color=el.get("color"), print_object=el.get("print-object") != "no", index=index)
     for b in el.findall("beam"):
         ev.beams[int(b.get("number", "1"))] = (b.text or "").strip()
     for n in el.findall("notations"):

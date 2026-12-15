@@ -259,16 +259,20 @@ sides; bars the reader was unsure of are orange, and a button goes from one to t
 compare note by note. The new score turns its pages where the original does if the music
 fits; where it doesn't, lines belonging to another page are faded.
 
-In the app, picking a bar opens it for editing (`edit.py`): each voice's notes and rests,
-with how many beats it fills of the bar's (red when they don't add up). A note's pitch,
-sharp or flat, octave, length and dots can be changed; a rest made a note and back; notes
-added to a chord or deleted (a deleted note becomes a rest, so the beat stays); lyrics
-and their hyphens typed in; the bar's words (*dolce*, *rit.*) corrected; and an orange bar
-marked as checked once it is right. *Title & credits* edits the title, subtitle, composer
-and lyricist, and *Key* changes the new key. Notes are listed as in the original, in its
-key: the new key follows them. Each change redraws the new score in a second or two;
-*Undo* takes changes back one at a time. Larger changes: download the MusicXML file and
-open it in a notation app.
+In the app, clicking a note (or rest) in the new score opens a small card at it
+(`edit.py` makes the changes): a step up or down, sharp, flat or natural, an octave up or
+down, its length and dot, a rest made a note and back, a note added above it to make a
+chord or deleted (a deleted note becomes a rest, so the beat stays), and its lyric, with
+its hyphens. The keyboard does the same: ↑ ↓ a step, Shift ↑ ↓ an octave, ← → the next
+note along the staff, 2–7 the length (as in MuseScore: 5 a quarter), `.` the dot, Delete,
+Esc. The card also says how many beats the note's voice fills of the bar's (red when they
+don't add up). Clicking elsewhere in a bar says what is doubtful in it, how each voice adds
+up, its words (*dolce*, *rit.*) to correct, and marks an orange bar as checked once it is
+right. *Title & credits* edits the title, subtitle, composer and lyricist, and *Key*
+changes the new key. A step up follows the original's key signature, and sharp, flat or
+natural is set as the score on screen shows the note, in either key. Each change redraws
+the new score in a second or two; *Undo* takes changes back one at a time. Larger changes:
+download the MusicXML file and open it in a notation app.
 
 ### Saved scores
 

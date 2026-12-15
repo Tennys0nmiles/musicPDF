@@ -50,7 +50,7 @@ def _notes(m: ET.Element) -> list[ET.Element]:
 
 def _context(part: ET.Element, bar: int) -> dict:
     """Divisions, meter and clefs in force at the start of `bar`, and the bar's own."""
-    ctx = {"divisions": 1, "time": None, "clefs": {}}
+    ctx = {"divisions": 1, "time": None, "clefs": {}, "key": 0}
     for i, m in enumerate(part.findall("measure")):
         for a in m.findall("attributes"):
             if a.findtext("divisions"):
@@ -63,6 +63,11 @@ def _context(part: ET.Element, bar: int) -> dict:
                     pass
             for c in a.findall("clef"):
                 ctx["clefs"][c.get("number", "1")] = (c.findtext("sign", "G"), int(c.findtext("line") or 2))
+            if a.findtext("key/fifths"):
+                try:
+                    ctx["key"] = int(a.findtext("key/fifths"))
+                except ValueError:
+                    pass
         if i == bar:
             break
     return ctx
@@ -161,7 +166,7 @@ def bar(xml: bytes, index: int, flagged=()) -> dict:
             v["expected"] = float(expected) if expected is not None else None
             staves.setdefault(v["staff"], []).append(v)
         clefs = {s: {"sign": c[0], "line": c[1]} for s, c in ctx["clefs"].items()}
-        out["parts"].append({"part": pi, "name": names.get(part.get("id"), "") or f"Part {pi + 1}",
+        out["parts"].append({"part": pi, "name": names.get(part.get("id"), "") or f"Part {pi + 1}", "key": ctx["key"],
                              "staves": [{"staff": s, "clef": clefs.get(str(s), {"sign": "G", "line": 2}),
                                          "voices": vs} for s, vs in sorted(staves.items())]})
     return out

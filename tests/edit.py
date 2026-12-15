@@ -107,6 +107,23 @@ try:
 except edit.EditError:
     checks["a bad change refused"] = True
 
+# a click on the new score finds the note: every head and rest drawn is the <note> it says
+from engraver import layout, model
+drawn = layout.engrave(model.read(x2 := edit.apply(SCORE, [{"op": "chord", "part": 0, "bar": 0, "note": 0, "step": "E", "octave": 5},
+                                                          {"op": "rest", "part": 0, "bar": 0, "note": 3}])))
+root = ET.fromstring(x2)
+els = {(pi, bi, k): el for pi, part in enumerate(root.findall("part")) for bi, m in enumerate(part.findall("measure"))
+       for k, el in enumerate(edit._notes(m))}
+def same(box) -> bool:
+    el = els.get(tuple(box[5:8]))
+    if el is None:
+        return False
+    if box[8] is None:
+        return el.find("rest") is not None
+    return (el.findtext("pitch/step"), int(float(el.findtext("pitch/alter") or 0)), int(el.findtext("pitch/octave"))) == box[8]
+checks["every note drawn can be picked, and is the note it says"] = (
+    len(drawn.notes) == len(els) and all(same(b) for b in drawn.notes))
+
 for name, ok in checks.items():
     print("ok  " if ok else "FAIL", name)
 if not all(checks.values()):

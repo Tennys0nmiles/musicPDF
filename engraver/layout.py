@@ -109,6 +109,9 @@ class Engraving:
     pages: int
     page_size: tuple[float, float] = (PAGE_W, PAGE_H)
     missing: dict[int, int] = field(default_factory=dict)  # bar index -> notes not drawn
+    # every notehead and rest drawn: page, x, y, w, h (points), part, bar, <note> index in the
+    # bar, the pitch drawn (step, alter, octave; None for a rest) and staff, for the editor to pick
+    notes: list[tuple] = field(default_factory=list)
 
 
 def _space(d: Fraction) -> float:
@@ -397,7 +400,22 @@ class Engraver:
             n = sum(len(e.notes) for _, e in self._events(b) if e.print_object)
             if self.drawn.get(b, 0) < n:
                 missing[b] = n - self.drawn.get(b, 0)
-        return Engraving(write(self.pages, title), bars, len(self.pages), (self.page_w, self.page_h), missing)
+        return Engraving(write(self.pages, title), bars, len(self.pages), (self.page_w, self.page_h), missing,
+                         getattr(self, "_note_boxes", []))
+
+    def _pick_box(self, s: System, si: int, b: int, index: int, g: G.Glyph, x: float, y: float, scale: float, pitch):
+        """Note where a head or rest was drawn (glyph g at x, y), for the editor."""
+        if index < 0:
+            return
+        k = SP * scale
+        xs = [px for poly in g.polys for px, _ in poly] + [c for e in g.ellipses for c in (e[0] - max(e[2], e[3]), e[0] + max(e[2], e[3]))]
+        ys = [py for poly in g.polys for _, py in poly] + [c for e in g.ellipses for c in (e[1] - max(e[2], e[3]), e[1] + max(e[2], e[3]))]
+        if not xs:
+            return
+        x0, x1, y0, y1 = x + min(xs) * k, x + max(xs) * k, y + min(ys) * k, y + max(ys) * k
+        self.__dict__.setdefault("_note_boxes", []).append(
+            (s.page, x0, y0, x1 - x0, y1 - y0, self.staves[si].part, b, index,
+             (pitch.step, pitch.alter, pitch.octave) if pitch is not None else None, self.staves[si].number))
 
     def _fits(self, bars: list[int], avail: float) -> bool:
         """Do these bars fit on a line, squeezed by at most a fifth of their springs?"""
@@ -1141,6 +1159,7 @@ class Engraver:
             hx = x + side[k] * (hw - 0.1 * SP)
             ncolor = _color(n.color) or color
             self._glyph(p, head, hx, self._ypos(s, si, pos[k]), scale, ncolor)
+            self._pick_box(s, si, b, n.index, head, hx, self._ypos(s, si, pos[k]), scale, n.pitch)
         # accidentals: from the top down, each as far right as it goes without touching another
         # (closer than a seventh) or a ledger line beside it (touching ink reads as one symbol)
         ax = x - hw / 2 - 0.25 * SP * scale - (hw if any(side) and not up else 0)
@@ -1309,6 +1328,7 @@ class Engraver:
             pos = self._rest_pos(b, si, e, g, above)
         y = self._ypos(s, si, pos)
         self._glyph(p, g, x - g.width * SP / 2, y, color=_color(e.color))
+        self._pick_box(s, si, b, e.index, g, x - g.width * SP / 2, y, 1.0, None)
         for d in range(e.dots):
             p.ellipse(x + g.width * SP / 2 + 0.5 * SP + d * 0.55 * SP, y - 0.5 * SP, 0.2 * SP, 0.2 * SP)
 
