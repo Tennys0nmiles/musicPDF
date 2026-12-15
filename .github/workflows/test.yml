@@ -29,6 +29,11 @@ jobs:
       - name: Fixup marks
         shell: cmd
         run: .venv\Scripts\python.exe tests\fixup.py
+      - name: Editing and saved scores
+        shell: cmd
+        run: |
+          .venv\Scripts\python.exe tests\edit.py || exit /b 1
+          .venv\Scripts\python.exe tests\library.py
       - name: Shortcuts and app mode
         shell: pwsh
         run: |
@@ -61,6 +66,8 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/fixup.py
+      - run: .venv/bin/python tests/edit.py
+      - run: .venv/bin/python tests/library.py
 
   macos:
     runs-on: macos-latest
@@ -73,6 +80,8 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/fixup.py
+      - run: .venv/bin/python tests/edit.py
+      - run: .venv/bin/python tests/library.py
       - name: App in ~/Applications
         run: |
           test -x ~/Applications/musicPDF.app/Contents/MacOS/musicPDF

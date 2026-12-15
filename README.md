@@ -9,9 +9,11 @@ Put in a sheet-music PDF (or photos of the pages) and choose what to make from i
   (the vocal or solo part), at any speed.
 - or **both**: the tracks are then in the new key.
 
-When a run is done, **Review side by side** shows each page of the original beside the
-new score, so you can check one against the other; a line-by-line check verifies the
-transposition note by note (see [Checking the result](#checking-the-result)).
+When a run is done, **Review & edit** shows each page of the original beside the
+new score, so you can check one against the other and correct what was misread (notes,
+lengths, lyrics, the title); a line-by-line check verifies the transposition note by note
+(see [Checking the result](#checking-the-result)). **Save** keeps a score, edits and all,
+under **Saved**, to print, copy or open again (see [Saved scores](#saved-scores)).
 It runs on Windows, macOS and Linux, and from a phone through your computer
 (see [On your phone](#on-your-phone)).
 
@@ -210,6 +212,10 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
    - lyrics: held-syllable lines vs hyphens told apart by height, junk removed
      (dashed lines read as text), words not in the dictionary re-read from the
      page ("mme" → "mine"), and words Audiveris missed recovered from the line;
+     on a PDF with its own text (one made by a notation program, not a scan) every
+     syllable and missed line is taken as the PDF prints it, in any alphabet
+     (Russian, Greek, accents), and italic words read as lyrics ("dolce", "marc.")
+     are made directions;
    - "dynamics" and tuplet numbers that are really letters of nearby text dropped,
      and text directions re-read;
    - key labels over the clef ("G Major") kept, and not read as chord symbols;
@@ -237,12 +243,32 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
 
 ## Checking the result
 
-**Review side by side** (`review.py`; `NAME_review.html` from `--audit`) puts each page of
-the original beside the new score. Pointing at a bar, or tapping it, lights it up on both
+**Review & edit** (`review.py`; `NAME_review.html` from `--audit`, without the editing) puts
+each page of the original beside the new score. Pointing at a bar, or tapping it, lights it up on both
 sides; bars the reader was unsure of are orange, and a button goes from one to the next.
 *Same key as the original* shows the score as read, before transposing, which is easier to
 compare note by note. The new score turns its pages where the original does if the music
 fits; where it doesn't, lines belonging to another page are faded.
+
+In the app, picking a bar opens it for editing (`edit.py`): each voice's notes and rests,
+with how many beats it fills of the bar's (red when they don't add up). A note's pitch,
+sharp or flat, octave, length and dots can be changed; a rest made a note and back; notes
+added to a chord or deleted (a deleted note becomes a rest, so the beat stays); lyrics
+and their hyphens typed in; the bar's words (*dolce*, *rit.*) corrected; and an orange bar
+marked as checked once it is right. *Title & credits* edits the title, subtitle, composer
+and lyricist, and *Key* changes the new key. Notes are listed as in the original, in its
+key: the new key follows them. Each change redraws the new score in a second or two;
+*Undo* takes changes back one at a time. Larger changes: download the MusicXML file and
+open it in a notation app.
+
+### Saved scores
+
+**Save** (after a run, or in Review & edit) keeps the score in a folder of its own, under
+`Documents/musicPDF` (`MUSICPDF_LIBRARY` sets another place): its PDF and MusicXML, ready
+to print or open anywhere, and what reopening it for review needs. The **Saved** tab lists
+them, newest first, to open for review and more edits, print, download, copy (*Make a
+copy*, say before trying another key) or delete. *Save a copy* in Review & edit keeps the
+edited score under a new name and leaves the saved one as it was.
 
 Two different things can go wrong, and the **line-by-line check** (`audit.py`;
 `NAME_audit.html` from `--audit`) separates them:
@@ -274,8 +300,8 @@ the run finishes: their rhythm doesn't add up, Audiveris itself had low
 confidence in their noteheads, it split one line into more voices than a staff
 holds, it saw noteheads it left out of the score, a staff has neither a note
 nor a rest, no clef was read on the line, or a staff on the page was not read
-at all (the bars on either side of it are flagged). Fix those in the
-`.musicxml` file (it opens in any notation app, e.g. MuseScore, Dorico or
+at all (the bars on either side of it are flagged). Fix those in **Review & edit**,
+or in the `.musicxml` file (it opens in any notation app, e.g. MuseScore, Dorico or
 Finale), or use `--keep DIR` to get the repaired, untransposed `score.musicxml`
 to edit.
 

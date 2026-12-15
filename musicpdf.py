@@ -17,7 +17,7 @@ had low confidence in) are printed in red and listed.
   ./musicpdf.py --app                                 # the web page as an app: opens the browser,
                                                       # quits once the page has been closed
 """
-import argparse, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +33,7 @@ for _stream in (sys.stdout, sys.stderr):  # key names have ♯ and ♭; Windows 
     if _stream is not None and hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(HERE))
-import audio, chords, fixup, omr, photos, review  # noqa: E402
+import audio, chords, edit, fixup, library, omr, photos, review  # noqa: E402
 import audit as audit_page  # noqa: E402
 from engrave import KEYS, engrave, first_key, key_name, parse_key, semitones_between  # noqa: E402
 
@@ -64,6 +64,7 @@ class Result:
     tracks: dict[str, bytes] = field(default_factory=dict)  # "full"/"main" -> WAV
     audit: str = ""                # before/after page (HTML), line by line, if asked for
     review: str = ""               # the original's pages beside the new ones (HTML); none for MusicXML input
+    review_data: dict = field(default_factory=dict)   # what that page shows (review.data), for the app's editor
 
 
 def process(src: Path, opts: Options, progress=None, keep: Path | None = None, audit: bool = False,
@@ -123,7 +124,8 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None, a
             facts = audit_page.gather(tmp, xml, out if opts.transpose else None, book, flagged,
                                       semitones, src_key, result.to_key)
             result.audit = audit_page.build(facts, title)
-            result.review = review.build(facts, title)
+            result.review_data = review.data(facts)
+            result.review = review.page(result.review_data, title) if result.review_data else ""
         for i, mode in enumerate(opts.tracks):
             stage("tracks")(i / len(opts.tracks), f"Making the {'whole-piece' if mode == 'full' else 'main-line'} track")
             result.tracks[mode] = audio.render(result.xml, semitones, mode, "wav", opts.speed, to_key)
@@ -162,10 +164,19 @@ input[type=number]{width:4.5rem}
 audio{width:100%;margin:.3rem 0}
 #phone{margin-top:2rem}#qr svg{width:180px;height:180px;background:#fff;padding:8px;border-radius:8px}
 #phoneurl{word-break:break-all}
+.tabs{display:flex;gap:.3rem;margin:.6rem 0 1rem}.tabs button{margin:0;border:1px solid var(--track);background:none;
+ border-radius:7px;padding:.35rem 1.1rem;color:inherit;cursor:pointer}
+.tabs [aria-selected=true]{background:var(--fill);color:var(--bg);border-color:var(--fill)}
+.item{border-top:1px solid var(--track);padding:.6rem 0}.item .row{flex-wrap:wrap;gap:.4rem}
+.item .row button,.item .row a{margin:.2rem 0;padding:.25rem .7rem;font:inherit;font-size:.9rem;border:1px solid var(--track);
+ border-radius:6px;background:none;color:inherit;text-decoration:none;cursor:pointer}
 @media (max-width:40rem){body{margin:1.2rem auto}button{padding:.7rem 1.4rem}input[type=file]{max-width:100%}}
 </style>
 <h2>musicPDF</h2>
 <p class=note>Put in a sheet-music PDF; get it transposed, practice tracks of it, or both.</p>
+<div class=tabs role=tablist><button id=tnew role=tab aria-selected=true>New</button><button id=tsaved role=tab aria-selected=false>Saved</button></div>
+<div id=psaved hidden><div id=lib></div><p class=note id=libroot></p></div>
+<div id=pnew>
 <form id=f>
 <label>Sheet music: a PDF, photos of the pages (in order), or MusicXML<br><input type=file name=file multiple
  accept="application/pdf,.pdf,.mxl,.musicxml,.xml,image/*,.heic" required></label>
@@ -186,9 +197,11 @@ audio{width:100%;margin:.3rem 0}
 <button id=b>Go</button></form>
 <div id=prog hidden><div class=bar><div id=fill></div></div><span id=pct>0%%</span> <span id=msg></span></div>
 <div id=out></div>
-<p class=note>The music is read from the page, so check the result: <i>Review side by side</i> shows each
-page of the original next to the new score. Bars the reader was unsure of are printed in <span class=warn>red</span>;
-fix them in the MusicXML file if needed (it opens in any notation app). Photos work best taken straight on, the page flat and evenly lit.</p>
+<p class=note>The music is read from the page, so check the result: <i>Review &amp; edit</i> shows each
+page of the original next to the new score, and there you can correct notes, lyrics and the title. Bars the reader
+was unsure of are printed in <span class=warn>red</span>. <i>Save</i> keeps a score (edits and all) under <i>Saved</i>,
+to print or open again. Photos work best taken straight on, the page flat and evenly lit.</p>
+</div>
 <fieldset id=phone hidden><legend>Use it from your phone</legend>
  <p class=note>Your phone opens this page over your Wi-Fi; this computer does the work, so musicPDF must be
  open here. Only devices with the link (it holds a secret key) get in.</p>
@@ -256,17 +269,71 @@ $('f').onsubmit = async e => {
       html += '<p class=note>Key: ' + esc(s.from_key) + ' (not transposed) &middot; <a href="/' + job + '/pdf" target=_blank>score as read</a> &middot; <a href="/' + job + '/musicxml">MusicXML file</a>' +
         ' &middot; <a href="/' + job + '/audit" target=_blank>line-by-line check</a></p>';
     }
-    if (s.review) html += '<p><a class=go href="/' + job + '/review" target=_blank>Review side by side</a> <span class=note>each original page next to the new score</span></p>';
+    if (s.review) html += '<p><a class=go href="/' + job + '/review" target=_blank>Review &amp; edit</a> <span class=note>each original page next to the new score; correct what was misread</span></p>';
+    html += '<p><button id=savebtn>Save</button> <span class=note id=savemsg>keeps it under <i>Saved</i>, to print or open again</span></p>';
     html += '<div class=tracks><b>Practice tracks</b> <span class=note>(plain piano' + (s.transposed ? ', in the new key' : '') + ')</span><div id=players>' +
       Object.keys(s.audio).filter(k => s.audio[k].state === 'ready').map(k => '<div id="p-' + k + '">' + player(job, k) + '</div>').join('') +
       '</div><div class=row>Make another: <label>speed <input type=number id=speed value=100 min=10 max=300 step=5>%%</label>' +
       '<button data-mode=full>Whole piece</button><button data-mode=main>Main line</button></div></div>';
     $('out').innerHTML = html;
     document.querySelectorAll('[data-mode]').forEach(btn => btn.onclick = () => track(job, btn.dataset.mode));
+    $('savebtn').onclick = async () => {
+      const name = prompt('Save as', s.name + (s.transposed ? ' (' + s.to_key.split(' / ')[0] + ')' : ''));
+      if (!name) return;
+      try {
+        const a = await (await fetch('/' + job + '/save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})})).json();
+        $('savemsg').innerHTML = a.error ? '<span class=warn>' + esc(a.error) + '</span>' : 'Saved in ' + esc(a.folder);
+      } catch (err) { $('savemsg').innerHTML = '<span class=warn>Could not save: ' + esc(err) + '</span>'; }
+    };
     $('b').disabled = false;
   };
   poll();
 };
+function tab(saved) {
+  $('pnew').hidden = saved; $('psaved').hidden = !saved;
+  $('tnew').setAttribute('aria-selected', !saved); $('tsaved').setAttribute('aria-selected', saved);
+  if (saved) library();
+}
+$('tnew').onclick = () => tab(false); $('tsaved').onclick = () => tab(true);
+async function library() {
+  let d;
+  try { d = await (await fetch('/library')).json(); }
+  catch (err) { $('lib').innerHTML = '<p class=warn>Could not load the saved scores.</p>'; return; }
+  $('tsaved').textContent = 'Saved (' + d.items.length + ')';
+  $('libroot').textContent = 'Saved scores are kept in ' + d.root + ' (a folder each, with the PDF and MusicXML).';
+  if (!d.items.length) { $('lib').innerHTML = '<p class=note>Nothing saved yet: after a run, choose <i>Save</i>, or save from <i>Review &amp; edit</i>.</p>'; return; }
+  $('lib').innerHTML = d.items.map(it => {
+    const u = '/library/' + encodeURIComponent(it.id);
+    return '<div class=item data-id="' + esc(it.id) + '"><div><b>' + esc(it.name) + '</b> <span class=note>' + esc(it.key || '') +
+      (it.transposed ? ' (from ' + esc(it.from_key) + ')' : '') + ' &middot; ' + esc(new Date(it.modified * 1000).toLocaleString()) +
+      (it.unsure ? ' &middot; <span class=warn>' + it.unsure + ' bar' + (it.unsure > 1 ? 's' : '') + ' to check</span>' : '') + '</span></div><div class=row>' +
+      (it.reviewable ? '<button data-a=open>Review &amp; edit</button>' : '') +
+      '<a href="' + u + '/pdf" target=_blank>PDF</a><button data-a=print>Print</button><a href="' + u + '/musicxml">MusicXML</a>' +
+      '<button data-a=copy>Make a copy</button><button data-a=delete>Delete</button></div></div>';
+  }).join('');
+  document.querySelectorAll('#lib [data-a]').forEach(b => b.onclick = () => libAct(b.closest('.item').dataset.id, b.dataset.a));
+}
+async function libAct(id, a) {
+  const u = '/library/' + encodeURIComponent(id);
+  if (a === 'print') return printPdf(u + '/pdf');
+  if (a === 'delete' && !confirm('Delete this saved score? Its folder goes too.')) return;
+  if (a === 'open') {
+    const w = open('about:blank', '_blank');   // (opened now, while the click allows it)
+    const d = await (await fetch(u + '/open', {method: 'POST'})).json();
+    if (d.job && w) w.location = '/' + d.job + '/review'; else if (d.job) location = '/' + d.job + '/review';
+    else { if (w) w.close(); alert(d.error); }
+    return;
+  }
+  const d = await (await fetch(u + '/' + a, {method: 'POST'})).json();
+  if (d.error) alert(d.error);
+  library();
+}
+function printPdf(url) {
+  const f = Object.assign(document.createElement('iframe'), {style: 'position:fixed;width:0;height:0;border:0', src: url});
+  f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (err) { open(url, '_blank'); } }, 400);
+  document.body.append(f); setTimeout(() => f.remove(), 120000);
+}
+fetch('/library').then(r => r.json()).then(d => $('tsaved').textContent = 'Saved (' + d.items.length + ')').catch(() => {});
 async function track(job, mode) {
   const speed = Math.round(Number($('speed').value) || 100), key = mode + '-' + speed, id = 'p-' + key;
   if (!$(id)) $('players').insertAdjacentHTML('beforeend', '<div id="' + id + '"></div>');
@@ -312,12 +379,128 @@ def serve(port: int, app: bool = False):
                 r = process(src, opts, progress, audit=True, title=job["name"])
             for mode, data in r.tracks.items():
                 job["audio"][f"{mode}-{opts.speed:g}"] = {"state": "ready", "data": data}
+            job["review_data"] = r.review_data
             job["result"] = r
         except Exception as e:  # shown on the page
             job["error"] = str(e) or type(e).__name__
         finally:
             shutil.rmtree(src.parent, ignore_errors=True)
             job["done"] = True
+
+    # ------------------------------------------------ editing and saving (review page, Saved tab)
+    def rebuild(job: dict):
+        """Engrave the job's score again after a change: the PDF, the transposed MusicXML,
+        the review's new score; the audit page is made again when next asked for."""
+        r, opts = job["result"], job["opts"]
+        with tempfile.TemporaryDirectory() as t:
+            x = Path(t) / "score.musicxml"
+            x.write_bytes(r.xml)
+            src = first_key(x)
+            semis = semitones_between(src, opts.key, opts.direction) if opts.key is not None else (opts.semitones or 0)
+            out = engrave(x, semis, opts.key)
+            facts = audit_page.gather(Path(t), x, out if opts.transpose else None, None, r.flagged, semis, src, out.to_key)
+        r.pdf, r.musicxml, r.semitones, r.from_key, r.to_key = out.pdf, out.xml, semis, src, out.to_key
+        r.audit = ""
+        job["facts"] = facts
+        if job.get("review_data"):
+            job["review_data"]["scores"] = review.scores(facts, job.setdefault("images", {}))
+            job["review_data"]["notes"] = review.notes(facts)
+        job["audio"] = {}   # (tracks of the old score)
+
+    def edit_info(token: str, job: dict) -> dict:
+        r, opts = job["result"], job["opts"]
+        return {"job": token, "name": job["name"], "saved": bool(job.get("saved")),
+                "keys": [[f, key_name(f)] for f in KEYS], "key": r.to_key if opts.transpose else None,
+                "src": key_name(r.from_key)}
+
+    def do_edit(job: dict, body: dict) -> dict:
+        r, opts = job["result"], job["opts"]
+        history = job.setdefault("history", [])
+        with job.setdefault("lock", threading.Lock()):
+            before = (r.xml, list(r.flagged), (opts.key, opts.semitones, opts.direction))
+            ops = body.get("ops") or []
+            undo = any(op.get("op") == "undo" for op in ops)
+            if undo:
+                if not history:
+                    return {"error": "Nothing to undo."}
+                r.xml, flagged, (opts.key, opts.semitones, opts.direction) = history.pop()
+                r.flagged[:] = flagged
+            else:
+                changes = [op for op in ops if op.get("op") != "key"]
+                try:
+                    xml = edit.apply(r.xml, changes) if changes else r.xml
+                except (edit.EditError, KeyError, ValueError, TypeError) as e:
+                    return {"error": f"That change could not be made: {e}"}
+                r.xml = xml
+                for op in changes:
+                    if op.get("op") == "checked" and int(op["bar"]) + 1 in r.flagged:
+                        r.flagged.remove(int(op["bar"]) + 1)
+                for op in ops:
+                    if op.get("op") == "key":
+                        opts.key = None if op.get("key") is None else int(op["key"])
+                        opts.semitones = None
+                history.append(before)
+                del history[:-50]
+            try:
+                rebuild(job)
+            except Exception as e:   # (the change made a score the engraver cannot draw)
+                r.xml, flagged, (opts.key, opts.semitones, opts.direction) = before
+                r.flagged[:] = flagged
+                if not undo:
+                    history.pop()
+                rebuild(job)
+                return {"error": f"That change could not be engraved ({e or type(e).__name__}); undone."}
+        have = set(body.get("have") or [])
+        scores = [dict(sc, pages=[dict(pg, img=None) if pg["id"] in have else pg for pg in sc["pages"]])
+                  for sc in job["review_data"].get("scores", [])]
+        out = {"scores": scores, "notes": job["review_data"].get("notes", {}), "undo": len(history),
+               "key": r.to_key if opts.transpose else None}
+        if body.get("bar") is not None:
+            out["bar"] = edit.bar(r.xml, int(body["bar"]), r.flagged)
+        elif body.get("panel") == "texts" or any(op.get("op") == "text" for op in ops):
+            out["texts"] = edit.texts(r.xml)
+        return out
+
+    def save(job: dict, name: str, copy: bool) -> dict:
+        r, opts = job["result"], job["opts"]
+        name = " ".join(name.split())[:120]
+        if not name:
+            return {"error": "Give it a name."}
+        meta = {"title": edit.texts(r.xml)["title"], "source": job.get("source", job["name"]),
+                "transposed": opts.transpose, "key": key_name(r.to_key), "from_key": key_name(r.from_key),
+                "semitones": r.semitones, "flagged": r.flagged, "reviewable": bool(job.get("review_data")),
+                "opts": {"key": opts.key, "semitones": opts.semitones, "direction": opts.direction}}
+        files = {"pdf": r.pdf, "musicxml": r.musicxml, "score": r.xml,
+                 "originals": (job.get("review_data") or {}).get("pages")}
+        try:
+            it = library.save(name, files, meta, None if copy else job.get("saved"))
+        except OSError as e:
+            return {"error": f"Could not save: {e}"}
+        job.update(saved=it["id"], name=name)
+        job.setdefault("source", meta["source"])
+        return {"id": it["id"], "name": name, "folder": it["folder"]}
+
+    def open_saved(item_id: str) -> str | None:
+        got = library.load(item_id)
+        if got is None:
+            return None
+        it, files = got
+        o = it.get("opts") or {}
+        opts = Options(semitones=o.get("semitones"), key=o.get("key"), direction=o.get("direction", "closest"))
+        r = Result(files["pdf"], files["musicxml"], list(it.get("flagged") or []), 0, files["score"],
+                   it.get("semitones", 0))
+        token = secrets.token_urlsafe(8)
+        job = {"pct": 1.0, "msg": "Done", "name": it["name"], "source": it.get("source", it["name"]), "done": True,
+               "audio": {}, "opts": opts, "result": r, "saved": it["id"],
+               "review_data": {"pages": files["originals"]} if files["originals"] else {}}
+        rebuild(job)
+        jobs[token] = job
+        return token
+
+    def disposition(how: str, name: str) -> str:
+        """A download's name in any alphabet (RFC 6266), with a plain one for old browsers."""
+        plain = name.encode("ascii", "replace").decode().replace('"', "'").replace("\\", "_")
+        return f"{how}; filename=\"{plain}\"; filename*=UTF-8''{urllib.parse.quote(name, safe='')}"
 
     seen = [time.monotonic()]  # last request from a page
     # Phone access: a second listener on the local network, open only with the key
@@ -413,12 +596,46 @@ def serve(port: int, app: bool = False):
                            "application/manifest+json")
                 return
             query = self.path.partition("?")[2]
+            if path == ["library"]:
+                listing = [{k: it.get(k) for k in ("id", "name", "key", "from_key", "transposed", "modified", "reviewable", "title")}
+                           | {"unsure": len(it.get("flagged") or [])} for it in library.items()]
+                self._send(json.dumps({"items": listing, "root": str(library.root())}).encode(), "application/json")
+                return
+            if len(path) == 3 and path[0] == "library" and path[2] in ("pdf", "musicxml"):
+                got = library.load(path[1])
+                if got is None:
+                    self._send(b"That saved score is gone.", "text/plain; charset=utf-8", code=404)
+                    return
+                it, files = got
+                ctype = "application/pdf" if path[2] == "pdf" else "application/vnd.recordare.musicxml+xml"
+                self._send(files[path[2]], ctype, [("Content-Disposition", disposition(
+                    "inline" if path[2] == "pdf" else "attachment", f'{it["file"]}.{path[2]}'))])
+                return
+            if len(path) == 3 and path[0] in jobs and jobs[path[0]].get("result") and path[1] == "bar" and path[2].isdigit():
+                j = jobs[path[0]]
+                try:
+                    body = edit.bar(j["result"].xml, int(path[2]), j["result"].flagged)
+                except edit.EditError as e:
+                    body = {"error": str(e)}
+                self._send(json.dumps(body).encode(), "application/json")
+                return
+            if len(path) == 2 and path[0] in jobs and jobs[path[0]].get("result") and path[1] == "texts":
+                self._send(json.dumps(edit.texts(jobs[path[0]]["result"].xml)).encode(), "application/json")
+                return
+            if len(path) == 2 and path[0] in jobs and path[1] == "review" and jobs[path[0]].get("review_data"):
+                j = jobs[path[0]]
+                self._send(review.page(j["review_data"], j["name"], edit_info(path[0], j)).encode(), "text/html; charset=utf-8")
+                return
+            if len(path) == 2 and path[0] in jobs and path[1] == "audit" and jobs[path[0]].get("facts") \
+                    and not jobs[path[0]]["result"].audit:
+                j = jobs[path[0]]
+                j["result"].audit = audit_page.build(j["facts"], j["name"])
             if len(path) == 2 and path[0] == "status" and path[1] in jobs:
                 j = jobs[path[1]]
                 r = j.get("result")
                 status = {k: j[k] for k in ("pct", "msg", "name")} | {
                     "done": j["done"] and r is not None, "error": j.get("error"),
-                    "flagged": r.flagged if r else [], "review": bool(r and r.review), "chords": r.chords if r else 0,
+                    "flagged": r.flagged if r else [], "review": bool(j.get("review_data")), "chords": r.chords if r else 0,
                     "transposed": j["opts"].transpose, "semitones": r.semitones if r else 0,
                     "from_key": key_name(r.from_key) if r else "", "to_key": key_name(r.to_key) if r else "",
                     "audio": {k: {"state": a["state"], "error": a.get("error")} for k, a in j["audio"].items()}}
@@ -428,7 +645,7 @@ def serve(port: int, app: bool = False):
                 key = path[2].removesuffix(".wav")
                 disp = "attachment" if "download=1" in query else "inline"
                 self._send(jobs[path[0]]["audio"][key]["data"], "audio/wav",
-                           [("Content-Disposition", f'{disp}; filename="{jobs[path[0]]["name"]}_{key}.wav"')])
+                           [("Content-Disposition", disposition(disp, f'{jobs[path[0]]["name"]}_{key}.wav'))])
             elif len(path) == 2 and path[0] in jobs and path[1] in ("audit", "review") and jobs[path[0]].get("result"):
                 self._send(getattr(jobs[path[0]]["result"], path[1]).encode(), "text/html; charset=utf-8")
             elif len(path) == 2 and path[0] in jobs and path[1] in ("pdf", "musicxml") and jobs[path[0]].get("result"):
@@ -436,7 +653,7 @@ def serve(port: int, app: bool = False):
                 ctype = "application/pdf" if path[1] == "pdf" else "application/vnd.recordare.musicxml+xml"
                 disp = "inline" if path[1] == "pdf" else "attachment"
                 self._send(getattr(j["result"], path[1]), ctype,
-                           [("Content-Disposition", f'{disp}; filename="{j["name"]}.{path[1]}"')])
+                           [("Content-Disposition", disposition(disp, f'{j["name"]}.{path[1]}'))])
             else:
                 self._send(PAGE.encode(), "text/html")
 
@@ -449,12 +666,38 @@ def serve(port: int, app: bool = False):
                 self._send(json.dumps({"error": "That is too big (over 200 MB)."}).encode(), "application/json", code=413)
                 return
             body = self.rfile.read(size)
+            path = self.path.split("?")[0].strip("/").split("/")
+            if len(path) == 2 and path[0] in jobs and jobs[path[0]].get("result") and path[1] in ("edit", "save"):
+                j = jobs[path[0]]
+                try:
+                    req = json.loads(body or b"{}")
+                except ValueError:
+                    req = {}
+                if path[1] == "edit":
+                    if not j.get("review_data"):
+                        out = {"error": "This score has no review page to edit from."}
+                    else:
+                        out = do_edit(j, req)
+                else:
+                    out = save(j, str(req.get("name") or j["name"]), bool(req.get("copy")))
+                self._send(json.dumps(out).encode(), "application/json")
+                return
+            if len(path) == 3 and path[0] == "library" and path[2] in ("open", "copy", "delete"):
+                if path[2] == "open":
+                    token = open_saved(path[1])
+                    out = {"job": token} if token else {"error": "That saved score is gone."}
+                elif path[2] == "copy":
+                    it = library.copy(path[1])
+                    out = {"id": it["id"], "name": it["name"]} if it else {"error": "That saved score is gone."}
+                else:
+                    out = {"ok": library.delete(path[1])}
+                self._send(json.dumps(out).encode(), "application/json")
+                return
             msg = BytesParser(policy=HTTP).parsebytes(
                 b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
             parts = {p.get_param("name", header="content-disposition"): p for p in msg.iter_parts()}
             files = [p for p in msg.iter_parts() if p.get_param("name", header="content-disposition") == "file"]
             field_ = lambda k, d="": parts[k].get_content().strip() if k in parts else d
-            path = self.path.split("?")[0].strip("/").split("/")
             if path == ["phone"]:
                 if getattr(self.server, "key", None) is None:  # only from this computer
                     phone_on() if field_("on") else phone_off()
