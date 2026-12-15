@@ -79,8 +79,10 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _stretched_lines(m, expected, state.get("meter", (3, 4)), state["div"])
             _chain_voices(m, expected)
             _repair_rhythm(m, expected)
+    import rhythm   # (here: it builds on this module's helpers)
+    guessed_rhythm = rhythm.solve(score)
     _set_harmony(score, chords)
-    unsure = _unsure_measures(book, used)
+    unsure = _unsure_measures(book, used) | guessed_rhythm
     for pi, part in enumerate(score.findall("part")):
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):

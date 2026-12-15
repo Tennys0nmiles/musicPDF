@@ -39,7 +39,8 @@ SHARPS_ORDER = "FCGDAEB"
 
 def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     """Put right clefs, keys and times read wrong; return the (part, measure) to flag: where
-    a time signature's digits were read as notes."""
+    a time signature's digits were read as notes, or a dot printed or not disagrees with the
+    reading."""
     music = getattr(book.text, "music", None) if book.text else None
     if not music or not book.systems or any(not music.get(s.sheet - 1) for s in book.systems):
         return set()
@@ -50,17 +51,18 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
         _fix_times(part, times.get(pi, []))
     printed, dots = _printed_notes(book, music)
+    doubtful = set()
     for pi, part in enumerate(score.findall("part")):
         _fix_accidentals(part, pi, printed)
-        _fix_dots(part, pi, dots)
+        doubtful |= {(pi, mi) for mi in _fix_dots(part, pi, dots)}
     _fix_rests(score, _missed_rests(book, music))
     _drop_rests(score, _printed_rests(book, music))
     digits = {}
     for page, glyphs in music.items():
         digits[page] = [g for g in glyphs if DIGITS[0] <= g[4] <= CUT]
-    return {(h.part, h.measure) for h in book.heads
-            if any(g[0] <= h.box[0] + h.box[2] / 2 <= g[2] and g[1] <= h.box[1] + h.box[3] / 2 <= g[3]
-                   for g in digits.get(h.sheet - 1, []))}
+    return doubtful | {(h.part, h.measure) for h in book.heads
+                       if any(g[0] <= h.box[0] + h.box[2] / 2 <= g[2] and g[1] <= h.box[1] + h.box[3] / 2 <= g[3]
+                              for g in digits.get(h.sheet - 1, []))}
 
 
 def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
@@ -365,10 +367,12 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
     return out, dotted
 
 
-def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]):
+def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]) -> set[int]:
     """A dot the reader lost or made up (a dotted eighth read as an eighth), where the chord
-    is found in print and its voice then fills the bar exactly."""
-    div, meter = 1, None
+    is found in print and its voice then fills the bar exactly. Returns the measures where
+    a dot printed or not still disagrees with the reading: a bar that adds up as read may
+    still be wrong there (a lost dot and a note read too long, say), so it is to be checked."""
+    div, meter, left = 1, None, Counter()
     for mi, m in enumerate(part.findall("measure")):
         for a in m.findall("attributes"):
             d = a.findtext("divisions")
@@ -397,6 +401,7 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]):
             want, have = any(seen), len(notes[0].findall("dot"))
             if have > 1 or want == bool(have):
                 continue
+            left[mi] += 1   # (unless put right below)
             dur = int(notes[0].findtext("duration") or 0)
             new = Fraction(dur * 3, 2) if want else Fraction(dur * 2, 3)
             if new.denominator != 1 or any(int(n.findtext("duration") or 0) != dur for n in notes):
@@ -416,7 +421,9 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]):
                     n.remove(n.find("dot"))
             if back is not None:
                 back.find("duration").text = str(int(old_back) + int(new) - dur)
-            if _voice_end(m, staff_s, voice, div) != full:   # does not add up: as read
+            if _voice_end(m, staff_s, voice, div) == full:
+                left[mi] -= 1
+            else:   # does not add up: as read
                 for n in notes:
                     n.find("duration").text = str(dur)
                     if want:
@@ -426,6 +433,7 @@ def _fix_dots(part: ET.Element, pi: int, dotted: dict[tuple, object]):
                         n.insert(list(n).index(after) + 1 if after is not None else len(n), ET.Element("dot"))
                 if back is not None:
                     back.find("duration").text = old_back
+    return {mi for mi, n in left.items() if n > 0}
 
 
 RESTS = {0xE4E4: Fraction(1, 2), 0xE4E5: Fraction(1, 4), 0xE4E6: Fraction(1, 8), 0xE4E7: Fraction(1, 16),

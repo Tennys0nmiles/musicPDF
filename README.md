@@ -202,6 +202,15 @@ a dictionary word. To retrain: `.venv/bin/python dev/train_ocr.py` (about a minu
      or sixes, across the staves too, or a quarter and an eighth over triplet
      eighths), lost or extra dots, whole-bar rests — each applied only when it makes
      the bar add up exactly;
+   - what those leave, searched (`rhythm.py`): a voice too long for its bar is read
+     again every way a few likely changes allow (a run of notes made a triplet on
+     the beat, a dot added or taken off), and a line the reader split into several
+     voices is put back together in the order its notes stand on the page, at its
+     length or half of it (a figure whose beams it lost: Fauré's left-hand eighths,
+     beamed across from the other staff, read as quarters). Notes printed one above
+     the other sound together, so each reading must agree with the voices that do
+     add up; one is used only when it is the single best, a merged line only when
+     every note it moves stands under such a note;
    - ties the reader took for slurs (a chord held over the barline) made ties again;
    - notes our reader saw but could not place in time (dense piano writing): it
      writes them where the page puts them, after the notes they follow or under
@@ -299,8 +308,11 @@ original. Bars the reader was unsure of are **printed in red** and listed when
 the run finishes: their rhythm doesn't add up, Audiveris itself had low
 confidence in their noteheads, it split one line into more voices than a staff
 holds, it saw noteheads it left out of the score, a staff has neither a note
-nor a rest, no clef was read on the line, or a staff on the page was not read
-at all (the bars on either side of it are flagged). Fix those in **Review & edit**,
+nor a rest, no clef was read on the line, a staff on the page was not read
+at all (the bars on either side of it are flagged), its rhythm was found only by
+the search above with nothing on the page to confirm it, or (on a PDF made by a
+notation program) a dot the PDF prints, or does not, disagrees with the reading:
+such a bar can add up and still be wrong. Fix those in **Review & edit**,
 or in the `.musicxml` file (it opens in any notation app, e.g. MuseScore, Dorico or
 Finale), or use `--keep DIR` to get the repaired, untransposed `score.musicxml`
 to edit.
