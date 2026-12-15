@@ -31,6 +31,7 @@ too long whose notes stand as read (a misread time signature, a rest the reader 
 another voice) is left alone. (fixup.py's own repairs run first; this comes after them.)
 """
 import copy
+import functools
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -64,6 +65,8 @@ UNSEEN = 1.0        # a length changed whose new end meets no note of another vo
 TO_END = 2.0        # a length changed to reach the bar's end (its room to the barline counts)
 SPACE = 1.0         # each pair of gaps between columns where the shorter time has clearly more
 SLACK, ROOM = 1.15, 4   # room (engravers give a longer time more room, never less); or a time
+ADJACENT = 0.7          # two gaps side by side, one twice as long or more with no more room (6.4%
+                        # of right bars, 52% of wrong ones)
 FLAT = 3                # three times as long or more has hardly more room (3.1% of right bars, 39%
                         # of wrong ones)
 READ = 0.05         # each note put elsewhere than the reader did (between equals, the reading wins)
@@ -84,6 +87,7 @@ class Rest:
     bracket: str = ""          # "start"/"stop" of a new triplet group's bracket
 
 
+@functools.lru_cache(maxsize=1 << 16)
 def _fill(start: Fraction, dur: Fraction, triplets: bool = False) -> tuple[list, bool] | None:
     """The rests for a hole: plain ones, else (if allowed) triplet ones; (values, triplet)
     or None."""
@@ -290,6 +294,24 @@ def _inversions(gaps: list[tuple[Fraction, float]], new: tuple[Fraction, float] 
     return n
 
 
+def _adjacent(a: tuple, b: tuple) -> bool:
+    """Gaps side by side, the one twice as long or more with no more room."""
+    (ta, xa), (tb, xb) = a[:2], b[:2]
+    if not ta or not tb or ta == tb:
+        return False
+    if ta > tb:
+        ta, xa, tb, xb = tb, xb, ta, xa
+    return tb >= 2 * ta and xb <= xa
+
+
+def _spacing(gaps: list, new: tuple | None = None) -> float:
+    """What the spacing costs: all the gaps' (or the new gap's, against them) inversions and
+    flat pairs, and side-by-side pairs that are flat."""
+    if new is None:
+        return SPACE * _inversions(gaps) + ADJACENT * sum(_adjacent(a, b) for a, b in zip(gaps, gaps[1:]))
+    return SPACE * _inversions(gaps, new) + (ADJACENT * _adjacent(gaps[-1], new) if gaps else 0)
+
+
 def _gaps(cols, times, end=None) -> list[tuple[Fraction, float]]:
     """(time, room) between columns; and, given end = (bar length, bar width), the last
     column's to the barline (in right bars it is about as wide as a gap of that time inside)."""
@@ -344,7 +366,7 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
                     continue
                 m = list(matched)
                 bound = (fixed + sum(ORPHAN for n in here if part[n] not in reach) + READ * sum(on[n] != t for n in here)
-                         + SPACE * _inversions(gaps, (t - prev, room)) + (SAME_TIME if t == prev else 0))
+                         + _spacing(gaps, (t - prev, room)) + (SAME_TIME if t == prev else 0))
                 f2 = bound
                 for n in before:
                     start, best = times[col[n]], m[n]
@@ -366,7 +388,7 @@ def _search(cols: list[list[Ev]], length: Fraction, width: float | None = None) 
         cost = fixed
         if width:
             gaps = _gaps(cols, times)
-            cost += SPACE * _inversions(gaps, (end - times[-1], width - cols[-1][0].x))
+            cost += _spacing(gaps, (end - times[-1], width - cols[-1][0].x))
         for n in range(len(evs)):
             best = min([matched[n]] + [c for d, c in cands[n] if times[col[n]] + d == end])
             cost += GAP if best == inf else best
@@ -520,7 +542,7 @@ def _voices_for(times, cols, length, width=None, memo=None):
             before = w
     for e in evs:
         cost += READ * (times[e.col] != e.on)
-    cost += add("spacing", SPACE * _inversions(_gaps(cols, times, (length, width))))
+    cost += add("spacing", _spacing(_gaps(cols, times, (length, width))))
     cost += SAME_TIME * sum(times[k] == times[k - 1] for k in range(1, len(times)))
     # a changed length must end where another voice has a note (a triplet group: one of its
     # notes must)
