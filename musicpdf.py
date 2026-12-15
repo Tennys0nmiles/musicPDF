@@ -141,12 +141,14 @@ PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 <link rel=apple-touch-icon href=/icon.png><meta name=apple-mobile-web-app-capable content=yes>
 <meta name=mobile-web-app-capable content=yes><meta name=theme-color content="#1a73e8">
 <style>
-:root{--fg:#1d1d1f;--muted:#5f6368;--track:#e8eaed;--fill:#1a73e8;--warn:#b3261e;--bg:#fff;--box:#f6f8fa}
+:root{color-scheme:light dark;--fg:#1d1d1f;--muted:#5f6368;--track:#e8eaed;--fill:#1a73e8;--warn:#b3261e;--bg:#fff;--box:#f6f8fa}
 @media (prefers-color-scheme:dark){:root{--fg:#e8eaed;--muted:#9aa0a6;--track:#3c4043;--fill:#8ab4f8;--warn:#f28b82;--bg:#202124;--box:#292a2d}}
 body{font:16px system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.5;color:var(--fg);background:var(--bg)}
 input,button,select{font:inherit}button{padding:.5rem 1.2rem;margin-top:.8rem}
 fieldset{border:1px solid var(--track);border-radius:8px;margin:.8rem 0;padding:.4rem .9rem .7rem;background:var(--box)}
 legend{font-weight:600;padding:0 .3rem}
+a{color:inherit;text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:.15em}
+a:hover{text-decoration-color:currentColor}
 .opt{margin:.35rem 0 .35rem 1.6rem}.opt label{margin-right:.8rem}
 .off{opacity:.45;pointer-events:none}
 input[type=number]{width:4.5rem}
