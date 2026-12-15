@@ -10,7 +10,8 @@
 - flag measures whose voices still don't add up, or whose notes Audiveris was
   unsure of (colored red, reported back)
 """
-import copy, difflib, itertools, re, unicodedata, zipfile
+import copy
+import os, difflib, itertools, re, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
@@ -83,6 +84,13 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     guessed_rhythm = rhythm.solve(score)
     import columns   # the bars still in doubt, timed from where their notes stand
     guessed_rhythm |= columns.solve(score)
+    import rebar     # ... or read again from what the trained detector sees
+    mode = os.environ.get("MUSICPDF_REBAR", "0")   # (off until it reads piano bars: see rebar.py)
+    if mode != "0":
+        doubt = guessed_rhythm | doubtful | _unfilled(score)
+        if mode == "all":   # (to measure it: every bar it can read)
+            doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
+        rebar.solve(score, book, doubt)
     _shared_ties(score)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used) | guessed_rhythm
@@ -112,6 +120,18 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         n.attrib.pop(signs.PRINTED_DOT, None)
     _even_bars(score)
     return tree, sorted(flagged)
+
+
+def _unfilled(score: ET.Element) -> set[tuple[int, int]]:
+    """(part, measure) pairs where some voice does not fill the bar."""
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        state = {"div": 1, "time": Fraction(3, 4)}
+        for i, m in enumerate(part.findall("measure")):
+            expected = _measure_len(m, state)
+            if "meter" in state and any(_voice_end(notes) != expected for notes in _voices(m).values()):
+                out.add((pi, i))
+    return out
 
 
 def _slurs_to_ties(score: ET.Element):

@@ -50,6 +50,7 @@ def _music(book: Book) -> dict[int, list[tuple]]:
         return got
     music = dict(getattr(book.text, "music", None) or {}) if book.text else {}
     seen: dict[int, list[tuple]] = {}
+    book._found = {}
     need = sorted({s.sheet - 1 for s in book.systems if not music.get(s.sheet - 1)})
     if need and book.pages and os.environ.get("MUSICPDF_DETECTOR", "1") != "0":
         import detector
@@ -58,6 +59,7 @@ def _music(book: Book) -> dict[int, list[tuple]]:
                 found = detector.page(book.pages[i])
                 if found is None:
                     break
+                book._found[i] = found    # (all it saw, strokes too: rebar.py reads bars from it)
                 music[i] = [g[:5] for g in found.signs if g[5] >= SURE]
                 # (a head of any shape it reports at all: whether ink is a head at all is
                 # surer than which head it is, and on old prints the network often splits a
