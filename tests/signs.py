@@ -276,12 +276,16 @@ score8 = ET.fromstring("""<score-partwise><part-list><score-part id="P1"/></part
 <measure number="2"><barline location="left"><repeat direction="forward"/></barline>%s</measure>
 </part></score-partwise>""" % (whole, whole))
 signs.fix(score8, book8)
-fixup.drop_marked(score8, set())
+fixup.drop_marked(score8, set(), book8)
 ms8 = score8.find("part").findall("measure")
 got = [(m.get("number"), m.findtext("attributes/divisions"), m.findtext("attributes/time/beats"),
         m.findtext("direction/direction-type/words"), len(m.findall("note"))) for m in ms8]
 checks[f"a cut C read as a bar of its own: the bar dropped, its settings kept ({got})"] = \
     got == [("1", "1", "2", "CHORUS", 1)] and ms8[0].find("barline/repeat") is not None
+# (the original's bar boxes, which the review draws, numbered as the score is now: bar 1
+# from the line's head, the clef and the C in it)
+cols = [(st.measure, st.left, st.right) for st in system8.stacks]
+checks[f"the page's bar columns numbered to match ({cols})"] = cols == [(0, 10, 900)]
 
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)

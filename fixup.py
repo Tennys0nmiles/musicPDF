@@ -107,7 +107,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
             if _flag(m, expected, (pi, i) in unsure):
                 flagged.add(i + 1)
-    flagged = drop_marked(score, flagged)
+    flagged = drop_marked(score, flagged, book)
     _even_bars(score)
     return tree, sorted(flagged)
 
@@ -1522,8 +1522,10 @@ COURTESY = 160       # ... or than a courtesy key change of up to seven sharps o
 def _drop_courtesy_slivers(score: ET.Element):
     """A courtesy key or time signature printed after a line's last barline is read as a
     bar of its own: a sliver at the end of the line, with only a rest Audiveris put in to
-    fill it, or accidentals misread as a chord. Drop it (in every part), moving any
-    key/time/clef it carries to the next bar."""
+    fill it, or accidentals misread as a chord. Mark it (in every part) to be dropped once
+    the repairs are done (drop_marked), the key/time/clef it carries moving to the next
+    bar: until then bars stay numbered as the reader numbered them, as the page's
+    geometry (book.systems, book.heads) counts them."""
     parts = [p.findall("measure") for p in score.findall("part")]
     if not parts:
         return
@@ -1558,73 +1560,90 @@ def _drop_courtesy_slivers(score: ET.Element):
         if last_of_line and (max(widths) < SLIVER and all(_rests_only(m) for m in ms)
                              or max(widths) < COURTESY and changes and empty):
             drop.append(i)
-    for i in reversed(drop):
-        for part, ms in zip(score.findall("part"), parts):
-            m = ms[i]
-            nxt = ms[i + 1] if i + 1 < len(ms) else None
-            carried = m.find("attributes")
-            if nxt is not None and carried is not None:
-                keep = [c for c in carried if c.tag in ("key", "time", "clef")]
-                if keep:
-                    attrs = nxt.find("attributes")
-                    if attrs is None:
-                        attrs = ET.Element("attributes")
-                        nxt.insert(next((k for k, c in enumerate(nxt) if c.tag != "print"), len(nxt)), attrs)
-                    for c in keep:
-                        if attrs.find(c.tag) is None:
-                            attrs.append(c)
-            part.remove(m)
-    if drop:
-        for ms in (p.findall("measure") for p in score.findall("part")):
-            for k, m in enumerate(ms, 1):
-                if (m.get("number") or "").isdigit():
-                    m.set("number", str(k))
+    for i in drop:
+        for ms in parts:
+            ms[i].set(signs.DROP, "yes")
 
 
 ATTRIBUTE_ORDER = ("footnote", "level", "divisions", "key", "time", "staves", "part-symbol", "instruments",
                    "clef", "staff-details", "transpose", "for-part", "directive", "measure-style")
 
 
-def drop_marked(score: ET.Element, flagged: set[int]) -> set[int]:
-    """Take out the bars marked to go (signs.DROP: a time signature read as a bar of
-    notes), now that no repair counts bars as the reader did. What the bar set (divisions,
-    key, time, clefs), its words and its line or page break move to the bar after it.
-    Returns the flagged bar numbers (1-based) as they are after."""
+def drop_marked(score: ET.Element, flagged: set[int], book: Book | None = None) -> set[int]:
+    """Take out the bars marked to go (signs.DROP: a courtesy signature or a time signature
+    read as a bar), now that no repair counts bars as the reader did. What the bar set
+    (divisions, key, time, clefs), its words and its line or page break move to the next
+    bar kept. The page's bar columns (book.systems) are numbered again to match, a dropped
+    bar's room going to its neighbour on the line (the review and the before/after check
+    box each bar on the original by them). Returns the flagged bar numbers (1-based) as
+    they are after."""
     parts = [p.findall("measure") for p in score.findall("part")]
     if not parts:
         return flagged
-    drop = [i for i in range(min(len(ms) for ms in parts) - 1) if any(ms[i].get(signs.DROP) for ms in parts)]
+    n = min(len(ms) for ms in parts)
+    drop = [i for i in range(n) if any(ms[i].get(signs.DROP) for ms in parts)]
+    gone = set(drop)
     for part, ms in zip(score.findall("part"), parts):
         for i in reversed(drop):
-            m, nxt = ms[i], ms[i + 1]
-            carried = m.find("attributes")
-            if carried is not None:
-                attrs = nxt.find("attributes")
-                if attrs is None:
-                    attrs = ET.Element("attributes")
-                    nxt.insert(next((k for k, c in enumerate(nxt) if c.tag != "print"), len(nxt)), attrs)
-                have = {c.tag for c in attrs}
-                kids = list(attrs) + [c for c in carried if c.tag not in have]
-                attrs[:] = sorted(kids, key=lambda c: ATTRIBUTE_ORDER.index(c.tag) if c.tag in ATTRIBUTE_ORDER else 99)
-            pr = m.find("print")
-            if pr is not None and nxt.find("print") is None:
-                nxt.insert(0, pr)
-            left = [b for b in m.findall("barline") if b.get("location") == "left"]
-            if left and not any(b.get("location") == "left" for b in nxt.findall("barline")):
-                nxt.insert(next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes")), len(nxt)), left[0])
-            at = next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes", "barline")), len(nxt))
-            for d in reversed(m.findall("direction")):
-                off = d.find("offset")
-                if off is not None:
-                    d.remove(off)
-                nxt.insert(at, d)
+            m = ms[i]
+            nxt = next((ms[j] for j in range(i + 1, len(ms)) if j not in gone), None)
+            if nxt is not None:
+                carried = m.find("attributes")
+                if carried is not None:
+                    attrs = nxt.find("attributes")
+                    if attrs is None:
+                        attrs = ET.Element("attributes")
+                        nxt.insert(next((k for k, c in enumerate(nxt) if c.tag != "print"), len(nxt)), attrs)
+                    have = {c.tag for c in attrs}
+                    kids = list(attrs) + [c for c in carried if c.tag not in have]
+                    attrs[:] = sorted(kids, key=lambda c: ATTRIBUTE_ORDER.index(c.tag) if c.tag in ATTRIBUTE_ORDER else 99)
+                pr = m.find("print")
+                if pr is not None and nxt.find("print") is None:
+                    nxt.insert(0, pr)
+                left = [b for b in m.findall("barline") if b.get("location") == "left"]
+                if left and not any(b.get("location") == "left" for b in nxt.findall("barline")):
+                    nxt.insert(next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes")), len(nxt)), left[0])
+                at = next((k for k, c in enumerate(nxt) if c.tag not in ("print", "attributes", "barline")), len(nxt))
+                for d in reversed(m.findall("direction")):
+                    off = d.find("offset")
+                    if off is not None:
+                        d.remove(off)
+                    nxt.insert(at, d)
             part.remove(m)
     for ms in (p.findall("measure") for p in score.findall("part")):
         for k, m in enumerate(ms, 1):
             m.attrib.pop(signs.DROP, None)
             if drop and (m.get("number") or "").isdigit():
                 m.set("number", str(k))
-    return {f - sum(1 for i in drop if i + 1 < f) for f in flagged if f - 1 not in drop}
+    if drop and book is not None:
+        _renumber_columns(book, drop)
+    return {f - sum(1 for i in drop if i + 1 < f) for f in flagged if f - 1 not in gone}
+
+
+def _renumber_columns(book: Book, drop: list[int]):
+    """The page's bar columns numbered as the score is after the bars in `drop` (indices as
+    the reader numbered them) are taken out. A dropped bar's column joins the next bar on
+    its line (a time signature read as a bar at the line's head), else the one before it
+    (a courtesy signature at the line's end)."""
+    gone = set(drop)
+    for system in book.systems:
+        stacks = system.stacks
+        for k, st in enumerate(stacks):
+            if st.measure not in gone:
+                continue
+            after = next((o for o in stacks[k + 1:] if o.measure not in gone), None)
+            before = next((o for o in reversed(stacks[:k]) if o.measure not in gone), None)
+            if after is not None:
+                after.left = min(after.left, st.left)
+            elif before is not None:
+                before.right = max(before.right, st.right)
+        system.stacks = [st for st in stacks if st.measure not in gone]
+        for st in system.stacks:
+            st.measure -= sum(1 for i in drop if i < st.measure)
+    book.systems = [s for s in book.systems if s.stacks]
+    for h in book.heads:
+        if h.measure not in gone:
+            h.measure -= sum(1 for i in drop if i < h.measure)
 
 
 def _text_to_played_part(score: ET.Element):
