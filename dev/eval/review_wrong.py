@@ -77,7 +77,9 @@ def errors(xml: bytes, mid: Path, limit: int | None) -> dict[int, list[str]]:
             L = lengths[i]
             beat = Fraction(1) if L >= 1 else L
             got = None
-            for s in (start, start - beat, start + beat, start - L, start + L):
+            cands = [start, start - beat, start + beat, start - L, start + L]
+            cands += sorted({t for t, _ in midi if abs(t - start) < L} - set(cands), key=lambda t: abs(t - start))
+            for s in cands:   # (as midibars.judge: re-synced on any note start within a bar)
                 lo = k
                 while lo > 0 and midi[lo - 1][0] >= s:
                     lo -= 1
@@ -117,24 +119,16 @@ def errors(xml: bytes, mid: Path, limit: int | None) -> dict[int, list[str]]:
 
 
 def marks(xml: bytes) -> dict[str, str]:
-    """{"part:bar:note": "bad" | "late"} for our notes in wrong bars: a note the MIDI does not
-    play there (bad), or plays at another time in the bar (late: right note, wrong beat)."""
+    """{"part:bar:note": "bad" | "late"} for our notes in wrong bars that the MIDI does not play
+    at their time: a pitch the bar does not hold at all (bad: a wrong note), or one it plays at
+    another time (late: right note, wrong beat). A note the MIDI plays at its time is left
+    unmarked, also where two voices share it (one key struck, as midibars counts it)."""
     ours, out = our_notes(xml), {}
     for i, want in ALIGN.items():
-        left = Counter(want)
-        mine = ours.get(i, [])
-        for pi, k, on, midi in mine:
-            if left[(on, midi)]:
-                left[(on, midi)] -= 1
-        pitches = Counter(p for (_, p), c in left.items() for _ in range(c))
-        got = Counter((on, midi) for _, _, on, midi in mine)
-        for pi, k, on, midi in mine:
-            if got[(on, midi)] > want[(on, midi)]:
-                got[(on, midi)] -= 1
-                kind = 'late' if pitches[midi] else 'bad'
-                if pitches[midi]:
-                    pitches[midi] -= 1
-                out[f"{pi}:{i}:{k}"] = kind
+        pitches = {p for _, p in want}
+        for pi, k, on, midi in ours.get(i, []):
+            if not want[(on, midi)]:
+                out[f"{pi}:{i}:{k}"] = 'late' if midi in pitches else 'bad'
     return out
 
 

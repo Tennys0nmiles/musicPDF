@@ -239,3 +239,23 @@ Same PDFs as printed-and-scanned pages (devmu) now beat the PDF-symbol route, 37
 bars: the scan rules fix 17 bars the PDF route does not.
 Next: read stems/beams/ties/slurs from the PDF's drawn shapes (exact rhythm and tie vs slur on
 born-digital pages); January's sextuplet voices; the real-scan flag recall.
+
+## 2026-12-16 (night): rhythm marks are the bottleneck
+What is read as what, 145 wrong born-digital Mutopia bars (scratch lay/kinds.py, MIDI lengths):
+61% right pitches with a length misread (tuplets missed 32, beam count off 32, slur read as tie,
+dots), 26% notes missing/extra (a third tie side effects), 8% assembly (right lengths, wrong
+times), 3% pitch, 3% MIDI ornaments. Same mix on the scanned copies (devmu). Pitches are not the
+problem; Audiveris's beams, ties and tuplets are, and the PDF draws all three exactly.
+- pdfshapes.py (new): a born-digital page's drawn stems, beams, ledger/staff lines, barlines,
+  curves; tie_or_slur by the curve's ends and bulge. pdfshapes.fix_ties after _slurs_to_ties
+  (MUSICPDF_PDF_TIES=0 off), LilyPond PDFs only (MuseScore ties bulge like slurs: retune against
+  OpenScore truth first). Mutopia 381 -> 397/521, none broken (Tschaikowsky's 8 "missing note"
+  bars were its slurs read as ties).
+- fixup: unmarked six-to-a-beat figures and bars of them re-timed (_sextuplet_figures,
+  _unmarked_sextuplets, _sextuplet_bar): Tschaikowsky 66 -> 71; rb21d: os5/ms/set3 unchanged
+  bar for bar, real pages unchanged.
+- dev/eval/review_wrong.py: red = a pitch the bar does not hold at all; doubled voices no
+  longer red; same re-sync as the scorer (arioso's red marks were nearly all right notes).
+Next, in order: PDF beam counts -> note values (102 stems differ, 25 wrong bars); the PDF's italic
+3s in fixup (not only the re-reader); ties for MuseScore PDFs; the same marks from the detector
+on scans. Full check rb21 (scan sets, BD_DETECT) was still running at this commit.

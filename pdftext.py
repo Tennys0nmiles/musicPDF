@@ -135,6 +135,8 @@ class PdfText:
         flags = ctypes.c_int()
         k = dpi / 72
         lily = lily_encodings(Path(pdf))
+        # (pdfshapes.py reads the drawn shapes from the PDF; which program drew them matters there)
+        self.pdf, self.dpi, self.lily = Path(pdf), dpi, bool(lily)
         fonts: dict[int, dict[int, str]] = {}   # text object's font handle -> its LilyPond names
         def lily_names(tp, j) -> dict[int, str]:
             font = raw.FPDFTextObj_GetFont(raw.FPDFText_GetTextObject(tp.raw, j))

@@ -57,6 +57,9 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _add_tempo(score, book)
     _repeat_counts(score)
     _slurs_to_ties(score)
+    if os.environ.get("MUSICPDF_PDF_TIES", "1") != "0":
+        import pdfshapes
+        pdfshapes.fix_ties(score, book)   # (born-digital: ties and slurs as the PDF draws them)
     used = _fix_glued_accidentals(score, book)
     octaves.apply(score, book, octaves.find(book),
                   lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
@@ -76,6 +79,9 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 continue
             _split_staves(m, expected)
             _repair_tuplets(m, expected, state.get("meter", (3, 4)))
+            figures = _unmarked_sextuplets(m, state.get("meter", (3, 4)))
+            if figures:
+                _sextuplet_bar(m, figures, expected, state.get("meter", (3, 4)))
             _implied_triplets(m, expected, state.get("meter", (3, 4)))
             _beat_triplets(m, expected, state.get("meter", (3, 4)), state["div"])
             _stretched_lines(m, expected, state.get("meter", (3, 4)), state["div"])
@@ -752,6 +758,8 @@ def _thirds_wanted(part: ET.Element) -> bool:
         meter = state.get("meter")
         if not meter or (meter[1] == 8 and meter[0] % 3 == 0):
             continue
+        if any(int(g[0].findtext("duration")) * 4 % 6 for g in _sextuplet_figures(m, meter)):
+            return True
         for notes in _lines(m):
             if _voice_end(notes) > expected and any(int(g[0].findtext("duration")) % 3 for g in _triplet_groups(notes)):
                 return True
@@ -771,6 +779,290 @@ def _scale_divisions(part: ET.Element, k: int):
     for el in part.iter():
         if el.tag in ("divisions", "duration", "offset") and el.text and el.text.strip().lstrip("-").isdigit():
             el.text = str(int(el.text) * k)
+
+
+def _sextuplet_figures(m: ET.Element, meter: tuple[int, int]) -> list[list[ET.Element]]:
+    """Six sixteenths to a beat, their "6" left unprinted: in a meter of quarters, a sixteenth
+    rest and five sixteenths beamed after it, or six beamed, no tuplet mark (Tchaikovsky's
+    January: an arpeggio across the staves, every beat). Plain sixteenths are never so
+    beamed (a beam of five after a rest, or of six, would cross a beat). Five beamed with no
+    rest before them (the reader took the rest for a note of another voice, or missed it)
+    count where the bar holds such a figure with its rest or six. The figures' notes (their
+    first heads), rest first."""
+    if meter[1] != 4:
+        return []
+    sure, loose = [], []
+    for notes in _voices(m, by_staff=False).values():
+        i = 0
+        while i < len(notes):
+            o, n = notes[i]
+            if n.findtext("beam") != "begin" or n.findtext("type") != "16th" or n.find("rest") is not None:
+                i += 1
+                continue
+            j, group = i, [n]
+            while j + 1 < len(notes) and group[-1].findtext("beam") in ("begin", "continue"):
+                j += 1
+                group.append(notes[j][1])
+            d = n.findtext("duration")
+            if (group[-1].findtext("beam") != "end" or int(d or 0) <= 0
+                    or any(g.findtext("type") != "16th" or g.findtext("duration") != d or g.find("rest") is not None
+                           or g.find("time-modification") is not None for g in group)
+                    or any(notes[k + 1][0] != notes[k][0] + int(d) for k in range(i, j))):
+                i = j + 1
+                continue
+            lead = None
+            if i > 0:
+                po, pn = notes[i - 1]
+                if (pn.find("rest") is not None and pn.findtext("type") == "16th" and pn.find("beam") is None
+                        and pn.findtext("duration") == d and pn.find("time-modification") is None and po + int(d) == o):
+                    lead = pn
+            if lead is not None and len(group) == 5:
+                sure.append([lead] + group)
+            elif lead is None and len(group) == 6:
+                sure.append(group)
+            elif lead is None and len(group) == 5:
+                loose.append(group)
+            i = j + 1
+    return sure + loose if sure else []
+
+
+def _unmarked_sextuplets(m: ET.Element, meter: tuple[int, int]):
+    """Make the figures _sextuplet_figures finds six in the time of four. Their voice's later
+    notes come earlier by what they saved; every other note stays where it was read (the
+    other voices are timed again from the page later, columns.py, where they disagree)."""
+    figures = _sextuplet_figures(m, meter)
+    if not figures or any(int(g[0].findtext("duration")) * 4 % 6 for g in figures):
+        return []
+    saved_copy = copy.deepcopy(m)
+    onset = {id(n): o for notes in _voices(m, by_staff=False).values() for o, n in notes}
+    voice_of = {id(n): k for k, notes in _voices(m, by_staff=False).items() for _, n in notes}
+    cuts: dict[tuple, list[tuple[int, int]]] = {}   # voice -> (onset after which, saved)
+    for g in figures:
+        d = int(g[0].findtext("duration"))
+        cuts.setdefault(voice_of[id(g[0])], []).append((onset[id(g[0])], len(g) * (d - d * 4 // 6)))
+    for g in figures:
+        _make_tuplet(m, g, 6, 4)
+    desired = {}
+    for k, notes in _voices(m, by_staff=False).items():
+        for _, n in notes:
+            o = onset[id(n)]
+            desired[id(n)] = o - sum(sv for at, sv in cuts.get(k, []) if at < o)   # (after a figure)
+    # (a figure's own notes: each a third shorter than read, one after another from its start)
+    for g in figures:
+        start = onset[id(g[0])] - sum(sv for at, sv in cuts.get(voice_of[id(g[0])], []) if at < onset[id(g[0])])
+        for k_, n in enumerate(g):
+            desired[id(n)] = start + k_ * int(n.findtext("duration"))
+    if not _move_notes(m, desired):
+        m[:] = list(saved_copy)
+        return []
+    return figures
+
+
+def _sextuplet_bar(m: ET.Element, figures: list[list[ET.Element]], expected: int, meter: tuple[int, int]) -> bool:
+    """A bar whose every beat is a figure of six (see _sextuplet_figures), timed again from
+    where its notes stand: the figures give the beats' columns (each of their notes one
+    sixth of a beat after the last); every other note sounds with the figure note it stands
+    over or under (a melody note over a figure's rest, a bass note on its first note's head,
+    stem down), or, standing just before a figure whose rest the reader missed, on that
+    beat. Notes inside a beat are six to it too. The bar's voices are written again: the
+    figures as one, the other notes of each staff as few as do not overlap. False (and the
+    bar left as it was) where a note stands nowhere such."""
+    beats = meter[0]
+    if len(figures) != beats or expected % beats:
+        return False
+    beat = expected // beats
+    if beat % 6:
+        return False
+    u = beat // 6
+
+    def x_of(n):
+        v = n.get("default-x")
+        return float(v) if v is not None else None
+    figs = sorted(figures, key=lambda g: x_of(g[0]) if x_of(g[0]) is not None else 1e9)
+    if any(x_of(n) is None for g in figs for n in g if n.find("rest") is None):
+        return False
+    at: dict[int, int] = {}
+    grid: list[tuple[float, int]] = []
+    missing_rest = []
+    for i, g in enumerate(figs):
+        first = 0 if g[0].find("rest") is not None else 1
+        if first:
+            missing_rest.append((i, g[0]))
+        for j, n in enumerate(g):
+            at[id(n)] = i * beat + (j + first) * u
+            if x_of(n) is not None:
+                grid.append((x_of(n), at[id(n)]))
+    member = {id(n) for g in figs for n in g}
+    heads = [n for n in m.findall("note") if n.find("chord") is None and n.find("grace") is None]
+    others = []
+    for n in heads:
+        if id(n) in member:
+            continue
+        x = x_of(n)
+        if x is None:
+            if n.find("rest") is not None:
+                continue   # (a rest a repair put in: holes are filled again below)
+            return False
+        near = min(grid, key=lambda c: abs(c[0] - x))
+        if abs(near[0] - x) <= 6:
+            at[id(n)] = near[1]
+        else:
+            # just before a figure with its rest unread: on that beat
+            k = next((i for i, g in missing_rest if x < x_of(g) and x_of(g) - x <= 40
+                      and (i == 0 or x > max(x_of(n2) for n2 in figs[i - 1] if x_of(n2) is not None))), None)
+            if k is None:
+                return False
+            at[id(n)] = k * beat
+        others.append(n)
+    saved = copy.deepcopy(m)
+    # a note inside a beat (not on it, nor on a plain sixteenth) is six to the beat too
+    for n in others:
+        t, d = at[id(n)], int(n.findtext("duration") or 0)
+        if t % (beat // 4) and n.find("time-modification") is None and d * 4 % 6 == 0:
+            _make_tuplet(m, [n], 6, 4)
+            notations = n.find("notations")   # (one note alone: no bracket to print)
+            if notations is not None:
+                for tu in notations.findall("tuplet"):
+                    notations.remove(tu)
+    # voices: the figures as one; the rest of each staff in as few as do not overlap
+    chains: list[list[ET.Element]] = [[n for g in figs for n in g]]
+    by_staff: dict[str, list[list[ET.Element]]] = {}
+    for n in sorted(others, key=lambda n: at[id(n)]):
+        vs = by_staff.setdefault(n.findtext("staff", "1"), [])
+        v = next((v for v in vs if at[id(v[-1])] + int(v[-1].findtext("duration")) <= at[id(n)]), None)
+        if v is None:
+            vs.append([n])
+        else:
+            v.append(n)
+    for st in sorted(by_staff):
+        chains += by_staff[st]
+    if any(at[id(v[-1])] + int(v[-1].findtext("duration")) > expected for v in chains):
+        m[:] = list(saved)
+        return False
+    # the rests the reader missed before figures, six to the beat
+    rests = {}
+    for i, first in missing_rest:
+        r = ET.Element("note")
+        ET.SubElement(r, "rest")
+        ET.SubElement(r, "duration").text = str(u)
+        ET.SubElement(r, "voice").text = first.findtext("voice", "1")
+        ET.SubElement(r, "type").text = "16th"
+        tm = ET.SubElement(r, "time-modification")
+        ET.SubElement(tm, "actual-notes").text = "6"
+        ET.SubElement(tm, "normal-notes").text = "4"
+        ET.SubElement(r, "staff").text = first.findtext("staff", "1")
+        rests[id(first)] = r
+        at[id(r)] = i * beat
+    # write the bar again: what stood before a note goes before it; what follows the last, last
+    kids = list(m)
+    chord_of = {}
+    before: dict[int, list] = {}
+    pending, cur = [], None
+    for el in kids:
+        if el.tag == "note" and el.find("chord") is not None and cur is not None:
+            chord_of.setdefault(id(cur), []).append(el)
+        elif el.tag == "note" and el.find("grace") is None:
+            if el.find("rest") is not None and el.get("default-x") is None and id(el) not in member:
+                cur = None   # (a rest a repair put in: dropped, holes are filled again)
+                continue
+            before[id(el)] = pending
+            pending, cur = [], el
+        elif el.tag in ("backup", "forward"):
+            continue
+        else:
+            pending.append(el)
+    tail = pending
+    out, pos = [], 0
+    used_voices = set()
+    for k, v in enumerate(chains):
+        if k == 0:
+            voice = v[0].findtext("voice", "1")
+        else:
+            voice = next((n.findtext("voice", "1") for n in v if n.findtext("voice", "1") not in used_voices), None)
+            if voice is None:
+                voice = str(next(i for i in range(1, 99) if str(i) not in used_voices))
+        used_voices.add(voice)
+        if k:
+            out.append(_shift(-pos))
+            pos = 0
+        seq = []
+        for n in v:
+            if id(n) in rests:
+                seq.append(rests[id(n)])
+            seq.append(n)
+        for n in seq:
+            t = at[id(n)]
+            if t < pos:
+                m[:] = list(saved)
+                return False
+            if t > pos:
+                holes = _hidden_rests(pos, t, beat, u, n.findtext("staff", "1"), voice) if k else None
+                if k and holes is None:
+                    m[:] = list(saved)
+                    return False
+                out += holes if k else [_shift(t - pos)]
+            out += before.get(id(n), [])
+            for el in [n] + chord_of.get(id(n), []):
+                vv = el.find("voice")
+                if vv is not None:
+                    vv.text = voice
+                out.append(el)
+            pos = t + int(n.findtext("duration"))
+        if pos < expected:
+            holes = _hidden_rests(pos, expected, beat, u, v[-1].findtext("staff", "1"), voice)
+            if holes is None:
+                m[:] = list(saved)
+                return False
+            out += holes
+    m[:] = [el for el in out if el is not None] + tail
+    return True
+
+
+def _hidden_rests(start: int, end: int, beat: int, u: int, staff: str, voice: str) -> list[ET.Element] | None:
+    """Rests not printed that fill a voice's hole in a bar of beats of six (see
+    _sextuplet_bar): a whole beat a quarter; inside a beat, sixths of it (six to the beat).
+    None where the hole is not made of sixths."""
+    out, t = [], start
+    while t < end:
+        if t % beat == 0 and end - t >= beat:
+            out.append(_rest(beat, "quarter", 0, None, staff, voice))
+            t += beat
+            continue
+        to = min(end, (t // beat + 1) * beat)
+        if (to - t) % u:
+            return None
+        k = (to - t) // u
+        while k:
+            size, kind, dots = next(c for c in ((4, "quarter", 0), (3, "eighth", 1), (2, "eighth", 0), (1, "16th", 0)) if c[0] <= k)
+            out.append(_rest(size * u, kind, dots, (6, 4), staff, voice))
+            k -= size
+        t = to
+    return out
+
+
+def _rest(duration: int, kind: str, dots: int, tuplet, staff: str, voice: str) -> ET.Element:
+    r = ET.Element("note", {"print-object": "no"})
+    ET.SubElement(r, "rest")
+    ET.SubElement(r, "duration").text = str(duration)
+    ET.SubElement(r, "voice").text = voice
+    ET.SubElement(r, "type").text = kind
+    for _ in range(dots):
+        ET.SubElement(r, "dot")
+    if tuplet:
+        tm = ET.SubElement(r, "time-modification")
+        ET.SubElement(tm, "actual-notes").text = str(tuplet[0])
+        ET.SubElement(tm, "normal-notes").text = str(tuplet[1])
+    ET.SubElement(r, "staff").text = staff
+    return r
+
+
+def _shift(d: int) -> ET.Element | None:
+    """A <forward> (d > 0) or <backup> (d < 0) by |d|."""
+    if d == 0:
+        return None
+    el = ET.Element("forward" if d > 0 else "backup")
+    ET.SubElement(el, "duration").text = str(abs(d))
+    return el
 
 
 def _implied_triplets(m: ET.Element, expected: int, meter: tuple[int, int]):
