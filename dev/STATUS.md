@@ -293,7 +293,8 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    Candidate, not tried: Audiveris's small-heads switch is off (`ProcessingSwitches.smallHeads`,
    its CUE_BEAMS step skipped), so grace notes on scans and photos are read as ordinary notes
    (piece i's grace groups as sixteenths on every photo; "grace notes differ" 8 photo bars, 18
-   old-print bars). Needs fresh reads of every set, born-digital included, to adopt.
+   old-print bars). Needs fresh reads of every set, born-digital included, to adopt. The owner
+   chose to leave grace notes for checking by hand (dev/report.html, 12-15): ask first.
 6. The engraver's alto/tenor clef redrawn as engraved ones are (8278036).
 7. **The re-reader on old prints: stems and beams.** Of 530 doubtful old-print bars it read
    72; the rest it refused: 135 "stem not seen" (the stem mask breaks where a chord's heads

@@ -21,78 +21,66 @@
 </head>
 <body>
 <h1>musicPDF: accuracy and remaining errors</h1>
-<p class="sub">Updated 2026-12-15 (night). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
+<p class="sub">Updated 2026-12-16 (evening). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
 
 <h2>Accuracy by kind of page</h2>
 <table>
-<tr><th>Set</th><th class="n">Audiveris alone</th><th class="n">Morning 12-15</th><th class="n">Now</th><th class="meter">Now</th></tr>
-<tr><td>Real scans (2 songs)</td><td class="n">73</td><td class="n">89</td><td class="n"><b>100 / 121</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:82.6%"></div></div></td></tr>
-<tr><td>Real phone photos (same pages)</td><td class="n">53</td><td class="n">67</td><td class="n"><b>80 / 121</b> (66%)</td><td class="meter"><div class="track"><div class="fill" style="width:66.1%"></div></div></td></tr>
-<tr><td>Simulated scans, OpenScore</td><td class="n">330</td><td class="n">377</td><td class="n"><b>385 / 466</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:82.6%"></div></div></td></tr>
-<tr><td>Simulated scans, Mutopia</td><td class="n">225</td><td class="n">338</td><td class="n"><b>346 / 545</b> (63%)</td><td class="meter"><div class="track"><div class="fill" style="width:63.5%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">419</td><td class="n"><b>420 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.1%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, MuseScore set</td><td class="n"></td><td class="n">701</td><td class="n"><b>701 / 727</b> (96%)</td><td class="meter"><div class="track"><div class="fill" style="width:96.4%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, set 3</td><td class="n"></td><td class="n">957</td><td class="n"><b>957 / 970</b> (99%)</td><td class="meter"><div class="track"><div class="fill" style="width:98.7%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, Mutopia (MIDI-checked)</td><td class="n"></td><td class="n">361</td><td class="n"><b>361 / 545</b> (66%)</td><td class="meter"><div class="track"><div class="fill" style="width:66.2%"></div></div></td></tr>
+<tr><th>Set</th><th class="n">Morning 12-15</th><th class="n">12-15 night</th><th class="n">Now</th><th class="meter">Now</th></tr>
+<tr><td>Real scans (1920s songs, 7 pages)</td><td class="n">89</td><td class="n">100</td><td class="n"><b>107 / 121</b> (88%)</td><td class="meter"><div class="track"><div class="fill" style="width:88.4%"></div></div></td></tr>
+<tr><td>Real phone photos (same pages)</td><td class="n">67</td><td class="n">80</td><td class="n"><b>99 / 121</b> (82%)</td><td class="meter"><div class="track"><div class="fill" style="width:81.8%"></div></div></td></tr>
+<tr><td>iPhone photos (81 photos of 10 printed pages)</td><td class="n"></td><td class="n">2121*</td><td class="n"><b>2401 / 2681</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:89.6%"></div></div></td></tr>
+<tr><td>Old printed piano pages (19th c., 20 pages)</td><td class="n"></td><td class="n">102</td><td class="n"><b>168 / 565</b> (30%)</td><td class="meter"><div class="track"><div class="fill" style="width:29.7%"></div></div></td></tr>
+<tr><td>Simulated scans, OpenScore</td><td class="n">377</td><td class="n">385</td><td class="n"><b>388 / 466</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:83.3%"></div></div></td></tr>
+<tr><td>Simulated scans, Mutopia</td><td class="n">338</td><td class="n">346</td><td class="n"><b>386 / 545</b> (71%)</td><td class="meter"><div class="track"><div class="fill" style="width:70.8%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">420</td><td class="n"><b>420 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.1%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, MuseScore set</td><td class="n"></td><td class="n">701</td><td class="n"><b>702 / 727</b> (97%)</td><td class="meter"><div class="track"><div class="fill" style="width:96.6%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, set 3</td><td class="n"></td><td class="n">957</td><td class="n"><b>958 / 970</b> (99%)</td><td class="meter"><div class="track"><div class="fill" style="width:98.8%"></div></div></td></tr>
 </table>
-<p class="note">Mutopia is checked against MIDI, which also counts ornaments and repeats written out, so its numbers run lower than the music read wrong. Real pages: only 2 pieces, 7 pages, 121 bars, each scanned and photographed: Mister Gallagher and Mister Shean (3 pages) and 'Taint So, Honey (4 pages). The simulated and born-digital sets (many pieces) guard against changes that only suit these two.</p>
+<p class="note">* iPhone photos were first scored on the morning of 12-16. Old prints are the PRAIG Polish scans with published transcriptions (pencil-marked pages left out; one page has no kept reading). Real scans and photos: 2 pieces, 7 pages, 121 bars, each scanned and photographed. The simulated and born-digital sets (many pieces) guard against changes that only suit the real ones.</p>
 
-<h2>What the remaining wrong bars are (real pages)</h2>
+<h2>What the remaining wrong bars are</h2>
 <table>
-<tr><th>Cause</th><th class="n">Scans (21 wrong)</th><th class="meter"></th><th class="n">Photos (41 wrong)</th><th class="meter"></th></tr>
-<tr><td>Page not read at all (Audiveris crashes on Gallagher p3 photo)</td><td class="n">0</td><td class="meter"></td><td class="n">16</td><td class="meter"><div class="track"><div class="fill bad" style="width:100%"></div></div></td></tr>
-<tr><td>Notes missing</td><td class="n">5</td><td class="meter"><div class="track"><div class="fill bad" style="width:31%"></div></div></td><td class="n">8</td><td class="meter"><div class="track"><div class="fill bad" style="width:50%"></div></div></td></tr>
-<tr><td>Extra notes</td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:38%"></div></div></td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:38%"></div></div></td></tr>
-<tr><td>Several things at once</td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:25%"></div></div></td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:25%"></div></div></td></tr>
-<tr><td>Timing (right notes, wrong beats; incl. 1 triplet)</td><td class="n">3</td><td class="meter"><div class="track"><div class="fill bad" style="width:19%"></div></div></td><td class="n">3</td><td class="meter"><div class="track"><div class="fill bad" style="width:19%"></div></div></td></tr>
-<tr><td>Note a step off / accidental (scans: grace-note bars)</td><td class="n">2</td><td class="meter"><div class="track"><div class="fill bad" style="width:13%"></div></div></td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td></tr>
-<tr><td>Answer key's page split (not a reading error)</td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td></tr>
+<tr><th>Kind</th><th class="n">iPhone photos (280 wrong, 269 classed)</th><th class="meter"></th><th class="n">Old prints (397 wrong, 388 classed)</th><th class="meter"></th></tr>
+<tr><td>Bar not read (a missed barline runs two together; a curled line's ends)</td><td class="n">90</td><td class="meter"><div class="track"><div class="fill bad" style="width:58.8%"></div></div></td><td class="n">16</td><td class="meter"><div class="track"><div class="fill bad" style="width:10.5%"></div></div></td></tr>
+<tr><td>Accidental wrong (most on curled photos)</td><td class="n">64</td><td class="meter"><div class="track"><div class="fill bad" style="width:41.8%"></div></div></td><td class="n">28</td><td class="meter"><div class="track"><div class="fill bad" style="width:18.3%"></div></div></td></tr>
+<tr><td>Extra notes</td><td class="n">43</td><td class="meter"><div class="track"><div class="fill bad" style="width:28.1%"></div></div></td><td class="n">25</td><td class="meter"><div class="track"><div class="fill bad" style="width:16.3%"></div></div></td></tr>
+<tr><td>Notes missing and extra</td><td class="n">31</td><td class="meter"><div class="track"><div class="fill bad" style="width:20.3%"></div></div></td><td class="n">89</td><td class="meter"><div class="track"><div class="fill bad" style="width:58.2%"></div></div></td></tr>
+<tr><td>Notes missing</td><td class="n">19</td><td class="meter"><div class="track"><div class="fill bad" style="width:12.4%"></div></div></td><td class="n">153</td><td class="meter"><div class="track"><div class="fill bad" style="width:100.0%"></div></div></td></tr>
+<tr><td>Rhythm</td><td class="n">11</td><td class="meter"><div class="track"><div class="fill bad" style="width:7.2%"></div></div></td><td class="n">32</td><td class="meter"><div class="track"><div class="fill bad" style="width:20.9%"></div></div></td></tr>
+<tr><td>Grace notes (left for checking by hand)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill bad" style="width:4.6%"></div></div></td><td class="n">24</td><td class="meter"><div class="track"><div class="fill bad" style="width:15.7%"></div></div></td></tr>
+<tr><td>A step or octave off</td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:2.6%"></div></div></td><td class="n">21</td><td class="meter"><div class="track"><div class="fill bad" style="width:13.7%"></div></div></td></tr>
 </table>
-<p class="note">Bars counted from <code>dev/eval/causes.py</code> on the latest results (photos: 2 bars unclassified). Bar lengths are relative to the largest cause in each table.</p>
+<p class="note">From <code>xkinds2.py</code> on the latest rescored readings. Real scans (14 wrong): extra notes 5, missing 4, accidental 2, rhythm 2, not read 1. Real phone photos (22): extra notes 9, rhythm 6, missing 3, accidental 2, grace 1, not read 1.</p>
 
-<h2>Why the re-reader still gives up (unsure bars it cannot rebuild)</h2>
+<h2>Why the re-reader still gives up (old prints, 530 doubtful bars)</h2>
 <table>
-<tr><th>Reason</th><th class="n">Scans</th><th class="n">Photos</th></tr>
-<tr><td>Two voices on one staff: timing does not fit</td><td class="n">7</td><td class="n">6</td></tr>
-<tr><td>Timing does not fit (other)</td><td class="n">4</td><td class="n">3</td></tr>
-<tr><td>Stem not seen</td><td class="n">2</td><td class="n">2</td></tr>
-<tr><td>Grace (small) notes, by design</td><td class="n">1</td><td class="n">3</td></tr>
-<tr><td>Heads of two kinds on one stem, not beamed</td><td class="n">1</td><td class="n">0</td></tr>
+<tr><th>Reason</th><th class="n">Bars</th><th class="meter"></th></tr>
+<tr><td>Does not add up (timing): old-style quarter rests unseen, cross-staff beams (15)</td><td class="n">124</td><td class="meter"><div class="track"><div class="fill bad" style="width:100.0%"></div></div></td></tr>
+<tr><td>Stem not seen (the detector's stem mask too faint)</td><td class="n">96</td><td class="meter"><div class="track"><div class="fill bad" style="width:77.4%"></div></div></td></tr>
+<tr><td>Grace (small) notes, by design</td><td class="n">41</td><td class="meter"><div class="track"><div class="fill bad" style="width:33.1%"></div></div></td></tr>
+<tr><td>Clef change inside the bar</td><td class="n">28</td><td class="meter"><div class="track"><div class="fill bad" style="width:22.6%"></div></div></td></tr>
 </table>
-<p class="note">Where it gives up, Audiveris's version of the bar stays (flagged red if unsure).</p>
-
-<h2>Born-digital Mutopia (MIDI-checked): 184 wrong of 545</h2>
-<p class="note">Untouched by the 12-15 work (the detector and re-reader run on scans and photos only). Seven pieces hold about 170 of the wrong bars:
-arioso 4/48, Tschaikowsky op. 37/1 64/103, Rimsky-Korsakov op. 11/1 67/94, pilm 7/23, minuit chrétiens 17/32, Ries Wiegenlied 28/42, Chopin op. 28/22 29/42.</p>
-<table>
-<tr><th>Kind (rough: our notes against the MIDI, bar by bar)</th><th class="n">Bars</th><th class="meter"></th></tr>
-<tr><td>Several things at once</td><td class="n">~68</td><td class="meter"><div class="track"><div class="fill bad" style="width:100%"></div></div></td></tr>
-<tr><td>Extra notes (incl. 26 in arioso: its PDF's page 3 is a separate cello part the MIDI does not play, a test-set artifact)</td><td class="n">~48</td><td class="meter"><div class="track"><div class="fill bad" style="width:71%"></div></div></td></tr>
-<tr><td>Right notes, wrong beats (triplets, rhythm)</td><td class="n">~33</td><td class="meter"><div class="track"><div class="fill bad" style="width:49%"></div></div></td></tr>
-<tr><td>Notes missing</td><td class="n">~15</td><td class="meter"><div class="track"><div class="fill bad" style="width:22%"></div></div></td></tr>
-<tr><td>Octave or a step off</td><td class="n">~4</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td></tr>
-</table>
+<p class="note">It reads 146 of the 530 (72 before the 12-16 stem and beam changes). Where it gives up, the reader's version of the bar stays (flagged red if unsure).</p>
 
 <h2>Remaining issues, biggest first</h2>
 <ol>
-<li><b>Release our Audiveris copy</b> (brace crash + instrument grouping fixes): reads the Gallagher p3 photo that is lost entirely now (16 bars).</li>
-<li><b>Two voices on one staff</b> in the re-reader's timing: the top reason it gives up.</li>
-<li><b>Extra notes</b>: Audiveris notes the detector does not see. The mirror of the missing-notes fix: drop or flag them where the detector is sure there is no head.</li>
-<li><b>Notes missing outside chords</b>: the detector sees them, but they need a beat and a length (re-reader timing, item 2).</li>
-<li><b>Born-digital Mutopia</b>: score arioso on its 2 score pages only (26 bars are its cello part, not in the MIDI), then Tschaikowsky's wrong beats; later run the re-reader on born-digital pages with the PDF's exact symbols.</li>
-<li><b>Grace notes</b>: left for review by hand (owner's call); triplets read since 12-15.</li>
+<li><b>Old prints: notes the reader loses</b> (153 bars missing notes), where the re-reader cannot rebuild the bar (above).</li>
+<li><b>Photos: missed barlines</b> (12 pairs of bars run together): split a bar where the detector's barline mask shows one and the reading fills two.</li>
+<li><b>Photos: accidentals</b> (64 bars), most on curled pages.</li>
+<li><b>Born-digital Mutopia</b> (MIDI-checked, 184 wrong of 545 on 12-15): arioso's cello page, Tschaikowsky's wrong beats.</li>
+<li><b>Grace notes</b>: left for review by hand (owner's call).</li>
 </ol>
 
-<h2>Changes on 12-15, in order</h2>
+<h2>Changes on 12-16, in order</h2>
 <table>
 <tr><th>Change</th><th>Effect</th></tr>
-<tr><td>Re-read unsure bars from the detector; triplets; made-up staccatos mark doubt</td><td>scans 89 → 93, photos 67 → 74</td></tr>
-<tr><td>Accidentals land on the note under the printed head; unread accidentals mark doubt</td><td>photos → 75, OpenScore sim. 382 → 384</td></tr>
-<tr><td>Staff measured where each note stands; ledger lines counted</td><td>scans → 95, photos → 77</td></tr>
-<tr><td>Notes a step off move to the detector's head</td><td>photos → 78</td></tr>
-<tr><td>Dropped chord notes put back from the detector</td><td>scans → 99, photos → 79, sims +1 and +2</td></tr>
-<tr><td>A second voice's rest beside the other voice's notes (timing)</td><td>scans → 100 (Gallagher bar 9), photos → 80; others unchanged</td></tr>
+<tr><td>Photos: a line whose clef the detector missed takes the line before's clef and key (9ece3ee)</td><td>iPhone 2121 → 2268; old prints 125 → 129</td></tr>
+<tr><td>A page with no time signature: the bar length the detector's bars fill (4f56ae9)</td><td>old prints +4</td></tr>
+<tr><td>Reader release mp9: a page it fails on is left out, not the whole book (6e06190)</td><td>Fauré 0 → 28 of 48</td></tr>
+<tr><td>Photos and faint prints: curled staves followed, angled ones evened, faint strokes kept (0ad82d2)</td><td>iPhone fresh 2268 → 2303 (angled 72% → 83%); old prints fresh 63 → 125</td></tr>
+<tr><td>Re-reader: stems joined, beams counted past the stem's end, a chord's dots once; crash fixed (67ab058)</td><td>old prints 129 → 168; simulated scans +1, +2</td></tr>
+<tr><td>Multi-bar rests on photos, from the detector's digits and H-bars (67ab058)</td><td>iPhone 2303 → 2401</td></tr>
 </table>
-<p class="note">Kept up to date with each measured change (see <code>dev/STATUS.md</code> for how each number is measured).</p>
+<p class="note">Also: the engraver's alto/tenor clef redrawn in the engraved style (8278036). Kept up to date with each measured change (see <code>dev/STATUS.md</code> for how each number is measured).</p>
 </body>
 </html>
