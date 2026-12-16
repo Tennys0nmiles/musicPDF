@@ -243,6 +243,11 @@ def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
                and any(abs(p1[0] - p2[0]) <= 1 and p1[1] == p2[1]
                        for e in cols[j] for h in e.heads for p1 in [pos(h, e)]
                        for f in cols[j + 1] for g in f.heads for p2 in [pos(g, f)])]
+    # a rest of a second voice is printed beside the other voice's notes, not under them
+    beside = [j for j in range(len(cols) - 1) if j not in seconds
+              and cols[j + 1][0].x - max(e.x for e in cols[j]) < 2 * il
+              and (all(e.rest is not None for e in cols[j]) or all(e.rest is not None for e in cols[j + 1]))]
+    seconds = sorted(seconds + beside)
     for n in range(min(len(seconds), 3) + 1):
         for join in itertools.combinations(seconds, n):
             got = _try(cols, set(join), length)
