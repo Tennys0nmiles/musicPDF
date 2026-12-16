@@ -95,6 +95,7 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
         _fix_by_heads(part, pi, clefs.get(pi, {}), book)
         _fix_times(part, times.get(pi, []))
+    stepped = _fix_steps_by_detector(score, book)
     printed, dots, shapes = _printed_notes(book, music)
     doubtful = set()
     for pi, part in enumerate(score.findall("part")):
@@ -1212,6 +1213,73 @@ def _fix_by_heads(part: ET.Element, pi: int, printed_clefs: dict[int, list], boo
 
 
 STACCATO = 0xE4A2
+
+
+def _fix_steps_by_detector(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """Notes the reader put a step off: where the detector's head on the same spot, placed by
+    the staff lines where it stands (a photo's staves bend) and the ledger lines counted beside
+    it, is one step from the reader's. The note (the k-th of its line or space in the bar, as
+    the k-th such head left to right) and the reader's head move. Pages the detector read only.
+    Returns the (part, measure) changed."""
+    found_all = getattr(book, "_found", None)
+    if not found_all:
+        return set()
+    import rebar
+    parts = score.findall("part")
+    moves: dict[tuple, list] = {}   # (part, staff, measure, position) -> [(x, step, head)]
+    for system in book.systems:
+        found = found_all.get(system.sheet - 1)
+        if found is None:
+            continue
+        il = system.interline
+        dheads = [g for g in found.signs if HEADS[0] <= g[4] <= HEADS[1] and g[5] >= SURE]
+        for hd in book.heads:
+            if hd.sheet != system.sheet or (hd.part, hd.staff) not in system.staff_parts:
+                continue
+            k = system.staff_parts.index((hd.part, hd.staff))
+            top, bottom = system.staves[k]
+            xc, yc = hd.box[0] + hd.box[2] / 2, hd.box[1] + hd.box[3] / 2
+            near = [g for g in dheads if abs((g[0] + g[2]) / 2 - xc) < 0.6 * il and abs((g[1] + g[3]) / 2 - yc) < 0.75 * il]
+            if len(near) != 1:
+                continue
+            g = near[0]
+            ltop, lsp, measured = rebar._local_staff(found, (g[0] + g[2]) / 2, top, bottom, il)
+            if not measured:
+                continue
+            pos = round(((g[1] + g[3]) / 2 - ltop) / (lsp / 2)) - 4
+            if abs(pos) >= 6:
+                lp = rebar._ledger_pos(found, g, ltop, lsp, il, pos > 0)
+                if lp is None or abs(lp - pos) > 1:
+                    continue
+                pos = lp
+            moves.setdefault((hd.part, hd.staff, hd.measure, hd.pitch), []).append((xc, pos - hd.pitch, hd))
+    changed = set()
+    for (pi, staff, mi, pitch), hs in moves.items():
+        if pi >= len(parts) or not any(d for _, d, _ in hs):
+            continue
+        ms = parts[pi].findall("measure")
+        if mi >= len(ms):
+            continue
+        clefs, fifths, _ = rebar._clefs_keys(parts[pi], mi)
+        clef = clefs.get(staff)
+        middle = _middle(clef) if clef else None
+        if middle is None:
+            continue
+        want = middle - pitch
+        notes = [n for n in ms[mi].iter("note") if n.find("pitch") is not None and n.find("grace") is None
+                 and int(n.findtext("staff") or 1) == staff
+                 and int(n.findtext("pitch/octave")) * 7 + STEPS.index(n.findtext("pitch/step")) == want]
+        if len(notes) != len(hs):
+            continue
+        for n, (_, d, hd) in zip(notes, sorted(hs, key=lambda h: h[0])):
+            if abs(d) != 1:
+                continue
+            new = want - d
+            n.find("pitch/step").text, n.find("pitch/octave").text = STEPS[new % 7], str(new // 7)
+            _set_alter(n, _key_alter(fifths or 0, STEPS[new % 7]), False)   # (its accidental: see _fix_accidentals)
+            hd.pitch += d
+            changed.add((pi, mi))
+    return changed
 
 
 def unread_accidentals(score: ET.Element, book: Book) -> set[tuple[int, int]]:
