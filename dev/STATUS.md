@@ -295,6 +295,29 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    (piece i's grace groups as sixteenths on every photo; "grace notes differ" 8 photo bars, 18
    old-print bars). Needs fresh reads of every set, born-digital included, to adopt.
 6. The engraver's alto/tenor clef redrawn as engraved ones are (8278036).
+7. **The re-reader on old prints: stems and beams.** Of 530 doubtful old-print bars it read
+   72; the rest it refused: 135 "stem not seen" (the stem mask breaks where a chord's heads
+   sit on the stem, and every piece fell under the 1.5-space minimum), 157 "does not add up".
+   The second was mostly beams: inside a beam group a stem's mask stops at the first beam, so
+   counting beams inward from the stem's end missed the second (16ths read as 8ths). Now
+   (`rebar.py`): pieces of a stem in one column joined across head-sized gaps (`_joined`);
+   a stem may stop a space short of its head's middle (`REACH`); beams counted from a space
+   past the stem's end (`BEAM_PAST`); a chord's dots, one per head in one column, count once
+   (they were a double dot, rescued only by `_drop_a_dot`). Bars read 72 -> 146; old prints
+   129 -> 168/565 (Mutopia scans 384 -> 386, OpenScore scans 387 -> 388, all others the same).
+   What it still refuses: stems the mask barely has (~110 heads), grace notes (41 bars),
+   clef changes (28), and timing (124: old-style quarter rests missed, cross-staff beams 15,
+   one-note fixes unique in only 19).
+8. **A crash lost a whole page**: a bar re-read under an 8va line with a rest in it
+   (`_octave_lines` read a rest's notes). Fixed; and a fault inside the re-reader now skips
+   the re-reading instead of the score (CI runs with `MUSICPDF_STRICT=1`, which re-raises).
+9. **Multi-bar rests on photos** (parts: an H-bar with "2" or "4" above, read as one bar or,
+   at a line's end, as none): the count now also comes from the detector's digits, and a
+   count past a line's last bar over an H-bar (`_h_bar`: a band of ink on the middle line,
+   the detector seldom names one) adds its bars after that line. iPhone photos 2303 ->
+   2401/2681 (31 pages gain, none lose; pieces j, r, p, q, l, k).
+   Candidate, not done: a barline the reader missed (bars run together: 12 photo pairs, 1 on
+   old prints); the detector's barline mask could split the bar where the reading fills two.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

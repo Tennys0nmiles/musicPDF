@@ -87,6 +87,28 @@ def _components(mask: np.ndarray, cell: float, box: tuple) -> list[tuple[float, 
     return out
 
 
+JOIN_STEMS = os.environ.get("MUSICPDF_JOIN_STEMS", "1") != "0"
+# how far a stem may stop short of its head's middle: the head itself breaks the stem's mask
+# (half a space) and a faint print leaves a little more (0.6: old prints' stems 0.7-0.8 short)
+REACH = float(os.environ.get("MUSICPDF_STEM_REACH", "1.0"))
+BEAM_PAST = float(os.environ.get("MUSICPDF_BEAM_PAST", "1.0"))
+
+
+def _joined(pieces: list, il: float) -> list:
+    """Pieces of one stroke in a column joined: a stem the mask breaks where a chord's heads or
+    a faint print interrupt it (old prints: 135 of 228 refused bars had a stem in pieces)."""
+    out = []
+    for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
+        for i, (ox, otop, obottom) in enumerate(out):
+            if abs(ox - x) <= 0.3 * il and top - obottom <= 1.2 * il and bottom > obottom:
+                w0, w1 = obottom - otop, bottom - top
+                out[i] = ((ox * w0 + x * w1) / max(w0 + w1, 1e-9), otop, bottom)
+                break
+        else:
+            out.append((x, top, bottom))
+    return out
+
+
 def _beams_at(found, x: float, y_from: float, y_to: float, il: float) -> tuple[int, frozenset]:
     """How many beams cross a stem's free end (separate runs of beam down a column beside
     it), and which beam strokes those are (the notes a beam joins share one)."""
@@ -138,14 +160,14 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
     first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and mine(g, 2)], default=st.right)
     if any(g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first for g in glyphs):
         return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
-    stems = [s for s in _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
-             if s[2] - s[1] > 1.5 * il]
+    stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
+    stems = [s for s in (_joined(stems, il) if JOIN_STEMS else stems) if s[2] - s[1] > 1.5 * il]
     # each head on the stem nearest it that runs past it, at its left or right edge
     on: dict[int, list] = {}
     for h in heads:
         yc = (h[1] + h[3]) / 2
         near = [(min(abs(s[0] - h[0]), abs(s[0] - h[2])), i) for i, s in enumerate(stems)
-                if min(abs(s[0] - h[0]), abs(s[0] - h[2])) < 0.4 * il and s[1] - 0.6 * il <= yc <= s[2] + 0.6 * il]
+                if min(abs(s[0] - h[0]), abs(s[0] - h[2])) < 0.4 * il and s[1] - REACH * il <= yc <= s[2] + REACH * il]
         if h[4] == WHOLE:
             continue
         if not near:
@@ -161,7 +183,9 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         inward = free + (3.5 * il if up else -3.5 * il)
         flags = [FLAGS[g[4]] for g in glyphs if g[4] in FLAGS and g[0] - 0.6 * il <= x <= g[2] + 0.6 * il
                  and min(abs(g[1] - free), abs(g[3] - free)) < 2.5 * il]
-        beams, ids = _beams_at(found, x, free, inward, il)
+        # (counted from a little past the stem's end: a beam group's inner stems stop at the
+        # first beam in the mask, so the beams beyond it were missed: 16ths read as 8ths)
+        beams, ids = _beams_at(found, x, free - BEAM_PAST * il if up else free + BEAM_PAST * il, inward, il)
         levels = max(max(flags, default=0), beams)
         if mixed:
             if not levels:
@@ -194,6 +218,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                      and any(abs(y - (d[1] + d[3]) / 2) <= 0.75 * il for y in ys))   # (a head on a line: its dot in a space)
         n, last = 0, right
         for dx in row:     # dots one after another, each close to the one before
+            if n and dx - last < 0.3 * il:
+                continue   # a chord's dots stand in one column, one by each note: one dot
             if dx - last <= 1.2 * il:
                 n, last = n + 1, dx
         e.dots = min(n, 2)
@@ -826,7 +852,7 @@ def _octave_lines(read: list, part: ET.Element, mi: int, div: int):
                 for t, staff, k in changes:
                     if staff == staff_no and t <= e.onset:
                         n = k
-                if n and e.notes:
+                if n and getattr(e, "notes", None):   # (a rest has none)
                     e.notes = [(step, alter, octave + n, printed) for step, alter, octave, printed in e.notes]
 
 

@@ -1,6 +1,6 @@
 """Check the bar re-reader (rebar.py) on a page whose notes are known: engrave a short piano
 piece (chords, a dotted half and its quarter, beamed eighths, two voices on a staff, a whole
-note under moving notes, a rest, an accidental carried through a bar), draw the page as a
+note under moving notes, a rest, an accidental carried through a bar, a dotted chord), draw the page as a
 picture, find its staves and bars (reader/staves.py), run the detector, and read every bar
 again from what it sees. Each bar must read back as written, and once written into the score
 (rebar._write) the score must still engrave.
@@ -37,7 +37,7 @@ BARS = [
      2: [[("r", 1, 0, None), (["G2"], 1, 0, "up"), (["G2", "D3"], 2, 0, "up")]]},
     {1: [[(["D5"], 4, 0, None)],
          [(["B4"], 1, 0, "down"), (["A4"], 1, 0, "down"), (["G4"], 1, 0, "down"), (["F#4"], 1, 0, "down")]],
-     2: [[(["G2"], 1.5, 1, "up"), (["A2"], .5, 0, "up"), (["B2"], 2, 0, "up")]]},
+     2: [[(["G2", "B2"], 1.5, 1, "up"), (["A2"], .5, 0, "up"), (["B2"], 2, 0, "up")]]},   # (a dotted chord: a dot by each head)
     {1: [[(["C5"], .5, 0, "down", 1), (["D5"], .5, 0, "down", 1), (["E5"], .5, 0, "down", 1),
           (["F#5"], 1, 0, "down"), (["G5"], 2, 0, "down")]],
      2: [[(["C3"], 4, 0, None)]]},
@@ -143,6 +143,9 @@ def main():
     root = ET.fromstring(xml)
     part = root.find("part")
     checks = {f"the page's bars found ({len(cols)} of {len(BARS)})": len(cols) == len(BARS)}
+    joined = sorted((round(x), t, b) for x, t, b in rebar._joined([(100.0, 10.0, 30.0), (100.5, 40.0, 70.0), (130.0, 10.0, 70.0)], 20.0))
+    checks[f"a stem the mask breaks at a head joined, the stem beside it kept apart ({joined})"] = \
+        joined == [(100, 10.0, 70.0), (130, 10.0, 70.0)]
     out = copy.deepcopy(root)
     for st in system.stacks[:len(BARS)]:
         m = part.findall("measure")[st.measure]

@@ -11,7 +11,7 @@
   unsure of (colored red, reported back)
 """
 import copy
-import os, difflib, itertools, re, unicodedata, zipfile
+import os, sys, difflib, itertools, re, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
@@ -109,7 +109,12 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up
         if mode == "all":   # (every bar it can read)
             doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
-        reread, agreed = rebar.solve(score, book, doubt, made_up)
+        try:
+            reread, agreed = rebar.solve(score, book, doubt, made_up)
+        except Exception as e:   # (a fault in re-reading costs the re-reading, not the score)
+            if os.environ.get("MUSICPDF_STRICT") == "1":
+                raise
+            print(f"musicPDF: re-reading doubtful bars stopped: {e!r}", file=sys.stderr)
     _shared_ties(score)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used) | guessed_rhythm
@@ -151,23 +156,30 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
 
 
 def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
-    """A born-digital page's bars of rest printed as one (an H-bar, its count above the
-    staff), which the reader takes for a single bar: written out as that many bars, as
+    """Bars of rest printed as one (an H-bar, its count above the staff), which the reader
+    takes for a single bar: written out as that many bars, as
     MusicXML has them (a part waiting out 4 bars played 1). The count is the PDF's own
     digits standing above a staff in a bar with no notes (a time signature's digits stand
     on the staff); or left of every head of a bar the reader ran together with the rest's
     (the bars of rest then go before it). The page's bar columns after are renumbered with
     them, so the review still finds them. Done last: every repair before goes by the
-    reader's bar numbers. Returns (first bar after which the bars counted shift, by how
-    many), by the bar numbers before."""
+    reader's bar numbers. On a scan or photo the count is the detector's digits. Returns
+    (first bar after which the bars counted shift, by how many), by the bar numbers before."""
     music = getattr(book.text, "music", None) if getattr(book, "text", None) else None
+    music = music or {}
+    # a scan or photo: the detector's signs (photos of parts: 2-4 bars of rest printed as one)
+    detected = getattr(book, "_found", {}) if os.environ.get("MUSICPDF_DETECTED_MULTI_RESTS", "1") != "0" else {}
     parts = score.findall("part")
-    if not music or not parts:
+    if not (music or detected) or not parts:
         return []
     found: dict[int, tuple[int, bool]] = {}   # bar -> (count, before the bar's notes)
     for system in book.systems:
         il = system.interline
-        glyphs = music.get(system.sheet - 1, [])
+        glyphs = music.get(system.sheet - 1)
+        pictured = glyphs is None
+        if pictured:
+            f = detected.get(system.sheet - 1)
+            glyphs = [g for g in f.signs if g[5] >= signs.SURE] if f is not None else []
         digits = sorted((g for g in glyphs if 0xE080 <= g[4] <= 0xE089), key=lambda g: g[0])
         for k, (top, bottom) in enumerate(system.staves):
             above = [g for g in digits if top - 4 * il < (g[1] + g[3]) / 2 < top - 0.3 * il]
@@ -181,7 +193,15 @@ def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
                 n = int("".join(str(g[4] - 0xE080) for g in grp))
                 cx = (grp[0][0] + grp[-1][2]) / 2
                 st = next((st for st in system.stacks if st.left <= cx < st.right), None)
-                if st is None or not 2 <= n <= 999:
+                if not 2 <= n <= 999:
+                    continue
+                if st is None and pictured and system.stacks and cx > system.stacks[-1].right:
+                    # a line's last bar an H-bar the reader made no bar of (a photo of a
+                    # part): the bars of rest go after the line's last bar
+                    if _h_bar(book, system, top, bottom, cx):
+                        found[system.stacks[-1].measure] = (n, "after")
+                    continue
+                if st is None:
                     continue
                 notes = any(st.measure < len(part.findall("measure")) and any(
                     x.find("rest") is None for x in part.findall("measure")[st.measure].findall("note"))
@@ -197,11 +217,14 @@ def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
     state_of = {}
     for m in sorted(found, reverse=True):
         n, before = found[m]
+        after = before == "after"
+        if after:
+            before = False
         for part in parts:
             ms = part.findall("measure")
             if m >= len(ms):
                 continue
-            shift = n if before else n - 1
+            shift = n if before or after else n - 1
             for later in ms[m if before else m + 1:]:
                 if (later.get("number") or "").isdigit():
                     later.set("number", str(int(later.get("number")) + shift))
@@ -218,6 +241,13 @@ def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
                     if num and num.isdigit():
                         r.set("number", str(int(num) - n + k))
                     part.insert(at + k, r)
+            elif after:
+                num = ms[m].get("number")
+                for k in range(n):
+                    r = _rest_bar(part, m)
+                    if num and num.isdigit():
+                        r.set("number", str(int(num) + 1 + k))
+                    part.insert(at + 1 + k, r)
             else:
                 for k in range(1, n):
                     c = copy.deepcopy(ms[m])
@@ -227,13 +257,34 @@ def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
                     if (ms[m].get("number") or "").isdigit():
                         c.set("number", str(int(ms[m].get("number")) + k))
                     part.insert(at + k, c)
-        shift = n if before else n - 1
+        shift = n if before or after else n - 1
         for system in book.systems:
             for st in system.stacks:
                 if st.measure > m or (before and st.measure == m):
                     st.measure += shift
         out.append((m - 1 if before else m, shift))
     return sorted(out)
+
+
+def _h_bar(book: Book, system, top: float, bottom: float, cx: float) -> bool:
+    """An H-bar (bars of rest printed as one) under a count at cx: a band of ink on the
+    staff's middle line about a space tall, at least two spaces wide, nothing above or
+    below it in the staff (the detector seldom names one: few prints it learned from had
+    them)."""
+    if not 0 < system.sheet <= len(book.pages):
+        return False
+    page = book.pages[system.sheet - 1]
+    il = (bottom - top) / 4
+    mid = (top + bottom) / 2
+    x0, x1 = int(cx - 1.0 * il), int(cx + 1.0 * il)
+    def ink(y0, y1):
+        y0, y1 = max(int(y0), 0), min(int(y1), page.shape[0])
+        if y1 <= y0 or x1 <= x0 or x0 < 0 or x1 > page.shape[1]:
+            return 0.0
+        return float((page[y0:y1, x0:x1] < 128).mean())
+    band = ink(mid - 0.3 * il, mid + 0.3 * il)
+    clear = max(ink(top + 0.25 * il, top + 0.75 * il), ink(bottom - 0.75 * il, bottom - 0.25 * il))
+    return band > 0.8 and clear < 0.25
 
 
 def _rest_bar(part: ET.Element, m: int) -> ET.Element:

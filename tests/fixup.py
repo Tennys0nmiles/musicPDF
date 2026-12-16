@@ -219,6 +219,27 @@ got += [len(ms), ms[0].find("attributes") is not None, ms[-1].find("note/pitch")
 checks[f"a bar of rest counted 4 above the staff made 4 bars, before the notes if run into them ({got})"] = \
     got == [5, ["1", "2", "3", "4", "5"], [0, 4], 5, True, True, [4]]
 
+def photo_rest_book(h_bar):
+    """A photo (the detector's signs): a count of 4 above the staff past the line's last bar
+    the reader made, over an H-bar in the picture or over nothing."""
+    import numpy as np
+    page = np.full((300, 1000), 255, np.uint8)
+    for y in (100, 120, 140, 160, 180):
+        page[y - 1:y + 1, :] = 0
+    if h_bar:
+        page[133:148, 830:900] = 0
+    return NS(text=None, pages=[page], _found={0: NS(signs=[(850.0, 60.0, 880.0, 90.0, 0xE084, 0.9)])},
+              systems=[NS(sheet=1, interline=20.0, staves=[(100.0, 180.0)],
+                          stacks=[NS(measure=i, left=l, right=r) for i, (l, r) in enumerate([(0, 400), (400, 800)])])])
+got = []
+for h in (True, False):
+    sc, bk = rest_score(), photo_rest_book(h)
+    fixup._multi_rests(sc, bk)
+    ms = sc.findall(".//measure")
+    got.append((len(ms), [m.get("number") for m in ms][-1], ms[-1].find("note/rest") is not None))
+checks[f"a photo's line ending in an H-bar the reader skipped: its count of rest bars added after the line ({got})"] = \
+    got == [(6, "6", True), (2, "2", False)]
+
 def keyed_lines(line_keys, bars_per_line=2):
     """A part of len(line_keys) lines; each line's first bar states its key as read and
     holds F4 and G4 (spelled under that key) and an F4 with its own natural."""

@@ -7,6 +7,10 @@ on:
     branches: [own-engines]
   workflow_dispatch:
 
+# a fault in a repair step stops the test (the app itself carries on without that step)
+env:
+  MUSICPDF_STRICT: "1"
+
 jobs:
   windows:
     runs-on: windows-latest
