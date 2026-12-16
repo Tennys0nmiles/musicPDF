@@ -159,11 +159,21 @@ def straighten(page: np.ndarray, photo: bool = False) -> np.ndarray:
                     samples = followed
                     deg = 3 if len(samples) >= 12 else deg
         x, top, bottom = np.asarray(samples).T
+        order = np.argsort(x)
+        x, top, bottom = x[order], top[order], bottom[order]
         fits = []
         for y in (top, bottom):
             c = np.polyfit(x, y, deg)
             keep = np.abs(np.polyval(c, x) - y) < (np.median(bottom - top) / 8)
-            fits.append(np.polyfit(x[keep], y[keep], deg) if keep.sum() > deg + 1 else c)
+            fit = np.polyfit(x[keep], y[keep], deg) if keep.sum() > deg + 1 else c
+            if photo and len(x) >= 12 and KINKS:
+                # A page creased or curled hard at its foot bends a staff in kinks no smooth
+                # curve follows (a quarter space off and more): followed piece by piece there.
+                smooth = ndimage.median_filter(y, size=5, mode="nearest")
+                if np.abs(np.polyval(fit, x) - smooth).max() > np.median(bottom - top) / 16:
+                    ok = np.abs(y - smooth) < np.median(bottom - top) / 8
+                    fit = (x[ok], ndimage.uniform_filter1d(y[ok], 3, mode="nearest"))
+            fits.append(fit)
         staves.append((x.min(), x.max(), fits[0], fits[1], float(np.median(top)), float(np.median(bottom - top))))
     # Two pieces of one staff not joined up (or not a staff at all): keep the longer.
     kept = []
@@ -178,7 +188,7 @@ def straighten(page: np.ndarray, photo: bool = False) -> np.ndarray:
     src = np.empty((len(target), w))
     for i, (left, right, ftop, fbottom, _, _) in enumerate(staves):
         xc = np.clip(cols, left, right)  # (past a staff's ends, as at its ends)
-        src[2 * i], src[2 * i + 1] = np.polyval(ftop, xc), np.polyval(fbottom, xc)
+        src[2 * i], src[2 * i + 1] = _along(ftop, xc), _along(fbottom, xc)
     if np.any(np.diff(src, axis=0) <= 0):
         return page
     rows = np.arange(h, dtype=np.float64)
@@ -248,6 +258,19 @@ def _even_staves(page: np.ndarray, run: int) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+KINKS = os.environ.get("MUSICPDF_KINKS", "1") != "0"
+FOLLOW_MISSES = int(os.environ.get("MUSICPDF_FOLLOW_MISSES", "5"))
+FOLLOW_FILLED = int(os.environ.get("MUSICPDF_FOLLOW_FILLED", "1"))
+FOLLOW_SCALE = os.environ.get("MUSICPDF_FOLLOW_SCALE", "1") != "0"
+
+
+def _along(fit, x: np.ndarray) -> np.ndarray:
+    """A staff line's height along the page: a polynomial, or points followed piece by piece."""
+    if isinstance(fit, tuple):
+        return np.interp(x, fit[0], fit[1])
+    return np.polyval(fit, x)
+
+
 def _follow(ink: np.ndarray, samples: list, run: int) -> list:
     """A staff's samples carried on to its ends. They are taken where its lines run level
     across a band some 40 pixels wide; where a page curls (most near its edges), the lines
@@ -264,31 +287,38 @@ def _follow(ink: np.ndarray, samples: list, run: int) -> list:
         tail = seq[-4:]
         x, top, _ = seq[-1]
         slope = float(np.polyfit([p[0] for p in tail], [p[1] for p in tail], 1)[0]) if len(tail) >= 2 else 0.0
-        found, misses = [], 0
-        while misses <= 2:
+        found, misses, g = [], 0, gap
+        while misses <= FOLLOW_MISSES:
             x2 = x + way * step
             guess = top + slope * (x2 - x)
-            lo, hi = int(guess - gap - reach), int(guess + 5 * gap + reach) + 2
+            lo, hi = int(guess - 1.3 * gap - reach), int(guess + 5.3 * gap + reach) + 2
             if x2 - half < 0 or x2 + half >= w or lo < 0 or hi >= h:
                 break
             prof = ink[lo:hi, int(x2 - half):int(x2 + half) + 1].mean(axis=1)
-            best, at = 0.0, None
-            for d in range(-reach, reach + 1):
-                ys = [int(round(guess + d + k * gap)) - lo for k in range(5)]
-                mids = [int(round(guess + d + (k + 0.5) * gap)) - lo for k in range(4)]
-                on = [prof[y - 1:y + 2].max() for y in ys]
-                if min(on) < 0.6 or max(prof[m] for m in mids) > 0.4:
+            best, at, size = 0.0, None, g
+            # (where a page curls away its staff is seen foreshortened, its lines closer: the
+            # gap between them is followed too, as the slope is)
+            for gs in ((g * f for f in (0.94, 0.97, 1.0, 1.03, 1.06)) if FOLLOW_SCALE else (g,)):
+                if not 0.75 * gap <= gs <= 1.25 * gap:
                     continue
-                if sum(on) > best:
-                    best, at = sum(on), guess + d
+                for d in range(-reach, reach + 1):
+                    ys = [int(round(guess + d + k * gs)) - lo for k in range(5)]
+                    mids = [int(round(guess + d + (k + 0.5) * gs)) - lo for k in range(4)]
+                    on = [prof[y - 1:y + 2].max() for y in ys]
+                    if min(on) < 0.6 or sorted(prof[m] for m in mids)[-1 - FOLLOW_FILLED] > 0.4:
+                        continue
+                    score = sum(on) - 0.01 * abs(gs - g)
+                    if score > best:
+                        best, at, size = score, guess + d, gs
             if at is None:
                 misses += 1
                 x, top = x2, guess
                 continue
             misses = 0
             slope = 0.6 * slope + 0.4 * (at - top) / (x2 - x)
+            g = 0.6 * g + 0.4 * size
             x, top = x2, at
-            found.append((x2, at, at + 4 * gap))
+            found.append((x2, at, at + 4 * size))
         pts = sorted(pts + found)
     return pts
 

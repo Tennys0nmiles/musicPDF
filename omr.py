@@ -183,7 +183,14 @@ def _pale_strokes(gray: np.ndarray, black: np.ndarray) -> np.ndarray:
     # Staff lines are mended only where the cut broke them (their faint ridges elsewhere are
     # not lines); stems on every picture: at 180 dpi an old print's stems are a pixel of
     # gray, and without them a well-printed page read 1 bar in 50 instead of 28.
-    broken = os.environ.get("MUSICPDF_STROKES_GATE", "1") == "0" or _whole_lines(gray, black) < 0.75
+    share, region = _whole_lines(gray, black, regions=True)
+    if os.environ.get("MUSICPDF_STROKES_GATE", "1") == "0" or share < 0.75:
+        region = np.ones_like(black)
+    elif os.environ.get("MUSICPDF_LOCAL_LINES", "1") == "0":
+        region = np.zeros_like(black)
+    # (else only the staves whose lines the cut broke: a photo's far end out of focus, its
+    # staff lines a soft gray, lost its line, while the rest of the page is sharp)
+    broken = bool(region.any())
     g = gray.astype(np.int16)
     side = 2 * max(int(space / 4), 2) + 1
     out = black.copy()
@@ -203,23 +210,31 @@ def _pale_strokes(gray: np.ndarray, black: np.ndarray) -> np.ndarray:
                  & (g <= ndimage.minimum_filter(g, size=mid) + 20))
         stroke = ndimage.binary_opening(ridge, structure=np.ones(run, bool))
         beside = ndimage.binary_dilation(black, structure=np.ones(mid, bool))
-        out |= stroke & ~beside
+        out |= stroke & ~beside & (region if across[0] != 1 else True)
     return out
 
 
-def _whole_lines(gray: np.ndarray, black: np.ndarray) -> float:
+def _whole_lines(gray: np.ndarray, black: np.ndarray, regions: bool = False):
     """The share of the page's staff lines the cut kept whole (nine tenths of their length
     black). Old prints: on the pages read well 84-100%, on those that lost their systems
-    6-51%."""
+    6-51%. With regions: also where the staves stand whose lines it broke (two or more of
+    their five), a space around each."""
     from clean import find_staves
     staves = find_staves(np.where(gray < PALE_LINE, 0, 255).astype(np.uint8), gray.shape[1] // 60)
     whole = []
+    region = np.zeros(gray.shape, bool) if regions else None
     for top, bottom, left, right in staves:
+        mine = []
         for k in range(5):
             y = int(round(top + k * (bottom - top) / 4))
             rows = black[max(y - 2, 0):y + 3, int(left):int(right)]
-            whole.append(rows.any(axis=0).mean() >= 0.9)
-    return float(np.mean(whole)) if whole else 1.0
+            mine.append(rows.any(axis=0).mean() >= 0.9)
+        whole += mine
+        if regions and mine.count(False) >= 2:
+            sp = (bottom - top) / 4
+            region[max(int(top - sp), 0):int(bottom + sp) + 1, max(int(left), 0):int(right) + 1] = True
+    share = float(np.mean(whole)) if whole else 1.0
+    return (share, region) if regions else share
 
 
 def _staff_space(black: np.ndarray) -> float | None:

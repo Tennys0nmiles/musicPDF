@@ -326,6 +326,30 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    (l2: B E A read C E A; r2: one of two sharps seen) keeps the key in force when its signs
    are all of that key's kind and no more of them (`KEEP_BENT_KEYS`; a change reads in
    order). iPhone photos 2401 -> 2413 -> 2421/2681; every other set the same.
+11. **A photo's far line out of focus lost its staff.** Taken at an angle, the far end of the
+   page is soft: its staff lines a pale gray the cut to black and white lost, and with them
+   the reader's line (r2-angle bars 1-8, l2-angle 1-5, m2-angle 1-4: the first line, every
+   bar). Staff lines were mended only on a page whose lines broke nearly everywhere (old
+   prints); now also on the staves of any picture whose own lines broke (two of five or
+   more: `_whole_lines(regions=True)`, `MUSICPDF_LOCAL_LINES`). The six worst pages 163 ->
+   179/213; all 81 iPhone photos (fresh) 2421 -> 2437/2681; old prints 168 either way; the
+   simulated OpenScore scans' black-and-white images identical.
+   **The reader is not repeatable:** the same image read twice gave one page 29 and 18 of
+   31 bars (Mendelssohn, simulated scan). Judge a change by its totals over many pages, not
+   by one page's swing.
+12. **Curled staves followed to their ends.** Straightening follows each staff from its middle
+   out, looking for its five lines with clear paper between; it stopped at three misses in a
+   row, which rests, beamed notes and the clef made (curled iPhone photos: 54 staves covered
+   35-89% of their length, their ends left bent, the reader losing the last bars of a line).
+   Now it steps past five misses and allows one filled space (a notehead), and it follows the
+   gap between lines as it does the slope: where a page curls away its staff is seen
+   foreshortened, the lines closer (n2-curve-shadow: one line lost step by step). A staff a
+   smooth curve cannot follow within a quarter space is taken point by point (`KINKS`, fires
+   on 32 of 81 photos; not measured alone). Every staff of six curled test photos now
+   followed end to end. Fresh iPhone read: 2437 -> 2493/2681 (with the fork's mp10, below).
+   **Fork mp10:** removing a dot could remove another edge of the same inter while Audiveris
+   looped over its edges ("no such edge in graph: Exclusion"); the whole sheet was lost
+   (i2-curve-02: 0 -> 22/33 bars). Edges are now removed one at a time, each only if there.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 
