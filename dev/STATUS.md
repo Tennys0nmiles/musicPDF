@@ -191,3 +191,8 @@ two voices on one staff 8/19 scans, 9/20 photos (the top cause); heads of two sh
 printed beside the other voice's notes made a column of its own: `_timed` now also tries
 joining a rest column to its neighbour (uncommitted until measured: rb13).
 Next: heads of two shapes on one stem (split by stem end), then the fork release (mp8).
+Also uncommitted in rebar.py (with the rest join): a stem carrying heads of two shapes that is
+beamed or flagged takes them all as black (the detector misread one; Gallagher p1 bars 8, 17).
+Real pages with the rest join (rb13): scans 99 -> 100, photos 79 -> 80; the simulated sets and
+the beamed-stem rule (rb14, real pages) were still being measured: compare per bar to rb12, then
+commit if nothing breaks, and update dev/report.html.
