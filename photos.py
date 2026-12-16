@@ -159,21 +159,11 @@ def straighten(page: np.ndarray, photo: bool = False) -> np.ndarray:
                     samples = followed
                     deg = 3 if len(samples) >= 12 else deg
         x, top, bottom = np.asarray(samples).T
-        order = np.argsort(x)
-        x, top, bottom = x[order], top[order], bottom[order]
         fits = []
         for y in (top, bottom):
             c = np.polyfit(x, y, deg)
             keep = np.abs(np.polyval(c, x) - y) < (np.median(bottom - top) / 8)
-            fit = np.polyfit(x[keep], y[keep], deg) if keep.sum() > deg + 1 else c
-            if photo and len(x) >= 12 and KINKS:
-                # A page creased or curled hard at its foot bends a staff in kinks no smooth
-                # curve follows (a quarter space off and more): followed piece by piece there.
-                smooth = ndimage.median_filter(y, size=5, mode="nearest")
-                if np.abs(np.polyval(fit, x) - smooth).max() > np.median(bottom - top) / 16:
-                    ok = np.abs(y - smooth) < np.median(bottom - top) / 8
-                    fit = (x[ok], ndimage.uniform_filter1d(y[ok], 3, mode="nearest"))
-            fits.append(fit)
+            fits.append(np.polyfit(x[keep], y[keep], deg) if keep.sum() > deg + 1 else c)
         staves.append((x.min(), x.max(), fits[0], fits[1], float(np.median(top)), float(np.median(bottom - top))))
     # Two pieces of one staff not joined up (or not a staff at all): keep the longer.
     kept = []
@@ -188,7 +178,7 @@ def straighten(page: np.ndarray, photo: bool = False) -> np.ndarray:
     src = np.empty((len(target), w))
     for i, (left, right, ftop, fbottom, _, _) in enumerate(staves):
         xc = np.clip(cols, left, right)  # (past a staff's ends, as at its ends)
-        src[2 * i], src[2 * i + 1] = _along(ftop, xc), _along(fbottom, xc)
+        src[2 * i], src[2 * i + 1] = np.polyval(ftop, xc), np.polyval(fbottom, xc)
     if np.any(np.diff(src, axis=0) <= 0):
         return page
     rows = np.arange(h, dtype=np.float64)
@@ -258,17 +248,9 @@ def _even_staves(page: np.ndarray, run: int) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-KINKS = os.environ.get("MUSICPDF_KINKS", "1") != "0"
 FOLLOW_MISSES = int(os.environ.get("MUSICPDF_FOLLOW_MISSES", "5"))
 FOLLOW_FILLED = int(os.environ.get("MUSICPDF_FOLLOW_FILLED", "1"))
 FOLLOW_SCALE = os.environ.get("MUSICPDF_FOLLOW_SCALE", "1") != "0"
-
-
-def _along(fit, x: np.ndarray) -> np.ndarray:
-    """A staff line's height along the page: a polynomial, or points followed piece by piece."""
-    if isinstance(fit, tuple):
-        return np.interp(x, fit[0], fit[1])
-    return np.polyval(fit, x)
 
 
 def _follow(ink: np.ndarray, samples: list, run: int) -> list:

@@ -343,10 +343,11 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    35-89% of their length, their ends left bent, the reader losing the last bars of a line).
    Now it steps past five misses and allows one filled space (a notehead), and it follows the
    gap between lines as it does the slope: where a page curls away its staff is seen
-   foreshortened, the lines closer (n2-curve-shadow: one line lost step by step). A staff a
-   smooth curve cannot follow within a quarter space is taken point by point (`KINKS`, fires
-   on 32 of 81 photos; not measured alone). Every staff of six curled test photos now
-   followed end to end. Fresh iPhone read: 2437 -> 2493/2681 (with the fork's mp10, below).
+   foreshortened, the lines closer (n2-curve-shadow: one line lost step by step). Every
+   staff of six curled test photos now followed end to end. Fresh iPhone read: 2437 ->
+   2493/2681 (with the fork's mp10, below). A point-by-point fit where a smooth curve missed
+   a staff by a quarter space (fired on 32 of 81 photos) was taken out again: without it
+   2503, within the reader's noise, so not worth the rule.
    **Fork mp10:** removing a dot could remove another edge of the same inter while Audiveris
    looped over its edges ("no such edge in graph: Exclusion"); the whole sheet was lost
    (i2-curve-02: 0 -> 22/33 bars). Edges are now removed one at a time, each only if there.
