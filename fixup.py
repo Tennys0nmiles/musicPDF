@@ -40,6 +40,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     score = tree.getroot()
     _scale_durations(score)
     _zero_divisions(score)
+    _mark_short_bars(score)
     guessed = signs.fix_clefless(score, book)   # (while bars are numbered as the reader's)
     doubtful = signs.fix(score, book)
     _drop_courtesy_slivers(score)
@@ -126,6 +127,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     flagged = drop_marked(score, flagged, book)
     for n in score.iter("note"):
         n.attrib.pop(signs.PRINTED_DOT, None)
+    for m in score.iter("measure"):
+        m.attrib.pop(SHORT, None)
     _even_bars(score)
     return tree, sorted(flagged)
 
@@ -556,7 +559,8 @@ def _scale_durations(score: ET.Element):
 
 
 def _measure_len(m: ET.Element, state: dict) -> int:
-    """Expected measure length in divisions; `state` carries divisions/time across measures."""
+    """Expected measure length in divisions; `state` carries divisions/time across measures.
+    A bar printed short at a repeat or an ending (marked by _mark_short_bars): its own."""
     for a in m.findall("attributes"):
         if a.find("divisions") is not None:
             state["div"] = int(a.findtext("divisions"))
@@ -564,7 +568,59 @@ def _measure_len(m: ET.Element, state: dict) -> int:
         if t is not None and t.find("beats") is not None:
             state["meter"] = (int(t.findtext("beats")), int(t.findtext("beat-type")))  # 6/8 stays 6/8
             state["time"] = Fraction(*state["meter"])
+    if m.get(SHORT):
+        return int(Fraction(m.get(SHORT)) * 4 * state["div"])
     return int(state["time"] * 4 * state["div"])
+
+
+SHORT = "mp-short"   # (a bar's own length in whole notes, while the repairs run)
+
+
+def _mark_short_bars(score: ET.Element) -> None:
+    """Bars printed shorter than the meter by design: a first or second ending, or the bar a
+    repeat starts or ends with (its other half is across the repeat sign). Taken where the
+    reader made the bar the same length in every part, a whole number of beats, shorter than
+    the meter, beside a repeat sign or under an ending; the repairs then keep that length."""
+    parts = score.findall("part")
+    if not parts:
+        return
+    rows = []
+    for part in parts:
+        state, row = {"div": 1, "time": Fraction(4, 4)}, []
+        for m in part.findall("measure"):
+            meter = Fraction(_measure_len(m, state), state["div"] * 4)
+            ends, pos = {}, 0
+            for el in m:
+                if el.tag == "backup":
+                    pos -= int(el.findtext("duration") or 0)
+                elif el.tag == "forward":
+                    pos += int(el.findtext("duration") or 0)
+                elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                    pos += int(el.findtext("duration") or 0)
+                    ends[el.findtext("voice", "1")] = Fraction(pos, state["div"] * 4)
+            beat = Fraction(1, state.get("meter", (4, 4))[1])
+            row.append((m, list(ends.values()), meter, beat, "meter" in state))
+        rows.append(row)
+    n = min(len(r) for r in rows)
+    for i in range(n):
+        here = [r[i] for r in rows]
+        sounding = [h for h in here if any(x.find("pitch") is not None for x in h[0].iter("note"))]
+        if not sounding:
+            continue   # (a part silent here, as a part printed on later pages only, has no say)
+        m0, _, meter, beat, known = sounding[0]
+        ends = [e for h in sounding for e in h[1]]   # (every voice's end: most agree, a misread one not)
+        own = max(set(ends), key=ends.count) if ends else 0
+        if not known or m0.get("implicit") == "yes" or not 0 < own < meter or (own / beat).denominator != 1:
+            continue
+        if ends.count(own) * 3 < len(ends) * 2 or any(own not in h[1] for h in sounding):
+            continue
+        def has(j, path):
+            return 0 <= j < n and any(r[j][0].find(path) is not None for r in rows)
+        if not (has(i, "barline/ending") or has(i, "barline/repeat") or has(i - 1, "barline/repeat[@direction='backward']")
+                or has(i + 1, "barline/repeat[@direction='forward']")):
+            continue
+        for h in here:
+            h[0].set(SHORT, str(own))
 
 
 def _voices(m: ET.Element, by_staff: bool = True) -> dict[tuple, list[tuple[int, ET.Element]]]:

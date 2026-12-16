@@ -196,3 +196,15 @@ beamed or flagged takes them all as black (the detector misread one; Gallagher p
 Real pages with the rest join (rb13): scans 99 -> 100, photos 79 -> 80; the simulated sets and
 the beamed-stem rule (rb14, real pages) were still being measured: compare per bar to rb12, then
 commit if nothing breaks, and update dev/report.html.
+
+## 2026-12-16: born-digital Mutopia scoring fixed
+- arioso.pdf page 3 is a separate cello part the MIDI does not play: the kept reading
+  (bd-keep/mut5/arioso) has a `score-pages` file (2) and kept/gen/rescore.py cuts the result
+  after the last bar on that page. (The simulated-scan Mutopia set, devscan, still has it.)
+- midibars.py (harness; backup midibars.py.bak-1215) gave every bar the meter's length, so a
+  bar printed short at a repeat or ending (arioso bars 7-9: half bars) shifted the rest of the
+  piece against the MIDI. Now such a bar is as long as its notes. Committed code re-scored:
+  Mutopia born-digital 362/521 (arioso 4/24).
+- fixup._mark_short_bars: the repairs padded those bars to the meter too. A bar most voices
+  read short, a whole number of beats, beside a repeat sign or under an ending keeps its length
+  (attribute mp-short while repairing). Arioso 4 -> 11/24, Mutopia 362 -> 369/521; full check rb15.
