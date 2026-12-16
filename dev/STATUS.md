@@ -1,0 +1,116 @@
+# Reading accuracy: where things stand (2026-12-15)
+
+Read this first in a new session. It covers what reads the music, what each layer
+changed (measured), how to measure, the rules, and what is open. The design of the
+detector is in `LEARNED-READER.md`.
+
+## How a page is read
+
+1. **Audiveris**, our fork (`/internal/forks/audiveris`, GitHub `Tennys0nmiles/musicPDF-omr`;
+   the app ships release `mp5` in `vendor/audiveris`, the harness uses
+   `/internal/sheets-test/harness/reader-mp7`). It finds staves, bars, clefs, keys,
+   heads (by templates), stems, beams, and its classifier names the other blobs
+   (dots, accidentals, rests, tuplet digits…). It then assembles chords, voices and timing.
+   `omr.py` runs it and loads its `.omr` (heads with grades and boxes) into a `Book`.
+2. **Repairs** (`fixup.fix`, in order): `signs.fix_clefless`, `signs.fix` (checks clefs,
+   keys, times, accidentals, rests, dots against the signs printed on the page: the PDF's
+   own music font for a born-digital PDF (`pdftext.py`), else the **detector**),
+   `signs._fix_by_heads` (a line pitched under a clef that is not there),
+   `rhythm.solve`, `columns.solve` (bars timed by where notes stand),
+   **`rebar.solve`** (the re-reader), ties, flags.
+3. **The detector** (`detector.py`, `detector.onnx`, trained by `dev/detector/`): 83
+   symbol classes by SMuFL code + masks (staff lines, ledger lines, stems, beams, barlines,
+   slurs). It only finds symbols; it does not assemble music.
+4. **The re-reader** (`rebar.py`): builds a bar from the detector's symbols (heads, stems,
+   beams, flags, dots, rests, triplet 3s): columns timed across the part's staves, voices
+   chained per staff, pitches from each staff's own spacing. Where it reads a bar in doubt
+   and differs from Audiveris, its reading replaces Audiveris's. `MUSICPDF_REBAR`:
+   `doubt` (default since c972316), `all` (every bar it can read), `0` (off).
+   It still takes the layout from Audiveris (staves, parts, clefs, key, time, lyrics) and
+   gives up (`_no(reason)`) on: grace notes, clef changes inside a bar, two voices sharing
+   one stem line, heads of two shapes on a stem, some odd layouts. About 4 bars in 10.
+5. **Flags** (red bars in Review): low-grade heads, bars that do not add up, dropped
+   heads, …, plus bars the re-reader read differently and bars with a staccato the
+   detector does not see (`signs.made_up_marks`: Audiveris took the ink of something it
+   misread for a dot, e.g. a triplet's 3 or a ledger line's end, so the bar is suspect).
+
+## Results (bars right)
+
+| Set | Audiveris alone | + repairs (re-reader off) | + re-reader on unsure bars | every bar |
+|---|---|---|---|---|
+| Real 1928 scans, 7 pages (smp) | 76 stock / 73 fork | 89/121 | **93** | 96 |
+| Real phone photos, 7 pages (smp) | 54 / 53 | 70/121 | **74** | 73 |
+| Simulated scans, OpenScore (devscan os) | 330/466 | 377 | **382** | 377 |
+| Simulated scans, Mutopia (midi bars) | 225/545 | 338 | **344** | 344 |
+| Born-digital os5 / ms / set3 / mut5 | 322 / – / – / 249 | 419 / 701 / 957 / 361 | same | – |
+
+- On born-digital PDFs most of the gain is from reading the PDF's own drawn signs, not
+  a cleaner picture (OpenScore: Audiveris 321 → 389 from the PDF signs alone).
+- Where the re-reader and Audiveris both read a bar and disagree, the re-reader was right
+  14 times in 15 (real pages). Where they agree the bar is right ~90% of the time; they
+  share layout mistakes (both use Audiveris's clefs/parts), so agreement does not clear a flag.
+- Flags: the old rule caught ~55% of wrong bars with ~55% false alarms. The current rule
+  (old + bars read differently + made-up staccatos) catches 12/15 wrong bars on scans,
+  18/22 on photos, at 20/25 false alarms (pages whose bar count matches the answer).
+- Held-out (score only, older code; `/internal/sheets-test/kept/chain-results.txt`):
+  os-scan 62.1% → 65.3% with the detector, mu-scan 43.7 → 50.6, mu-photo 45.8 → 52.5.
+
+## Experiment in progress: the detector inside Audiveris
+
+Fork branch `detected` (not merged; `Detected.java`, hooked in
+`SymbolsBuilder.evaluateGlyph`). Given `MUSICPDF_DETECTED=<dir>` with `sheet-N.tsv`
+(`x0 y0 x1 y1 code score` per line, the detector's signs in the sheet image's pixels):
+where a blob is one of the detector's marks (dots, staccato, accents, tuplet 3/6,
+accidentals, quarter–32nd rests) Audiveris gets the detector's reading at its score;
+marks the detector did not see on that ink keep `MUSICPDF_UNSEEN` of their grade
+(default 1/3; 0 drops them); a dot (`DOT_set`) with no detector dot under it likewise.
+On Gallagher p1 (scan) the 5 made-up staccatos are gone and the triplet is read.
+Measure: `dev/eval/omrdet.sh` (no detector / 1/3 / 0, real scans and photos).
+If it wins: check the simulated scans, release the fork (mp8), and make `omr.run` write
+the tsv files (the detector runs before Audiveris; reuse its `Found` in `signs`).
+Next after that: Audiveris's heads, stems and beams from the detector (the owner wants
+the whole symbol stage swapped, measured step by step).
+
+## Known wrong bars worth knowing (real pages)
+
+- Gallagher p1 (scan): bars 1–2 a grace note's sharp applied to the main note; bar 3 a
+  sixteenth triplet read straight (the 3 taken for a staccato); bars 19, 20, 22 ledger
+  notes a step off (a ledger line's end taken for a staccato); 13, 15 chord notes.
+- 'Taint p4 (photo): an invented baritone clef on the right hand (now fixed by
+  `_fix_by_heads` for bars 2, 3, 5); one line's staves given to the wrong parts.
+- 'Taint p3 (photo) bar 12: a ledger note a step off when the re-reader distrusts
+  Audiveris's position (detector positions drift on photos).
+- Specks on scans are not more common near errors (0.3% of heads in wrong bars vs 1.0%
+  in right ones): not a signal.
+
+## Measuring
+
+Data that must not be lost is in `/internal/sheets-test/kept/` (kept Audiveris readings
+`ext-keep/fork-smp-{scan,photo}`, born-digital `bd-keep/`, argument lists and
+`rescore.py` in `gen/`, onnxruntime in `ort/` for `PYTHONPATH`). Answers:
+`/internal/sheets-test/external/smp/repo/scans/<page>/page.musicxml`.
+Scripts in `dev/eval/` (outputs go under `$WORK`, default `/internal/sheets-test/work`):
+
+- `snap.sh` (`source`, then `snap TAG`): a copy of the code to score, so edits during a
+  run do not mix versions.
+- `smp.sh TAG`: real scans and photos, re-reader off / doubt / all (`layers.py` rescoring
+  kept readings, `xbars.py` bars, `ser.py` symbol error rate).
+- `dev.sh TAG MODES…`: the simulated scans. `born-digital.sh TAG`: the four born-digital
+  sets (Mutopia bars then by `harness/midibars.py`).
+- `why.py KEEPDIR` (env BAR, PART): per bar, what the re-reader read or why it gave up.
+- `judge.sh KEEPDIR TRUTH`: per bar where they differ, who was right (env CLASSIFY=1:
+  every bar, agree/disagree/unread × flagged × right).
+- `barsdiff.py READ ANSWER`: per wrong bar, the notes extra and missing.
+- `omrdet.py`/`omrdet.sh`: rerun Audiveris with the detector given (see above).
+- `review_one.py`: a Review page for one result.
+
+## Rules
+
+- `/internal/sheets-test/heldout` is for scoring only; never debug on it.
+- 16 GB machine: one heavy job at a time, each under
+  `systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`; check `free -m` first.
+- Never restart the owner's running app; stop only your own processes, by PID
+  (never `pkill -f`).
+- Push `own-engines`, wait for CI on all three systems, then fast-forward `main`.
+- Big effective changes over many narrow rules; check every wrong bar on a shown page,
+  not only error tallies.
