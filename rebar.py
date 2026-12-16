@@ -731,6 +731,8 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                     read = read_bar(book, system, st, pi, part, meter, (pi, st.measure) not in distrust)
                 except Exception:
                     read = None
+                if read is not None:
+                    _octave_lines(read, part, st.measure, div)
                 if read is not None and _ours(read) == _as_read(m, div):
                     same.add((pi, st.measure))
                 if read is None or _ours(read) == _as_read(m, div):
@@ -743,6 +745,43 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                 _write(m, read, div, st, meter)
                 done.add((pi, st.measure))
     return done, same
+
+
+def _octave_lines(read: list, part: ET.Element, mi: int, div: int):
+    """The notes read under an octave line (8va, 15ma: the score's octave-shift marks, put
+    there by octaves.apply) moved to where they sound, as the reader's notes are: read from
+    the staff alone they stood an octave off, and a bar re-read took them back."""
+    shift: dict[int, int] = {}       # staff -> octaves, at the bar's start
+    changes: list[tuple] = []        # (time in the bar, staff, octaves)
+    for i, meas in enumerate(part.findall("measure")[:mi + 1]):
+        t = Fraction(0)
+        for el in meas:
+            if el.tag == "direction":
+                o = el.find(".//octave-shift")
+                if o is not None:
+                    size = int(o.get("size") or 8)
+                    n = {"down": 1, "up": -1}.get(o.get("type"), 0) * (2 if size == 15 else 1)
+                    staff = int(el.findtext("staff") or 1)
+                    if i < mi:
+                        shift[staff] = n
+                    else:
+                        changes.append((t, staff, n))
+            elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                t += Fraction(int(el.findtext("duration") or 0), 4 * div) if i == mi else 0
+            elif el.tag in ("backup", "forward") and i == mi:
+                d = Fraction(int(el.findtext("duration") or 0), 4 * div)
+                t += -d if el.tag == "backup" else d
+    if not any(shift.values()) and not changes:
+        return
+    for staff_no, voices in read:
+        for g in voices:
+            for e in g:
+                n = shift.get(staff_no, 0)
+                for t, staff, k in changes:
+                    if staff == staff_no and t <= e.onset:
+                        n = k
+                if n and e.notes:
+                    e.notes = [(step, alter, octave + n, printed) for step, alter, octave, printed in e.notes]
 
 
 def _meter(part: ET.Element, m: int) -> Fraction | None:

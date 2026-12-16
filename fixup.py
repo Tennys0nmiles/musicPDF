@@ -95,6 +95,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     guessed_rhythm = rhythm.solve(score)
     import columns   # the bars still in doubt, timed from where their notes stand
     guessed_rhythm |= columns.solve(score)
+    if os.environ.get("MUSICPDF_KEY_VOTE", "1") != "0":
+        _vote_keys(score)
     import rebar     # ... or read again from what the trained detector sees
     mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
     made_up = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
@@ -253,6 +255,67 @@ def _rest_bar(part: ET.Element, m: int) -> ET.Element:
         if staves > 1:
             ET.SubElement(note, "staff").text = str(k)
     return bar
+
+def _vote_keys(score: ET.Element) -> None:
+    """A line whose key signature was read with some of its sharps or flats missing (or none):
+    on an old print the signs fade, and one line of a page in four sharps came out in one.
+    Where the lines before and after it are in the part's usual key, and its own key is that
+    key short of signs, it is in that key, and its notes are spelled again under it. A real
+    change of key holds on the lines after it, and is rarely to the same kind of key with
+    fewer signs for one line only."""
+    for part in score.findall("part"):
+        ms = part.findall("measure")
+        keys, cur, starts, changes = [], 0, [0], set()
+        for i, m in enumerate(ms):
+            f = m.find("attributes/key/fifths")
+            if f is not None and (f.text or "").lstrip("-").isdigit():
+                cur = int(f.text)
+                changes.add(i)
+            keys.append(cur)
+            pr = m.find("print")
+            if i and pr is not None and (pr.get("new-system") == "yes" or pr.get("new-page") == "yes"):
+                starts.append(i)
+        if len(starts) < 3:
+            continue
+        usual = max(set(keys), key=keys.count)
+        if usual == 0 or keys.count(usual) < 0.5 * len(keys):
+            continue
+        spans = list(zip(starts, starts[1:] + [len(ms)]))
+        line_key = [keys[a] for a, _ in spans]
+        fixed = []
+        for j, (a, b) in enumerate(spans):
+            k = line_key[j]
+            short = k != usual and (k == 0 or (k > 0) == (usual > 0)) and abs(k) < abs(usual)
+            if not short or any(i in changes for i in range(a + 1, b)):
+                continue
+            before = line_key[j - 1] == usual if j > 0 else line_key[1] == usual and line_key[2] == usual
+            after = line_key[j + 1] == usual if j + 1 < len(spans) else False
+            if before and after:
+                fixed.append((a, b))
+        for a, b in fixed:
+            f = ms[a].find("attributes/key/fifths")
+            if f is None:
+                at = signs._attributes_at_start(ms[a])
+                k_el = ET.Element("key")
+                f = ET.SubElement(k_el, "fifths")
+                at.insert(max((n + 1 for n, c in enumerate(at) if c.tag in ("footnote", "level", "divisions")), default=0), k_el)
+            f.text = str(usual)
+        if not fixed:
+            continue
+        keyed = []
+        for i, m in enumerate(ms):
+            f = m.find("attributes/key/fifths")
+            if f is not None and (f.text or "").lstrip("-").isdigit():
+                keyed.append((i, Fraction(0), int(f.text)))
+        notes, rekey = [], set()
+        for a, b in fixed:
+            for i in range(a, b):
+                for _, t, el in signs._walk_measure(ms[i], 1):
+                    if el.find("pitch") is not None and el.find("grace") is None:
+                        notes.append((i, t, el))
+                        rekey.add(id(el))
+        signs._repitch(notes, {}, rekey, keyed)
+
 
 def _unfilled(score: ET.Element) -> set[tuple[int, int]]:
     """(part, measure) pairs where some voice does not fill the bar."""

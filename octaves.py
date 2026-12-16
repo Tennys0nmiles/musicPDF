@@ -49,8 +49,15 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> tuple[str, int] 
     keep = [i + 1 for i, sl in enumerate(objs)
             if sl[0].start > 0 and sl[0].stop < region.shape[0] and sl[1].start > 0
             and sl[0].stop - sl[0].start > 0.3 * il]
-    if not keep:
+    # The label is the mark at the line's height nearest its first dash and those beside it
+    # at its height ("8va", "(8)"), not a dot or a note's head further down.
+    line = cy - max(y0, 0)
+    near = [i for i in keep if objs[i - 1][0].start < line + 1.2 * il and objs[i - 1][0].stop > line - 1.2 * il]
+    if not near:
         return None
+    anchor = objs[max(near, key=lambda i: objs[i - 1][1].stop) - 1]
+    keep = [i for i in keep if min(objs[i - 1][0].stop, anchor[0].stop) - max(objs[i - 1][0].start, anchor[0].start)
+            >= 0.3 * min(objs[i - 1][0].stop - objs[i - 1][0].start, anchor[0].stop - anchor[0].start)]
     ya = min(objs[i - 1][0].start for i in keep); yb = max(objs[i - 1][0].stop for i in keep)
     xa = min(objs[i - 1][1].start for i in keep); xb = max(objs[i - 1][1].stop for i in keep)
     if not (0.8 * il <= yb - ya <= 2.5 * il and 0.5 * il <= xb - xa <= 4 * il) or region.shape[1] - xb > 1.3 * il:
@@ -79,7 +86,7 @@ def find(book: Book) -> list[Ottava]:
         il = system.interline
         right_edge = system.stacks[-1].right
         for k, (top, _) in enumerate(system.staves):
-            y0, y1 = int(top - 4 * il), int(top - 0.2 * il)
+            y0, y1 = max(int(top - 5 * il), 0), int(top - 0.2 * il)   # (a warped page: the line rises from the staff)
             if k > 0:
                 y0 = max(y0, int(system.staves[k - 1][1] + 0.5 * il))
             if y1 - y0 < il:
@@ -108,6 +115,8 @@ def find(book: Book) -> list[Ottava]:
                     continue
                 used.update(chain)
                 cy = int(y0 + y)
+                if cy < top - 4 * il:
+                    continue   # (its start too high: a line of the staff above, or text's)
                 start, end = dashes[chain[0]][1], dashes[chain[-1]][2]
                 found_label = _label(page, int(start), cy, il)
                 if found_label is None or DASHED_WORDS.search(found_label[0]):

@@ -219,6 +219,49 @@ got += [len(ms), ms[0].find("attributes") is not None, ms[-1].find("note/pitch")
 checks[f"a bar of rest counted 4 above the staff made 4 bars, before the notes if run into them ({got})"] = \
     got == [5, ["1", "2", "3", "4", "5"], [0, 4], 5, True, True, [4]]
 
+def keyed_lines(line_keys, bars_per_line=2):
+    """A part of len(line_keys) lines; each line's first bar states its key as read and
+    holds F4 and G4 (spelled under that key) and an F4 with its own natural."""
+    ms = []
+    for j, k in enumerate(line_keys):
+        for b in range(bars_per_line):
+            i = j * bars_per_line + b
+            head = ("<print new-system='yes'/>" if j and not b else "") + \
+                   (f"<attributes>{'<divisions>1</divisions>' if not i else ''}<key><fifths>{k}</fifths></key></attributes>" if not b else "")
+            alt = lambda st: {"F": 1 if k >= 1 else 0, "C": 1 if k >= 2 else 0, "G": 1 if k >= 3 else 0}.get(st, 0)
+            notes = "".join(f"<note><pitch><step>{st}</step>{f'<alter>{alt(st)}</alter>' if alt(st) else ''}<octave>4</octave></pitch>"
+                            f"<duration>1</duration><voice>1</voice></note>" for st in ("F", "G"))
+            notes += "<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><accidental>natural</accidental></note>"
+            ms.append(f"<measure number='{i + 1}'>{head}{notes}</measure>")
+    return ET.fromstring("<score-partwise><part id='P1'>" + "".join(ms) + "</part></score-partwise>")
+def line_state(sc):
+    out = []
+    for m in sc.findall(".//measure"):
+        f = m.find("attributes/key/fifths")
+        n = m.findall("note")
+        out.append((f.text if f is not None else "", n[0].findtext("pitch/alter") or "0", n[1].findtext("pitch/alter") or "0",
+                    n[2].findtext("pitch/alter") or "0"))
+    return out
+sc = keyed_lines([3, 1, 3, 3]); fixup._vote_keys(sc)
+got = line_state(sc)[2:4]
+sc = keyed_lines([3, 1, 1, 1]); fixup._vote_keys(sc)   # (a real change: it holds on)
+got += line_state(sc)[2:3]
+checks[f"a line read short of its key's sharps, between lines in the usual key, takes that key ({got})"] = \
+    got == [("3", "1", "1", "0"), ("", "1", "1", "0"), ("1", "1", "0", "0")]
+
+import rebar
+part = ET.fromstring("<part><measure><attributes><divisions>1</divisions></attributes>"
+                     "<direction><direction-type><octave-shift type='down' size='8'/></direction-type><staff>1</staff></direction>"
+                     "<note><pitch><step>C</step><octave>6</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>"
+                     "<direction><direction-type><octave-shift type='stop' size='8'/></direction-type><staff>1</staff></direction>"
+                     "<note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note>"
+                     "</measure></part>")
+from fractions import Fraction as Fr
+evs = [NS(onset=Fr(0), notes=[("C", 0, 5, None)]), NS(onset=Fr(1, 2), notes=[("D", 0, 5, None)])]
+rebar._octave_lines([(1, [evs])], part, 0, 1)
+got = [e.notes[0][2] for e in evs]
+checks[f"a bar read again under an octave line: its notes where they sound, those after the line's end not ({got})"] = got == [6, 5]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
