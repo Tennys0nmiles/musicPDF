@@ -8,8 +8,7 @@ cd "$(dirname "$0")"
 
 # Our music reader: musicPDF-omr, our own copy of Audiveris 5.11 (AGPL-3.0), built by that
 # repository's release workflow. Changing OMR_RELEASE makes setup replace an older copy.
-OMR_RELEASE=mp7
-AUDIVERIS=https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OMR_RELEASE/Audiveris-5.11.0
+OMR_RELEASE=mp8
 UV=https://github.com/astral-sh/uv/releases/download/0.13.13
 TESSDATA_URL=https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
 
@@ -19,6 +18,10 @@ case "$OS" in
   Darwin) case "$(uname -m)" in arm64) ARCH=arm64 ;; *) ARCH=x86_64 ;; esac ;;
   *) echo "unsupported system: $OS (on Windows, run setup.bat)"; exit 1 ;;
 esac
+# (mp8's Mac installers are not built yet: GitHub had no Mac runner for it. Macs keep mp7,
+# which lacks only mp8's fix for a photo whose brace the reader cannot place.)
+[ "$OS" = Darwin ] && OMR_RELEASE=mp7
+AUDIVERIS=https://github.com/Tennys0nmiles/musicPDF-omr/releases/download/$OMR_RELEASE/Audiveris-5.11.0
 
 need="curl unzip"
 [ "$OS" = Linux ] && need="$need python3"
