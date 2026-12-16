@@ -253,9 +253,9 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
         first = system.stacks[0] if system.stacks else None
-        if first is None or not first.slots:
-            return None, None, None
-        head_end = first.slots[0][0] - il
+        head_end = _head_end(system)
+        if first is None or head_end is None:
+            continue   # (a line of nothing but rests: nothing printed there to check against)
         heads = [g for g in glyphs if HEADS[0] <= g[4] <= HEADS[1]]
         line_keys: dict[int, list] = {}  # part -> [(measure, fifths)] seen on its staves
         for k, (top, bottom) in enumerate(system.staves):
@@ -413,6 +413,16 @@ def _staff_of(system: System, y: float, reach: float = 1) -> int | None:
     return min(near)[1] if near else None
 
 
+def _head_end(system: System) -> float | None:
+    """Where a line's clef, key and time end: an interline before its first note. A line can
+    open on a bar of rests (a string part's multi-bar rest has no note column): then before
+    the first bar that has one; None on a line with no note at all."""
+    for st in system.stacks:
+        if st.slots:
+            return st.slots[0][0] - system.interline
+    return None
+
+
 def _when(system: System, x: float, head_end: float):
     """(measure, time in whole notes) a sign at x takes effect from."""
     first = system.stacks[0]
@@ -502,7 +512,9 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
     for system in book.systems:
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
-        head_end = system.stacks[0].slots[0][0] - il
+        head_end = _head_end(system)
+        if head_end is None:
+            continue
         # the reader's heads on this page: a printed head on one of them is that note (its
         # place as the reader has it; on a photo the staff bends, and a place measured from
         # the staff's ends can be a step off the note the score holds)
