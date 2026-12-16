@@ -3,7 +3,8 @@ clef in the bass staff before bar 2; the reading has one flat and no clef change
 notes of bar 2 must be read again under the treble clef, and every note keyed to B and E
 flat. Then a bar of 16ths where the print shows a sharp and a 16th rest the reading lacks
 (no Audiveris needed). And a line whose bass clef the reader missed, and a clef change
-and its return the reader wrote at one time. And a LilyPond PDF's font encoding.
+and its return the reader wrote at one time. And a LilyPond PDF's font encoding. And a
+photo's line whose clef and key the detector missed.
 
     .venv/bin/python tests/signs.py          (Windows: .venv\\Scripts\\python.exe tests\\signs.py)
 """
@@ -310,6 +311,30 @@ got = [n.findtext("pitch/step") + n.findtext("pitch/octave") + ":" + n.findtext(
 back9 = score9.findtext(".//backup/duration")
 checks[f"a dot read as a head of the chord: the head goes, the dot comes back ({' '.join(got)}, backup {back9})"] = \
     got == ["G4:3.", "C5:1"] and back9 == "3"
+
+# A photo (no PDF text: the detector's signs) of three lines in a key of two flats, whose
+# middle line's clef and key the detector missed (a curl). The middle line takes the clef and
+# key printed on the line before it, and the rest of the page is still checked. A born-digital
+# page whose line shows no clef gives no signs at all (the strict rule).
+def line_at(top):
+    return (top, top + 80.0)
+
+
+lines10 = [line_at(100.0), line_at(300.0), line_at(500.0)]
+systems10 = [System(sheet=1, staves=[st], staff_parts=[(0, 1)], stacks=[Stack(i, 10, 900, [(210, Fraction(0))])])
+             for i, st in enumerate(lines10)]
+music10 = []
+for i, (top, _) in enumerate(lines10):
+    if i != 1:
+        music10 += [glyph(20, top + 50, 0xE050, h=150), flat_at(70, top + 40), flat_at(90, top + 10)]
+    music10.append(head(200, top + 40))
+photo10 = Book(mxl=Path("x"), pages=[], systems=systems10, text=None)
+clefs10, keys10, _ = signs._printed(photo10, {0: music10})
+got10 = None if clefs10 is None else ([c for _, _, c in clefs10[0][1]], [f for _, f in keys10[0]])
+checks[f"a photo's line with no clef or key seen: those of the line before it ({got10})"] = \
+    got10 == ([("G", 2, 0)] * 3, [-2, -2, -2])
+pdf10 = Book(mxl=Path("x"), pages=[], systems=systems10, text=Print({0: music10}))
+checks["a born-digital line with no clef: no signs taken"] = signs._printed(pdf10, {0: music10})[0] is None
 
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)

@@ -118,6 +118,7 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
         if extra:
             times[pi] = sorted(times.get(pi, []) + extra)
     for pi, part in enumerate(score.findall("part")):
+        _read_clefs_for_unknown(part, clefs.get(pi, {}))
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
         _fix_by_heads(part, pi, clefs.get(pi, {}), book)
         _fix_times(part, times.get(pi, []))
@@ -230,7 +231,7 @@ def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
                 now = _at(clefs.get(staff, []), m, t)
                 if now and _middle(now) is not None and now != treble:
                     shifts[id(el)] = _middle(now) - _middle(treble)
-            sure = printed is not None and staff in printed.get(pi, {})
+            sure = printed is not None and any(e[2] is not None for e in printed.get(pi, {}).get(staff, []))
             if not sure:
                 guessed |= {(pi, m) for m in ms}
         if shifts:
@@ -249,6 +250,7 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
     keys: dict[int, list] = {}
     times: dict[int, dict[int, set]] = {}   # part -> measure -> times its staves show
     staves = opened = 0
+    pdf_pages = set((getattr(book.text, "music", None) or {}) if book.text else {})
     for system in book.systems:
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
@@ -257,26 +259,53 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
         if first is None or head_end is None:
             continue   # (a line of nothing but rests: nothing printed there to check against)
         heads = [g for g in glyphs if HEADS[0] <= g[4] <= HEADS[1]]
+        found = getattr(book, "_found", {}).get(system.sheet - 1) if system.sheet - 1 not in pdf_pages else None
         line_keys: dict[int, list] = {}  # part -> [(measure, fifths)] seen on its staves
+        clefless: set[int] = set()       # parts with a staff whose clef the photo did not show
         for k, (top, bottom) in enumerate(system.staves):
             if k >= len(system.staff_parts):
                 return None, None, None
             part, staff = system.staff_parts[k]
             mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
             staves += 1
+
+            def here(x, top=top, bottom=bottom):
+                """The staff (top, bottom, spacing) where it is at x: on a photo, as the
+                detector's staff lines run there (a curled line's head sits off the straight
+                staff: an alto clef read as tenor)."""
+                if found is not None and LOCAL_STAFF:
+                    import rebar
+                    t, sp, ok = rebar._local_staff(found, x, top, bottom, il)
+                    if ok:
+                        return t, t + 4 * sp, sp
+                return top, bottom, il
             # (by its left edge: the reader may put a chord on the clef itself)
             header = [g for g in mine if g[4] in CLEFS and g[0] < head_end]
+            carried = None
             if not header:
-                continue
-            opened += 1
-            clef_end = max(g[2] for g in header)
+                if system.sheet - 1 in pdf_pages:
+                    continue
+                # A photo's curled or slanted line whose clef the detector missed (22 of 81
+                # iPhone photos lacked one or more, and lost every check). Each line repeats the
+                # clef in force, so the line takes the clef printed on this staff's nearest line
+                # (filled in below); its key is read under the one before it, if any.
+                clefless.add(part)
+                events = clefs.setdefault(part, {}).setdefault(staff, [])
+                carried = next((e[2] for e in reversed(events) if e[2] is not None), None)
+                events.append((first.measure, Fraction(0), None, -1))
+                staves -= 1
+                if carried is None:
+                    continue
+            else:
+                opened += 1
+            clef_end = max(g[2] for g in header) if header else 0
             for g in mine:
                 if g[4] in CLEFS:
                     when = (first.measure, Fraction(0)) if g in header else _when(system, (g[0] + g[2]) / 2, head_end)
                     if when and g not in header:
                         when = _clef_when(book, system, k, g, when)
                     if when:
-                        clefs.setdefault(part, {}).setdefault(staff, []).append((*when, _clef(g, top, bottom, il), g[0]))
+                        clefs.setdefault(part, {}).setdefault(staff, []).append((*when, _clef(g, *here((g[0] + g[2]) / 2)), g[0]))
             # key signatures: at the head of the line after the clef, or in a bar before its
             # first note, leaving out a note's own accidental (just before its head)
             clef_at = sorted((g for g in mine if g[4] in CLEFS), key=lambda g: g[0])
@@ -312,10 +341,13 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
             for m, signs in groups.items():
                 signs.sort(key=lambda g: g[0])
                 before = [c for c in clef_at if c[0] < (signs[0][0] if signs else head_end)]
-                clef = _clef(before[-1], top, bottom, il) if before else None
+                clef = _clef(before[-1], *here((before[-1][0] + before[-1][2]) / 2)) if before else carried
                 # (None: signs that are no key in order, as a chord's accidentals set
                 # apart: the key from here to the next one printed is not known)
-                key = _key_of(signs, clef, top, il) if clef else None
+                ktop, _, kil = here((signs[0][0] + signs[-1][2]) / 2) if signs else (top, bottom, il)
+                key = _key_of(signs, clef, ktop, kil) if clef else None
+                if not signs and m == first.measure and not header:
+                    key = None   # (no key signs seen on a line whose clef went unseen too: not known)
                 if m != first.measure and (key is None or len(signs) < 2):
                     # In mid-line, a lone sign, or signs that make no key, may be a chord's
                     # accidentals stacked in columns left of it (LilyPond sets them so): those
@@ -351,12 +383,26 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                     # and no other part changes key there, the part keeps the key it had: the
                     # other "key" is a chord's accidentals set close to the clef.
                     known = {before[part]}
+                if not known and m == first.measure and part in clefless and before[part] is not None:
+                    # (a line the detector half missed, its clef and its key: the key in force
+                    # goes on, as the clef does; the reader may have missed the signs too)
+                    known = {before[part]}
                 # (staves of one part that disagree otherwise: not known)
                 keys.setdefault(part, []).append((m, known.pop() if len(known) == 1 else None))
     if not staves or opened < staves:
         return None, None, None
     for part in clefs.values():
         for staff, events in part.items():
+            # (a line's clef the photo did not show: the one printed before it on the staff,
+            # or else after it; with none on the staff, not known, and the reader's stands)
+            events.sort(key=lambda e: (e[0], e[1], e[3]))
+            known = [e[2] for e in events if e[2] is not None]
+            prev = known[0] if known else None
+            for i, e in enumerate(events):
+                if e[2] is None:
+                    events[i] = (e[0], e[1], prev, e[3])
+                else:
+                    prev = e[2]
             # (two at once, as a line that opens with the old clef and changes it at once:
             # the later one, to the right, holds)
             part[staff] = [e[:3] for e in sorted(events, key=lambda e: (e[0], e[1], e[3]))]
@@ -452,6 +498,9 @@ def _clef_when(book: Book, system: System, k: int, g: tuple, when: tuple) -> tup
     if first[1] is not None and first[1] < when[1]:
         return st.measure, first[1]   # (the reader's own time for it: pushed right of its column)
     return when
+
+
+LOCAL_STAFF = os.environ.get("MUSICPDF_LOCAL_STAFF", "1") == "1"
 
 
 def _clef(g: tuple, top: float, bottom: float, il: float) -> tuple[str, int, int]:
@@ -1179,6 +1228,28 @@ def _at(events: list, m: int, t: Fraction):
         else:
             break
     return v
+
+
+def _read_clefs_for_unknown(part: ET.Element, printed_clefs: dict[int, list]):
+    """A line's clef the page did not show (None): the one the reader has in force there,
+    so that line's notes stand as read; dropped where the reader has none either."""
+    read: dict[int, list] = {}
+    for m, t, el in _walk(part):
+        if el.tag == "attributes":
+            for c in el.findall("clef"):
+                line = c.findtext("line")
+                read.setdefault(int(c.get("number", "1")), []).append(
+                    (m, t, (c.findtext("sign"), int(line) if line and line.isdigit() else {"G": 2, "F": 4, "C": 3}.get(c.findtext("sign"), 0),
+                            int(c.findtext("clef-octave-change") or 0))))
+    for staff, events in printed_clefs.items():
+        filled = []
+        for m, t, clef in events:
+            if clef is None:
+                clef = _at(read.get(staff, []), m, t)
+                if clef is None:
+                    continue
+            filled.append((m, t, clef))
+        printed_clefs[staff] = filled
 
 
 def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: list | None) -> set[int]:
