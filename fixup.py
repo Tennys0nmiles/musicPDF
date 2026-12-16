@@ -87,6 +87,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     import rebar     # ... or read again from what the trained detector sees
     mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
     made_up = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
+    made_up |= signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
     reread, agreed = set(), set()
     if mode != "0":
         doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up

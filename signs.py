@@ -428,12 +428,17 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
     alteration its accidental gives (None: it has none; "?" when two heads share the key),
     whether an augmentation dot follows it, and the heads themselves (glyph, page, staff space)."""
     out: dict[tuple, object] = {}
+    order: dict[tuple, list] = {}
     dotted: dict[tuple, object] = {}
     shape: dict[tuple, int] = {}
     for system in book.systems:
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
         head_end = system.stacks[0].slots[0][0] - il
+        # the reader's heads on this page: a printed head on one of them is that note (its
+        # place as the reader has it; on a photo the staff bends, and a place measured from
+        # the staff's ends can be a step off the note the score holds)
+        theirs = [(hd.box[0] + hd.box[2] / 2, hd.box[1] + hd.box[3] / 2, hd) for hd in book.heads if hd.sheet == system.sheet]
         for k, (top, bottom) in enumerate(system.staves):
             part, staff = system.staff_parts[k]
             mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
@@ -453,6 +458,10 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
                 if middle is None or abs(sx - xc) > 1.5 * il:
                     continue
                 diatonic = middle + 4 - round((yc - top) / (il / 2))
+                on = [(abs(x - xc) + abs(y - yc), hd) for x, y, hd in theirs
+                      if abs(x - xc) < 0.6 * il and abs(y - yc) < 0.75 * il and (hd.part, hd.staff) == (part, staff)]
+                if on:
+                    diatonic = middle - min(on, key=lambda o: o[0])[1].pitch
                 # its accidental: on its line or space, to its left, no other head between
                 near = [a for a in accs if abs(_pitch_y(a, il) - yc) < 0.4 * il and -0.3 * il <= h[0] - a[2] <= 4 * il
                         and not any(o is not h and abs((o[1] + o[3]) / 2 - yc) < 0.4 * il and a[2] <= o[0] < h[0]
@@ -460,11 +469,16 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
                 acc = max(near, key=lambda a: a[2]) if near else None
                 key = (part, staff, st.measure, t, diatonic)
                 out[key] = "?" if key in out else ALTERS[acc[4]] if acc else None
+                order.setdefault((part, staff, st.measure, diatonic), []).append((xc, ALTERS[acc[4]] if acc else None))
                 shape.setdefault(key, []).append((h, system.sheet, il))
                 # its dot: just right of it, in its space or (on a line) the space above
                 dot = any(0 <= d[0] - h[2] <= 1.5 * il and yc - 0.8 * il <= (d[1] + d[3]) / 2 <= yc + 0.3 * il
                           for d in dots)
                 dotted[key] = "?" if key in dotted else dot
+    # (and by order: the k-th head of a line or space in a bar, left to right, for notes the
+    # reader timed otherwise; used where the bar holds as many of them as print)
+    for (part, staff, m, diatonic), hs in order.items():
+        out[("order", part, staff, m, diatonic)] = [a for _, a in sorted(hs, key=lambda h: h[0])]
     return out, dotted, shape
 
 
@@ -986,6 +1000,10 @@ def _fix_accidentals(part: ET.Element, pi: int, printed: dict[tuple, object]):
     held: dict[tuple, int] = {}
     for m in sorted(by_measure):
         carry: dict[tuple, int] = {}
+        rank: dict[tuple, list] = {}
+        for t, el in sorted(by_measure[m], key=lambda e: e[0]):
+            p = el.find("pitch")
+            rank.setdefault((int(el.findtext("staff") or 1), int(p.findtext("octave") or 4) * 7 + STEPS.index(p.findtext("step"))), []).append(el)
         for t, el in sorted(by_measure[m], key=lambda e: e[0]):
             staff = int(el.findtext("staff") or 1)
             pitch = el.find("pitch")
@@ -993,6 +1011,11 @@ def _fix_accidentals(part: ET.Element, pi: int, printed: dict[tuple, object]):
             alter = int(float(pitch.findtext("alter") or 0))
             where = (staff, step, octave)
             seen = printed.get((pi, staff, m, t, octave * 7 + STEPS.index(step)), "?")
+            if seen == "?":   # (not where the reader timed it: the same head by order)
+                same = rank.get((staff, octave * 7 + STEPS.index(step)), [])
+                inprint = printed.get(("order", pi, staff, m, octave * 7 + STEPS.index(step)))
+                if inprint and len(inprint) == len(same):
+                    seen = inprint[same.index(el)]
             if seen == "?":           # not found in print: as read
                 if el.find("accidental") is not None:
                     carry[where] = alter
@@ -1189,6 +1212,42 @@ def _fix_by_heads(part: ET.Element, pi: int, printed_clefs: dict[int, list], boo
 
 
 STACCATO = 0xE4A2
+
+
+def unread_accidentals(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """(part, measure) where the page prints more accidentals (sharps, flats, naturals the
+    detector is sure of, key signatures aside) than the reading has: a note there is missing
+    or misplaced, so its accidental found no note (photos: 12 of 42 wrong bars, 3 of 78 right)."""
+    music = _music(book)
+    out = set()
+    parts = score.findall("part")
+    for system in book.systems:
+        glyphs = music.get(system.sheet - 1) if music else None
+        if not glyphs:
+            continue
+        il = system.interline
+        for k, (top, bottom) in enumerate(system.staves):
+            pi, staff = system.staff_parts[k]
+            if pi >= len(parts):
+                continue
+            ms = parts[pi].findall("measure")
+            accs = [g for g in glyphs if g[4] in ALTERS and _staff_of(system, _pitch_y(g, il), 6) == k]
+            clef_end = max([g[2] for g in glyphs if g[4] in CLEFS and _staff_of(system, (g[1] + g[3]) / 2, 1) == k
+                            and g[0] < system.stacks[0].right], default=system.stacks[0].left)
+            run, last = [], clef_end   # (the key signature after the clef)
+            for g in sorted((g for g in accs if g[0] >= clef_end - 0.3 * il), key=lambda g: g[0]):
+                if g[0] - last < 1.5 * il and len(run) < 7:
+                    run.append(g)
+                    last = g[2]
+            for st in system.stacks:
+                if st.measure >= len(ms):
+                    continue
+                seen = sum(1 for g in accs if g not in run and st.left <= (g[0] + g[2]) / 2 < st.right)
+                read = sum(1 for n in ms[st.measure].iter("note") if n.find("accidental") is not None
+                           and int(n.findtext("staff") or 1) == staff)   # (grace notes' too)
+                if seen > read:
+                    out.add((pi, st.measure))
+    return out
 
 
 def made_up_marks(score: ET.Element, book: Book) -> set[tuple[int, int]]:
