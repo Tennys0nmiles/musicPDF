@@ -141,8 +141,118 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     for m in score.iter("measure"):
         m.attrib.pop(SHORT, None)
     _even_bars(score)
+    if os.environ.get("MUSICPDF_MULTI_RESTS", "1") != "0":
+        for m, n in sorted(_multi_rests(score, book), reverse=True):
+            flagged = {f + n if f > m + 1 else f for f in flagged}
     return tree, sorted(flagged)
 
+
+def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:
+    """A born-digital page's bars of rest printed as one (an H-bar, its count above the
+    staff), which the reader takes for a single bar: written out as that many bars, as
+    MusicXML has them (a part waiting out 4 bars played 1). The count is the PDF's own
+    digits standing above a staff in a bar with no notes (a time signature's digits stand
+    on the staff); or left of every head of a bar the reader ran together with the rest's
+    (the bars of rest then go before it). The page's bar columns after are renumbered with
+    them, so the review still finds them. Done last: every repair before goes by the
+    reader's bar numbers. Returns (first bar after which the bars counted shift, by how
+    many), by the bar numbers before."""
+    music = getattr(book.text, "music", None) if getattr(book, "text", None) else None
+    parts = score.findall("part")
+    if not music or not parts:
+        return []
+    found: dict[int, tuple[int, bool]] = {}   # bar -> (count, before the bar's notes)
+    for system in book.systems:
+        il = system.interline
+        glyphs = music.get(system.sheet - 1, [])
+        digits = sorted((g for g in glyphs if 0xE080 <= g[4] <= 0xE089), key=lambda g: g[0])
+        for k, (top, bottom) in enumerate(system.staves):
+            above = [g for g in digits if top - 4 * il < (g[1] + g[3]) / 2 < top - 0.3 * il]
+            groups: list[list] = []
+            for g in above:   # (a count of two digits, side by side)
+                if groups and g[0] - groups[-1][-1][2] < 0.5 * il and abs(g[1] - groups[-1][-1][1]) < 0.3 * il:
+                    groups[-1].append(g)
+                else:
+                    groups.append([g])
+            for grp in groups:
+                n = int("".join(str(g[4] - 0xE080) for g in grp))
+                cx = (grp[0][0] + grp[-1][2]) / 2
+                st = next((st for st in system.stacks if st.left <= cx < st.right), None)
+                if st is None or not 2 <= n <= 999:
+                    continue
+                notes = any(st.measure < len(part.findall("measure")) and any(
+                    x.find("rest") is None for x in part.findall("measure")[st.measure].findall("note"))
+                    for part in parts)
+                if not notes:
+                    found[st.measure] = (n, False)
+                    continue
+                heads = [g for g in glyphs if 0xE0A0 <= g[4] <= 0xE0FF and st.left <= g[0] < st.right
+                         and top - 6 * il < (g[1] + g[3]) / 2 < bottom + 6 * il]
+                if heads and min(g[0] for g in heads) > grp[-1][2] + 2 * il:
+                    found[st.measure] = (n, True)
+    out = []
+    state_of = {}
+    for m in sorted(found, reverse=True):
+        n, before = found[m]
+        for part in parts:
+            ms = part.findall("measure")
+            if m >= len(ms):
+                continue
+            shift = n if before else n - 1
+            for later in ms[m if before else m + 1:]:
+                if (later.get("number") or "").isdigit():
+                    later.set("number", str(int(later.get("number")) + shift))
+            at = list(part).index(ms[m])
+            if before:
+                rests = [_rest_bar(part, m) for _ in range(n)]
+                first = rests[0]
+                for el in list(ms[m]):
+                    if el.tag in ("attributes", "print"):
+                        ms[m].remove(el)
+                        first.insert(len([c for c in first if c.tag in ("attributes", "print")]), el)
+                num = ms[m].get("number")
+                for k, r in enumerate(rests):
+                    if num and num.isdigit():
+                        r.set("number", str(int(num) - n + k))
+                    part.insert(at + k, r)
+            else:
+                for k in range(1, n):
+                    c = copy.deepcopy(ms[m])
+                    for el in list(c):
+                        if el.tag in ("attributes", "direction", "print", "barline", "harmony", "sound"):
+                            c.remove(el)
+                    if (ms[m].get("number") or "").isdigit():
+                        c.set("number", str(int(ms[m].get("number")) + k))
+                    part.insert(at + k, c)
+        shift = n if before else n - 1
+        for system in book.systems:
+            for st in system.stacks:
+                if st.measure > m or (before and st.measure == m):
+                    st.measure += shift
+        out.append((m - 1 if before else m, shift))
+    return sorted(out)
+
+
+def _rest_bar(part: ET.Element, m: int) -> ET.Element:
+    """A bar of rest for each of a part's staves, as long as its bar m."""
+    state = {"div": 1, "time": Fraction(4, 4)}
+    staves = 1
+    for i, meas in enumerate(part.findall("measure")):
+        length = _measure_len(meas, state)
+        staves = max(staves, int(meas.findtext("attributes/staves") or staves))
+        if i == m:
+            break
+    bar = ET.Element("measure")
+    for k in range(1, staves + 1):
+        if k > 1:
+            ET.SubElement(ET.SubElement(bar, "backup"), "duration").text = str(length)
+        note = ET.SubElement(bar, "note")
+        ET.SubElement(note, "rest", {"measure": "yes"})
+        ET.SubElement(note, "duration").text = str(length)
+        ET.SubElement(note, "voice").text = str(1 if k == 1 else 5)
+        if staves > 1:
+            ET.SubElement(note, "staff").text = str(k)
+    return bar
 
 def _unfilled(score: ET.Element) -> set[tuple[int, int]]:
     """(part, measure) pairs where some voice does not fill the bar."""

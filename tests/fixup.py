@@ -196,6 +196,29 @@ for bars, b3 in (([3, 3, 2, 3, 3, 4, 3], False), ([3, 3, 3, 3, 3], True), ([3, 5
 checks[f"a page with no time signature takes the bar length most bars have, x/8 if beamed in threes ({got})"] = \
     got == ["3/4", "6/8", None]
 
+from types import SimpleNamespace as NS
+def rest_score():
+    bars = ["<measure number='1'><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>"
+            "</attributes><note><rest measure='yes'/><duration>4</duration><voice>1</voice></note></measure>",
+            "<measure number='2'><note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice></note></measure>"]
+    return ET.fromstring("<score-partwise><part id='P1'>" + "".join(bars) + "</part></score-partwise>")
+def rest_book(stacks, digit_x, head_x):
+    staff = (100.0, 180.0)
+    music = {0: [(digit_x, 60.0, digit_x + 30, 90.0, 0xE084), (head_x, 130.0, head_x + 25, 150.0, 0xE0A4)]}
+    return NS(text=NS(music=music), systems=[NS(sheet=1, interline=20.0, staves=[staff],
+                                                stacks=[NS(measure=i, left=l, right=r) for i, (l, r) in enumerate(stacks)])])
+sc, bk = rest_score(), rest_book([(0, 400), (400, 800)], 150, 500)
+fixup._multi_rests(sc, bk)
+got = [len(sc.findall(".//measure")), [m.get("number") for m in sc.findall(".//measure")], [st.measure for st in bk.systems[0].stacks]]
+sc, bk = rest_score(), rest_book([(0, 800)], 150, 500)   # (the reader ran the rest and the next bar together)
+sc.find("part").remove(sc.findall(".//measure")[0])
+sc.findall(".//measure")[0].insert(0, ET.fromstring("<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"))
+fixup._multi_rests(sc, bk)
+ms = sc.findall(".//measure")
+got += [len(ms), ms[0].find("attributes") is not None, ms[-1].find("note/pitch") is not None, [st.measure for st in bk.systems[0].stacks]]
+checks[f"a bar of rest counted 4 above the staff made 4 bars, before the notes if run into them ({got})"] = \
+    got == [5, ["1", "2", "3", "4", "5"], [0, 4], 5, True, True, [4]]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
