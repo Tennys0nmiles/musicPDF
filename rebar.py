@@ -42,7 +42,8 @@ RESTS = {WHOLE_REST: Fraction(1), 0xE4E4: Fraction(1, 2), 0xE4E5: Fraction(1, 4)
 TYPES = {Fraction(1): "whole", Fraction(1, 2): "half", Fraction(1, 4): "quarter", Fraction(1, 8): "eighth",
          Fraction(1, 16): "16th", Fraction(1, 32): "32nd", Fraction(1, 64): "64th"}
 # signs this reading does not know: a bar showing one is left as read
-UNKNOWN = {0xE0A5, 0xE0A0, 0xE4EE, 0xE220, *range(0xE880, 0xE88A)}
+TRIPLET = 0xE883
+UNKNOWN = {0xE0A5, 0xE0A0, 0xE4EE, 0xE220, *(set(range(0xE880, 0xE88A)) - {TRIPLET})}
 SURE = signs.SURE
 
 
@@ -58,10 +59,12 @@ class Event:
     onset: Fraction = Fraction(0)
     voice: int = 0
     beams: frozenset = frozenset()   # the beam strokes at its stem's free end
+    tup: Fraction = Fraction(1)      # 2/3 in a triplet
+    group: int = 0                   # which triplet (its first and last are marked)
 
     @property
     def length(self) -> Fraction:
-        return self.base * (2 - Fraction(1, 2 ** self.dots))
+        return self.base * (2 - Fraction(1, 2 ** self.dots)) * self.tup
 
 
 def _found(book: Book, page: int):
@@ -188,7 +191,28 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
             if dx - last <= 1.2 * il:
                 n, last = n + 1, dx
         e.dots = min(n, 2)
-    return sorted(events, key=lambda e: e.x)
+    events.sort(key=lambda e: e.x)
+    # triplets: the run of notes under (or over) a 3 that makes three of one plain length
+    for n, g in enumerate(g for g in glyphs if g[4] == TRIPLET and mine(g, 4)):
+        gx, gy = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+        side = events      # (the 3 is printed on either side: by the beam or by the heads)
+        best = None
+        for a in range(len(side)):
+            for b in range(a + 1, min(a + 6, len(side))):
+                run = side[a:b + 1]
+                total = sum(e.length for e in run)
+                mid = (run[0].x + run[-1].x) / 2
+                if any(e.tup != 1 for e in run) or total / 3 not in TYPES or abs(mid - gx) > 1.5 * il:
+                    continue
+                beamed = all(run[i].beams & run[i + 1].beams for i in range(len(run) - 1))
+                key_ = (not beamed, abs(mid - gx), len(run))
+                if best is None or key_ < best[0]:
+                    best = (key_, run)
+        if best is None:
+            return _no("a triplet's notes not found")
+        for e in best[1]:
+            e.tup, e.group = Fraction(2, 3), n + 1
+    return events
 
 
 def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[list[Event]]] | None:
@@ -304,45 +328,21 @@ def _clefs_keys(part: ET.Element, m: int):
     return clefs, key, div
 
 
-def _drift(found, system: System, k: int, x: float, il: float) -> float:
-    """How far the staff's lines lie below where the reader has them, beside x (a page
-    a little askew, or bent): the shift that best fits the detector's staff lines there."""
-    lines = found.masks.get("staffLine")
-    if lines is None:
-        return 0.0
-    top, bottom = system.staves[k]
-    il = (bottom - top) / 4
-    c = found.cell
-    x0, x1 = max(0, int((x - 3 * il) * c)), int((x + 3 * il) * c) + 1
-    y0, y1 = max(0, int((top - il) * c)), int((bottom + il) * c) + 1
-    profile = lines[y0:y1, x0:x1].sum(1).astype(float)
-    if not profile.any():
-        return 0.0
-    best_hits, best_d = -1.0, 0.0
-    for d in sorted(np.arange(-0.6 * il, 0.6 * il + 1e-9, 0.5 / c), key=abs):   # (ties: the smaller shift)
-        hits = 0.0
-        for j in range(5):
-            r = int(round((top + j * il + d) * c)) - y0
-            if 0 <= r < len(profile):
-                hits += profile[max(0, r - 1):r + 2].max()
-        if hits > best_hits:
-            best_hits, best_d = hits, float(d)
-    return best_d
-
-
 def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_no: dict, glyphs: list, il: float,
-             st=None, found=None, seen=None):
+             st=None, found=None, seen=None, trust=True):
     """Each chord's notes: (step, alter, octave, printed accidental or None), top to bottom."""
     accs = [g for g in glyphs if g[4] in signs.ALTERS and g[5] >= SURE]
     if st is not None and st is system.stacks[0] and key:
         # the line's first bar: its key signature is no accidental of a note
         kind = signs.FLAT if key < 0 else signs.SHARP
-        clef_end = max([g[2] for g in glyphs if g[4] in signs.CLEFS and st.left <= g[0] < st.right], default=st.left)
         drop = set()
         for k in {e.staff for e in events}:
+            # (after this staff's own clef, starting close to it)
+            clef_end = max([g[2] for g in glyphs if g[4] in signs.CLEFS and st.left <= g[0] < st.right
+                            and signs._staff_of(system, (g[1] + g[3]) / 2, 1) == k], default=st.left)
             row = sorted((a for a in accs if a[4] == kind and a[0] >= clef_end - 0.3 * il and st.left <= a[0] < st.right
                           and signs._staff_of(system, signs._pitch_y(a, il), 6) == k), key=lambda a: a[0])
-            run = row[:1]
+            run = row[:1] if row and row[0][0] - clef_end < 3 * il else []
             for a in row[1:abs(key)]:
                 if a[0] - run[-1][2] < 1.5 * il:
                     run.append(a)
@@ -352,7 +352,6 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
     for e in sorted((e for e in events if e.heads), key=lambda e: e.x):
         top, bottom = system.staves[e.staff]
         sp = (bottom - top) / 4     # (this staff's own spacing: a page's staves differ a little)
-        top += _drift(found, system, e.staff, e.x, sp)
         clef = clefs.get(staff_no[e.staff])
         middle = signs._middle(clef) if clef else None
         if middle is None:
@@ -362,7 +361,10 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
             yc = (h[1] + h[3]) / 2
             diatonic = middle + 4 - round((yc - top) / (sp / 2))
             theirs = seen((h[0] + h[2]) / 2, yc) if seen else None
-            if theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1:
+            ledger = abs(theirs[1]) > 5 if theirs else False
+            if theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1 and (trust or not ledger):
+                # (where the reader made up a dot, from a ledger line's end beside a head,
+                # it counted that ledger line out: its place for a note on ledger lines is not taken)
                 # (a step apart: the reader fits heads to the staff and ledger lines; the
                 # detector's box is pulled by ink beside the head, a ledger line in a photo)
                 diatonic = middle - theirs[1]
@@ -380,7 +382,7 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
     return True
 
 
-def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction):
+def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool = True):
     """The part's bar under stack st read from the detector: [(staff number, voices)], or
     None where it cannot be read so that it holds together."""
     found = _found(book, system.sheet - 1)
@@ -419,7 +421,7 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
         return None
     out = [(staff_no[k], timed[k]) for k in ks]
     clefs, key, _ = _clefs_keys(part, st.measure)
-    if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen):
+    if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
         return None
     return out
 
@@ -552,6 +554,10 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
                             ET.SubElement(n, "dot")
                     if note is not None and note[3]:
                         ET.SubElement(n, "accidental").text = note[3]
+                    if e.tup != 1:
+                        tm = ET.SubElement(n, "time-modification")
+                        ET.SubElement(tm, "actual-notes").text = "3"
+                        ET.SubElement(tm, "normal-notes").text = "2"
                     if e.up is not None and note is not None:
                         ET.SubElement(n, "stem").text = "up" if e.up else "down"
                     ET.SubElement(n, "staff").text = str(staff_no)
@@ -574,6 +580,14 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
                                 if keep:
                                     new = ET.SubElement(n, "notations")
                                     new.extend(copy.deepcopy(c) for c in keep)
+                    if e.tup != 1 and i == 0:
+                        same_group = [f for f in g if f.group == e.group]
+                        edge = "start" if e is same_group[0] else "stop" if e is same_group[-1] else None
+                        if edge:
+                            nt = n.find("notations")
+                            if nt is None:
+                                nt = ET.SubElement(n, "notations")
+                            ET.SubElement(nt, "tuplet", type=edge)
                     n[:] = sorted(n, key=lambda el: NOTE_ORDER.index(el.tag) if el.tag in NOTE_ORDER else len(NOTE_ORDER))
                     if i == 0:
                         firsts[id(e)] = n
@@ -587,18 +601,28 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
         m.append(el)
 
 
+def _finer(score: ET.Element, k: int):
+    """Every division of the score cut into k (all lengths times k)."""
+    for el in score.iter():
+        if el.tag in ("divisions", "duration") and el.text and el.text.strip().lstrip("-").isdigit():
+            el.text = str(int(el.text) * k)
+
+
 def first_voice_of_bar(staff_no: int, read) -> bool:
     return staff_no == read[0][0]
 
 
-def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]]) -> set[tuple[int, int]]:
+def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
+          distrust: set[tuple[int, int]] = frozenset()) -> tuple[set, set]:
     """Read again from the detector the bars in doubt ((part, measure), as the reader
     numbered them) where the reading holds together and differs from the reader's.
-    Returns the bars put in place."""
+    Returns the bars put in place, and the bars it read the same as the reader (two
+    readings agreeing: about nine in ten right). In bars in `distrust` (the reader made up
+    a sign there, from the ink of one it misread) the reader's note positions are not used."""
     if not doubt or not book.pages:
-        return set()
+        return set(), set()
     parts = score.findall("part")
-    done = set()
+    done, same = set(), set()
     for system in book.systems:
         for st in system.stacks:
             for pi, part in enumerate(parts):
@@ -613,16 +637,21 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]]) -> set[tup
                 if meter is None:
                     continue
                 try:
-                    read = read_bar(book, system, st, pi, part, meter)
+                    read = read_bar(book, system, st, pi, part, meter, (pi, st.measure) not in distrust)
                 except Exception:
                     read = None
+                if read is not None and _ours(read) == _as_read(m, div):
+                    same.add((pi, st.measure))
                 if read is None or _ours(read) == _as_read(m, div):
                     continue
                 if any((e.length * 4 * div).denominator != 1 for _, vs in read for g in vs for e in g):
-                    continue
+                    if any((e.length * 12 * div).denominator != 1 for _, vs in read for g in vs for e in g):
+                        continue
+                    _finer(score, 3)       # (thirds of the score's divisions: a triplet)
+                    clefs, key, div = _clefs_keys(part, st.measure)
                 _write(m, read, div, st, meter)
                 done.add((pi, st.measure))
-    return done
+    return done, same
 
 
 def _meter(part: ET.Element, m: int) -> Fraction | None:

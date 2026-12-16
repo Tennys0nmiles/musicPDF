@@ -93,6 +93,7 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
             times[pi] = sorted(times.get(pi, []) + extra)
     for pi, part in enumerate(score.findall("part")):
         _fix_part(part, clefs.get(pi, {}), keys.get(pi))
+        _fix_by_heads(part, pi, clefs.get(pi, {}), book)
         _fix_times(part, times.get(pi, []))
     printed, dots, shapes = _printed_notes(book, music)
     doubtful = set()
@@ -1127,6 +1128,97 @@ def _fix_part(part: ET.Element, printed_clefs: dict[int, list], printed_keys: li
     if key_wrong:
         _rewrite_keys(measures, keyed)
     return changed
+
+
+def _fix_by_heads(part: ET.Element, pi: int, printed_clefs: dict[int, list], book: Book) -> set[int]:
+    """Notes pitched under a clef the line does not print. The reader pitches each line's
+    notes by the clef it saw on that line; what it writes as the score's clefs may differ
+    (a clef it made up beside the printed one, kept in force over later lines). Each note's
+    head says where it stands on the staff: paired with the staff's notes, highest with
+    highest, a bar's heads give the clef its notes were pitched under. Where nearly all of a
+    line's bars agree on one that is not the printed clef, the line's notes on that staff
+    move by the difference (and the staff's clefs are written as printed)."""
+    measures = part.findall("measure")
+    walk = _walk(part)
+    notes = [(m, t, el) for m, t, el in walk if el.tag == "note" and el.find("pitch") is not None]
+    by_bar: dict[tuple, list] = {}
+    for m, t, el in notes:
+        by_bar.setdefault((m, int(el.findtext("staff") or 1)), []).append(el)
+    heads: dict[tuple, list] = {}
+    for h in book.heads:
+        if h.part == pi:
+            heads.setdefault((h.measure, h.staff), []).append(h.pitch)
+    shifts: dict[int, int] = {}
+    moved: set[int] = set()
+    fixed_staves: set[int] = set()
+    for system in book.systems:
+        bars = [st.measure for st in system.stacks if st.measure < len(measures)]
+        for staff in sorted({s for p, s in system.staff_parts if p == pi}):
+            printed = printed_clefs.get(staff)
+            if not printed or not bars:
+                continue
+            votes: Counter = Counter()
+            for m in bars:
+                clef = _at(printed, m, Fraction(0))
+                ns, hs = by_bar.get((m, staff), []), heads.get((m, staff), [])
+                if (clef is None or _middle(clef) is None or not ns or len(ns) != len(hs)
+                        or any(em == m and et > 0 for em, et, _ in printed)):
+                    continue   # (a clef changing in the bar, or notes and heads not one to one)
+                pairs = Counter(d + p for d, p in zip(sorted(_diatonic(n) for n in ns), sorted(hs, reverse=True)))
+                mid, agree = pairs.most_common(1)[0]
+                if agree >= 0.8 * len(ns):
+                    votes[mid - _middle(clef)] += len(ns)
+            if not votes:
+                continue
+            off, n = votes.most_common(1)[0]
+            if off == 0 or n < 6 or n < 0.8 * sum(votes.values()):
+                continue
+            for m in bars:
+                for el in by_bar.get((m, staff), []):
+                    shifts[id(el)] = -off
+                moved.add(m)
+            fixed_staves.add(staff)
+    if not shifts:
+        return set()
+    read_keys = [(m, t, int(k.findtext("fifths"))) for m, t, el in walk if el.tag == "attributes"
+                 for k in el.findall("key") if (k.findtext("fifths") or "").lstrip("-").isdigit()]
+    _repitch(notes, shifts, set(), read_keys)
+    for staff in fixed_staves:
+        _rewrite_clefs(part, measures, staff, printed_clefs[staff], walk)
+    return moved
+
+
+STACCATO = 0xE4A2
+
+
+def made_up_marks(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """(part, measure) where the reading has more staccato dots than the detector sees on
+    the page there: a speck, or the ink of another sign (a triplet's 3, a ledger line, a
+    head) the reader took for a dot. Where it did, it often misread what was there: the
+    bar is in doubt. (Pages the detector read only.)"""
+    found = getattr(book, "_found", {})
+    out = set()
+    parts = score.findall("part")
+    for system in book.systems:
+        f = found.get(system.sheet - 1)
+        if f is None:
+            continue
+        il = system.interline
+        dots = [g for g in f.signs if g[4] == STACCATO and g[5] >= 0.3]
+        for st in system.stacks:
+            for pi, part in enumerate(parts):
+                ms = part.findall("measure")
+                ks = [k for k, (p_, _) in enumerate(system.staff_parts) if p_ == pi]
+                if st.measure >= len(ms) or not ks:
+                    continue
+                read = sum(1 for n in ms[st.measure].iter("note") for _ in n.iter("staccato"))
+                if not read:
+                    continue
+                top, bottom = system.staves[ks[0]][0] - 4 * il, system.staves[ks[-1]][1] + 4 * il
+                seen = sum(1 for g in dots if st.left <= (g[0] + g[2]) / 2 < st.right and top <= (g[1] + g[3]) / 2 <= bottom)
+                if read > seen:
+                    out.add((pi, st.measure))
+    return out
 
 
 def _merged_keys(printed: list, read: list) -> list:

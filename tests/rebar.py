@@ -23,7 +23,7 @@ import detector, engrave, rebar  # noqa: E402
 from omr import Stack, System  # noqa: E402
 from reader import staves as staff_finder  # noqa: E402
 
-DIV = 4   # divisions per quarter
+DIV = 12  # divisions per quarter (thirds too: a triplet)
 # per bar, per staff, per voice: notes as (pitches or "r", quarters, dots, stem); pitches
 # as "C5", "F#4", "Fn4" (a natural printed)
 BARS = [
@@ -38,6 +38,9 @@ BARS = [
     {1: [[(["D5"], 4, 0, None)],
          [(["B4"], 1, 0, "down"), (["A4"], 1, 0, "down"), (["G4"], 1, 0, "down"), (["F#4"], 1, 0, "down")]],
      2: [[(["G2"], 1.5, 1, "up"), (["A2"], .5, 0, "up"), (["B2"], 2, 0, "up")]]},
+    {1: [[(["C5"], .5, 0, "down", 1), (["D5"], .5, 0, "down", 1), (["E5"], .5, 0, "down", 1),
+          (["F#5"], 1, 0, "down"), (["G5"], 2, 0, "down")]],
+     2: [[(["C3"], 4, 0, None)]]},
 ]
 TYPES = {4: "whole", 3: "half", 2: "half", 1.5: "quarter", 1: "quarter", .5: "eighth"}
 
@@ -70,7 +73,8 @@ def score() -> bytes:
                     ET.SubElement(b, "duration").text = str(4 * DIV)
                 first = False
                 eighths = [k for k, nt in enumerate(notes) if nt[1] == .5 and nt[0] != "r" and nt[2] == 0]
-                for k, (pitches, q, dots, stem) in enumerate(notes):
+                trip = [k for k, nt in enumerate(notes) if len(nt) > 4]
+                for k, (pitches, q, dots, stem, *tup) in enumerate(notes):
                     for j, p in enumerate(["r"] if pitches == "r" else pitches):
                         n = ET.SubElement(m, "note")
                         if j:
@@ -83,19 +87,26 @@ def score() -> bytes:
                             if "#" in p:
                                 ET.SubElement(pe, "alter").text = "1"
                             ET.SubElement(pe, "octave").text = p[-1]
-                        ET.SubElement(n, "duration").text = str(int(q * DIV))
+                        ET.SubElement(n, "duration").text = str(int(q * DIV * (2 / 3 if tup else 1)))
                         ET.SubElement(n, "voice").text = str(1 + v + 4 * (staff - 1))
                         ET.SubElement(n, "type").text = TYPES[q]
                         for _ in range(dots):
                             ET.SubElement(n, "dot")
                         if p != "r" and "n" in p:
                             ET.SubElement(n, "accidental").text = "natural"
+                        if tup:
+                            tm = ET.SubElement(n, "time-modification")
+                            ET.SubElement(tm, "actual-notes").text = "3"
+                            ET.SubElement(tm, "normal-notes").text = "2"
                         if stem and p != "r":
                             ET.SubElement(n, "stem").text = stem
                         ET.SubElement(n, "staff").text = str(staff)
-                        if k in eighths and len(eighths) > 1 and j == 0:
+                        group = trip if k in trip else [e for e in eighths if e not in trip]
+                        if k in group and len(group) > 1 and j == 0:
                             ET.SubElement(n, "beam", number="1").text = (
-                                "begin" if k == eighths[0] else "end" if k == eighths[-1] else "continue")
+                                "begin" if k == group[0] else "end" if k == group[-1] else "continue")
+                        if tup and j == 0 and k in (trip[0], trip[-1]):
+                            ET.SubElement(ET.SubElement(n, "notations"), "tuplet", type="start" if k == trip[0] else "stop")
                     # (the pitch "Fn4": a natural printed; its pitch is F)
         for n in m.iter("step"):
             n.text = n.text[0]
@@ -111,6 +122,17 @@ def main():
     gray = np.asarray(pypdfium2.PdfDocument(pdf)[0].render(scale=300 / 72, grayscale=True).to_pil().convert("L"))
     page = staff_finder.find(gray)
     found = detector.page(gray, page.space)
+    # The engraver prints a triplet's 3 as small italic text, not in the music font: the
+    # detector, trained on music fonts, does not see it. Put it where the PDF printed it.
+    doc = pypdfium2.PdfDocument(pdf)
+    tp, h = doc[0].get_textpage(), doc[0].get_height()
+    k = 300 / 72
+    for i in range(tp.count_chars()):
+        if tp.get_text_range(i, 1) == "3":
+            l, b, r, t = tp.get_charbox(i)
+            box = (l * k, (h - t) * k, r * k, (h - b) * k)
+            if not any(g[4] == rebar.TRIPLET and abs(g[0] - box[0]) < 20 and abs(g[1] - box[1]) < 20 for g in found.signs):
+                found.signs.append((*box, rebar.TRIPLET, 0.9))
     sy = page.systems[0]
     sts = [page.staves[k] for k in sy.staves]
     x0 = sts[0].x0

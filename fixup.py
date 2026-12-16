@@ -85,12 +85,14 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     import columns   # the bars still in doubt, timed from where their notes stand
     guessed_rhythm |= columns.solve(score)
     import rebar     # ... or read again from what the trained detector sees
-    mode = os.environ.get("MUSICPDF_REBAR", "0")   # (off until it reads piano bars: see rebar.py)
+    mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
+    made_up = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
+    reread, agreed = set(), set()
     if mode != "0":
-        doubt = guessed_rhythm | doubtful | _unfilled(score)
-        if mode == "all":   # (to measure it: every bar it can read)
+        doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up
+        if mode == "all":   # (every bar it can read)
             doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
-        rebar.solve(score, book, doubt)
+        reread, agreed = rebar.solve(score, book, doubt, made_up)
     _shared_ties(score)
     _set_harmony(score, chords)
     unsure = _unsure_measures(book, used) | guessed_rhythm
@@ -102,6 +104,10 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     unsure |= _untimed(score)
     unsure |= _split_parts(score) | doubtful
     unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
+    # A bar read again differently, or with a sign the print lacks (the reader took the ink
+    # of what it misread for a dot), is checked by eye. (Two readings agreeing do not clear
+    # a doubt: both take the page's layout from the reader, and share its mistakes there.)
+    unsure |= reread | made_up
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
