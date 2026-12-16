@@ -140,11 +140,18 @@ def _f_clef():
 
 
 def _c_clef():
-    bars = [box(0, -2, 0.45, 2), box(0.65, -2, 0.78, 2)]
-    top = brush([(0.85, -0.1, 0.12), (1.3, -0.6, 0.16), (1.6, -1.3, 0.2), (2.1, -1.95, 0.24),
-                 (2.6, -1.6, 0.26), (2.55, -0.9, 0.22), (2.0, -0.8, 0.14)], 10)
-    bottom = [(x, -y) for x, y in top]
-    return Glyph(bars + [top, bottom], [(2.1, -0.95, 0.3, 0.3, 0, None), (2.1, 0.95, 0.3, 0.3, 0, None)], width=2.8)
+    # The engraved alto/tenor clef: a heavy bar and a thin one the height of the staff, and
+    # beside them two lobes like a "3", meeting at a point on the clef's line. Each lobe
+    # runs from that point out and round: thin where it leaves the point, swelling to its
+    # full weight down the right side, thin again over the top, and ending in a ball tucked
+    # inside the lobe's upper corner.
+    bars = [box(0, -2.04, 0.42, 2.04), box(0.6, -2.04, 0.72, 2.04)]
+    upper = [(0.74, 0.0, 0.06), (1.0, -0.13, 0.13), (1.45, -0.27, 0.2), (1.95, -0.36, 0.27),
+             (2.33, -0.62, 0.36), (2.47, -1.1, 0.42), (2.35, -1.6, 0.34), (2.0, -1.94, 0.2),
+             (1.6, -2.0, 0.12), (1.36, -1.82, 0.1)]
+    lobes = [brush(upper, 12), brush([(x, -y, w) for x, y, w in upper], 12)]
+    balls = [(1.52, -1.47, 0.34, 0.34, 0, None), (1.52, 1.47, 0.34, 0.34, 0, None)]
+    return Glyph(bars + lobes, balls, width=2.75)
 
 
 CLEFS = {"G": _g_clef(), "F": _f_clef(), "C": _c_clef()}
