@@ -21,36 +21,37 @@
 </head>
 <body>
 <h1>musicPDF: accuracy and remaining errors</h1>
-<p class="sub">Updated 2026-12-16 (evening). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
+<p class="sub">Updated 2026-12-16 (night). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
 
 <h2>Accuracy by kind of page</h2>
 <table>
 <tr><th>Set</th><th class="n">Morning 12-15</th><th class="n">12-15 night</th><th class="n">Now</th><th class="meter">Now</th></tr>
 <tr><td>Real scans (1920s songs, 7 pages)</td><td class="n">89</td><td class="n">100</td><td class="n"><b>107 / 121</b> (88%)</td><td class="meter"><div class="track"><div class="fill" style="width:88.4%"></div></div></td></tr>
 <tr><td>Real phone photos (same pages)</td><td class="n">67</td><td class="n">80</td><td class="n"><b>99 / 121</b> (82%)</td><td class="meter"><div class="track"><div class="fill" style="width:81.8%"></div></div></td></tr>
-<tr><td>iPhone photos (81 photos of 10 printed pages)</td><td class="n"></td><td class="n">2121*</td><td class="n"><b>2401 / 2681</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:89.6%"></div></div></td></tr>
+<tr><td>iPhone photos (81 photos of 10 printed pages)</td><td class="n"></td><td class="n">2121*</td><td class="n"><b>2503 / 2681</b> (93%)</td><td class="meter"><div class="track"><div class="fill" style="width:93.4%"></div></div></td></tr>
 <tr><td>Old printed piano pages (19th c., 20 pages)</td><td class="n"></td><td class="n">102</td><td class="n"><b>168 / 565</b> (30%)</td><td class="meter"><div class="track"><div class="fill" style="width:29.7%"></div></div></td></tr>
 <tr><td>Simulated scans, OpenScore</td><td class="n">377</td><td class="n">385</td><td class="n"><b>388 / 466</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:83.3%"></div></div></td></tr>
 <tr><td>Simulated scans, Mutopia</td><td class="n">338</td><td class="n">346</td><td class="n"><b>386 / 545</b> (71%)</td><td class="meter"><div class="track"><div class="fill" style="width:70.8%"></div></div></td></tr>
 <tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">420</td><td class="n"><b>420 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.1%"></div></div></td></tr>
 <tr><td>Born-digital PDFs, MuseScore set</td><td class="n"></td><td class="n">701</td><td class="n"><b>702 / 727</b> (97%)</td><td class="meter"><div class="track"><div class="fill" style="width:96.6%"></div></div></td></tr>
 <tr><td>Born-digital PDFs, set 3</td><td class="n"></td><td class="n">957</td><td class="n"><b>958 / 970</b> (99%)</td><td class="meter"><div class="track"><div class="fill" style="width:98.8%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, Mutopia (LilyPond; checked against MIDI)</td><td class="n"></td><td class="n">376</td><td class="n"><b>398 / 521</b> (76%)</td><td class="meter"><div class="track"><div class="fill" style="width:76.4%"></div></div></td></tr>
 </table>
-<p class="note">* iPhone photos were first scored on the morning of 12-16. Old prints are the PRAIG Polish scans with published transcriptions (pencil-marked pages left out; one page has no kept reading). Real scans and photos: 2 pieces, 7 pages, 121 bars, each scanned and photographed. The simulated and born-digital sets (many pieces) guard against changes that only suit the real ones.</p>
+<p class="note">* iPhone photos were first scored on the morning of 12-16. Old prints are the PRAIG Polish scans with published transcriptions (pencil-marked pages left out; one page has no kept reading). Real scans and photos: 2 pieces, 7 pages, 121 bars, each scanned and photographed. The simulated scans are scored on kept readings; read fresh with reader mp10 they come to 404&ndash;415 and 387 (the reader gives a page different results from run to run, up to about ten bars, so only totals over many pages count). iPhone photos: read fresh with reader mp10. The simulated and born-digital sets (many pieces) guard against changes that only suit the real ones.</p>
 
 <h2>What the remaining wrong bars are</h2>
 <table>
-<tr><th>Kind</th><th class="n">iPhone photos (280 wrong, 269 classed)</th><th class="meter"></th><th class="n">Old prints (397 wrong, 388 classed)</th><th class="meter"></th></tr>
-<tr><td>Bar not read (a missed barline runs two together; a curled line's ends)</td><td class="n">90</td><td class="meter"><div class="track"><div class="fill bad" style="width:58.8%"></div></div></td><td class="n">16</td><td class="meter"><div class="track"><div class="fill bad" style="width:10.5%"></div></div></td></tr>
-<tr><td>Accidental wrong (most on curled photos)</td><td class="n">64</td><td class="meter"><div class="track"><div class="fill bad" style="width:41.8%"></div></div></td><td class="n">28</td><td class="meter"><div class="track"><div class="fill bad" style="width:18.3%"></div></div></td></tr>
-<tr><td>Extra notes</td><td class="n">43</td><td class="meter"><div class="track"><div class="fill bad" style="width:28.1%"></div></div></td><td class="n">25</td><td class="meter"><div class="track"><div class="fill bad" style="width:16.3%"></div></div></td></tr>
-<tr><td>Notes missing and extra</td><td class="n">31</td><td class="meter"><div class="track"><div class="fill bad" style="width:20.3%"></div></div></td><td class="n">89</td><td class="meter"><div class="track"><div class="fill bad" style="width:58.2%"></div></div></td></tr>
-<tr><td>Notes missing</td><td class="n">19</td><td class="meter"><div class="track"><div class="fill bad" style="width:12.4%"></div></div></td><td class="n">153</td><td class="meter"><div class="track"><div class="fill bad" style="width:100.0%"></div></div></td></tr>
-<tr><td>Rhythm</td><td class="n">11</td><td class="meter"><div class="track"><div class="fill bad" style="width:7.2%"></div></div></td><td class="n">32</td><td class="meter"><div class="track"><div class="fill bad" style="width:20.9%"></div></div></td></tr>
-<tr><td>Grace notes (left for checking by hand)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill bad" style="width:4.6%"></div></div></td><td class="n">24</td><td class="meter"><div class="track"><div class="fill bad" style="width:15.7%"></div></div></td></tr>
-<tr><td>A step or octave off</td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:2.6%"></div></div></td><td class="n">21</td><td class="meter"><div class="track"><div class="fill bad" style="width:13.7%"></div></div></td></tr>
+<tr><th>Kind</th><th class="n">iPhone photos (178 wrong, 168 classed)</th><th class="meter"></th><th class="n">Old prints (397 wrong, 388 classed)</th><th class="meter"></th></tr>
+<tr><td>Bar not read (a missed barline runs two together; a curled line's ends)</td><td class="n">42</td><td class="meter"><div class="track"><div class="fill bad" style="width:100.0%"></div></div></td><td class="n">16</td><td class="meter"><div class="track"><div class="fill bad" style="width:10.5%"></div></div></td></tr>
+<tr><td>Accidental wrong</td><td class="n">29</td><td class="meter"><div class="track"><div class="fill bad" style="width:69.0%"></div></div></td><td class="n">28</td><td class="meter"><div class="track"><div class="fill bad" style="width:18.3%"></div></div></td></tr>
+<tr><td>Extra notes (most are grace notes read as ordinary notes)</td><td class="n">38</td><td class="meter"><div class="track"><div class="fill bad" style="width:90.5%"></div></div></td><td class="n">25</td><td class="meter"><div class="track"><div class="fill bad" style="width:16.3%"></div></div></td></tr>
+<tr><td>Notes missing and extra</td><td class="n">25</td><td class="meter"><div class="track"><div class="fill bad" style="width:59.5%"></div></div></td><td class="n">89</td><td class="meter"><div class="track"><div class="fill bad" style="width:58.2%"></div></div></td></tr>
+<tr><td>Notes missing</td><td class="n">11</td><td class="meter"><div class="track"><div class="fill bad" style="width:26.2%"></div></div></td><td class="n">153</td><td class="meter"><div class="track"><div class="fill bad" style="width:100.0%"></div></div></td></tr>
+<tr><td>Rhythm</td><td class="n">8</td><td class="meter"><div class="track"><div class="fill bad" style="width:19.0%"></div></div></td><td class="n">32</td><td class="meter"><div class="track"><div class="fill bad" style="width:20.9%"></div></div></td></tr>
+<tr><td>Grace notes (left for checking by hand)</td><td class="n">9</td><td class="meter"><div class="track"><div class="fill bad" style="width:21.4%"></div></div></td><td class="n">24</td><td class="meter"><div class="track"><div class="fill bad" style="width:15.7%"></div></div></td></tr>
+<tr><td>A step or octave off</td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:14.3%"></div></div></td><td class="n">21</td><td class="meter"><div class="track"><div class="fill bad" style="width:13.7%"></div></div></td></tr>
 </table>
-<p class="note">From <code>xkinds2.py</code> on the latest rescored readings. Real scans (14 wrong): extra notes 5, missing 4, accidental 2, rhythm 2, not read 1. Real phone photos (22): extra notes 9, rhythm 6, missing 3, accidental 2, grace 1, not read 1.</p>
+<p class="note">From <code>xkinds2.py</code> on the latest rescored readings. Real scans (14 wrong): extra notes 5, missing 4, accidental 2, rhythm 2, not read 1. Real phone photos (22): extra notes 9, rhythm 6, missing 3, accidental 2, grace 1, not read 1. On the iPhone photos 36 of the 168 wrong bars hold grace notes (a turn's three small notes read as ordinary ones, most of the "extra notes"). On the old prints a bar with notes missing typically lacks 70% of them: whole voices lost, with keys misread on some lines.</p>
 
 <h2>Why the re-reader still gives up (old prints, 530 doubtful bars)</h2>
 <table>
@@ -64,11 +65,10 @@
 
 <h2>Remaining issues, biggest first</h2>
 <ol>
-<li><b>Old prints: notes the reader loses</b> (153 bars missing notes), where the re-reader cannot rebuild the bar (above).</li>
-<li><b>Photos: missed barlines</b> (12 pairs of bars run together): split a bar where the detector's barline mask shows one and the reading fills two.</li>
-<li><b>Photos: accidentals</b> (64 bars), most on curled pages.</li>
-<li><b>Born-digital Mutopia</b> (MIDI-checked, 184 wrong of 545 on 12-15): arioso's cello page, Tschaikowsky's wrong beats.</li>
-<li><b>Grace notes</b>: left for review by hand (owner's call).</li>
+<li><b>Old prints: notes the reader loses</b> (153 bars missing notes, typically 70% of a bar's), where the re-reader cannot rebuild the bar (above); keys misread on some lines (pol004, pol010, pol015) and a key change missed (pol017).</li>
+<li><b>Grace notes</b> (36 photo bars, 24 old-print bars): left for review by hand (owner's call).</li>
+<li><b>Photos: bars not read</b> (42), now a few per piece, often the same bar on every photo of a piece (the reader's trouble with that print, not the photo); missed barlines run two bars together.</li>
+<li><b>Born-digital PDFs</b>: nearly all their wrong bars are rhythm (MuseScore set 23 of 25, OpenScore 22 of 46); Mutopia 123 wrong bars spread over many pieces.</li>
 </ol>
 
 <h2>Changes on 12-16, in order</h2>
@@ -80,6 +80,11 @@
 <tr><td>Photos and faint prints: curled staves followed, angled ones evened, faint strokes kept (0ad82d2)</td><td>iPhone fresh 2268 → 2303 (angled 72% → 83%); old prints fresh 63 → 125</td></tr>
 <tr><td>Re-reader: stems joined, beams counted past the stem's end, a chord's dots once; crash fixed (67ab058)</td><td>old prints 129 → 168; simulated scans +1, +2</td></tr>
 <tr><td>Multi-bar rests on photos, from the detector's digits and H-bars (67ab058)</td><td>iPhone 2303 → 2401</td></tr>
+<tr><td>Keys on curled lines: a first line with no clef seen, signs moved off their lines (baa94c1)</td><td>iPhone 2401 → 2421</td></tr>
+<tr><td>A photo's far line out of focus: staff lines mended on any staff whose lines broke (67d6fbc)</td><td>iPhone fresh 2421 → 2437; three angled photos' first lines read</td></tr>
+<tr><td>Curled staves followed past rests and notes, the line gap followed as it narrows (67d6fbc)</td><td>iPhone fresh 2437 → 2493 (curled 85% → 90%, curled in shadow 80% → 86%)</td></tr>
+<tr><td>Reader release mp10: removing a dot no longer loses the page (806b6f2)</td><td>a curled photo 0 → 22 of 33</td></tr>
+<tr><td>Point-by-point staff fit taken out again: no gain</td><td>iPhone 2493 → 2503 (noise)</td></tr>
 </table>
 <p class="note">Also: the engraver's alto/tenor clef redrawn in the engraved style (8278036). Kept up to date with each measured change (see <code>dev/STATUS.md</code> for how each number is measured).</p>
 </body>
