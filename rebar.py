@@ -22,6 +22,7 @@ grace note, a clef changing in the bar, a head of an odd shape) leaves the bar a
 Lyrics, slurs, ties and articulations go over from the reader's notes at the same place.
 """
 import copy
+import os
 import itertools
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ RESTS = {WHOLE_REST: Fraction(1), 0xE4E4: Fraction(1, 2), 0xE4E5: Fraction(1, 4)
 TYPES = {Fraction(1): "whole", Fraction(1, 2): "half", Fraction(1, 4): "quarter", Fraction(1, 8): "eighth",
          Fraction(1, 16): "16th", Fraction(1, 32): "32nd", Fraction(1, 64): "64th"}
 # signs this reading does not know: a bar showing one is left as read
+SPLIT = None   # (to measure: a list, given (measure, onset, detector's, reader's diatonic, key, ledger) where a step apart)
 TRIPLET = 0xE883
 UNKNOWN = {0xE0A5, 0xE0A0, 0xE4EE, 0xE220, *(set(range(0xE880, 0xE88A)) - {TRIPLET})}
 SURE = signs.SURE
@@ -359,10 +361,21 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
         e.notes = []
         for h in e.heads:
             yc = (h[1] + h[3]) / 2
-            diatonic = middle + 4 - round((yc - top) / (sp / 2))
+            # where the head is measured by the staff lines there (a photo's staves curve)
+            # and, beyond the staff, by the ledger lines counted, the detector's place holds
+            ltop, lsp, measured = _local_staff(found, (h[0] + h[2]) / 2, top, bottom, il) if LOCAL and found is not None else (top, sp, False)
+            diatonic = middle + 4 - round((yc - ltop) / (lsp / 2))
+            if measured and abs(middle - diatonic) >= 5:
+                pos = _ledger_pos(found, h, ltop, lsp, il, middle - diatonic > 0)
+                if pos is None:
+                    measured = False
+                else:
+                    diatonic = middle - pos
             theirs = seen((h[0] + h[2]) / 2, yc) if seen else None
             ledger = abs(theirs[1]) > 5 if theirs else False
-            if theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1 and (trust or not ledger):
+            if SPLIT is not None and theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1:
+                SPLIT.append((st.measure, e.onset, diatonic, middle - theirs[1], key, ledger))
+            if not measured and theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1 and (trust or not ledger):
                 # (where the reader made up a dot, from a ledger line's end beside a head,
                 # it counted that ledger line out: its place for a note on ledger lines is not taken)
                 # (a step apart: the reader fits heads to the staff and ledger lines; the
@@ -424,6 +437,72 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
         return None
     return out
+
+
+LOCAL = os.environ.get("MUSICPDF_LOCAL_STAFF", "0") == "1"   # (helps real photos, hurts simulated scans: see dev/STATUS.md)
+
+
+def _local_staff(found, x: float, top: float, bottom: float, il: float) -> tuple[float, float, bool]:
+    """The staff's top line and spacing where it is at x (a photo's staves curve and tilt):
+    the five lines of the detector's staff-line mask in a column two spaces wide. The
+    straight staff where they are not found (and False)."""
+    mask = found.masks.get("staffLine")
+    if mask is None:
+        return top, (bottom - top) / 4, False
+    c = found.cell
+    x0, x1 = max(int((x - il) * c), 0), min(int((x + il) * c) + 1, mask.shape[1])
+    y0, y1 = max(int((top - il) * c), 0), min(int((bottom + il) * c) + 1, mask.shape[0])
+    if x1 <= x0 or y1 - y0 < 8:
+        return top, (bottom - top) / 4, False
+    prof = mask[y0:y1, x0:x1].mean(axis=1)
+    rows = [i for i in range(1, len(prof) - 1) if prof[i] >= 0.3 and prof[i] >= prof[i - 1] and prof[i] > prof[i + 1]]
+    lines = []
+    for i in rows:   # (one row a line: the strongest of a run)
+        if lines and i - lines[-1] < 0.5 * il * c:
+            if prof[i] > prof[lines[-1]]:
+                lines[-1] = i
+            continue
+        lines.append(i)
+    if len(lines) != 5:
+        return top, (bottom - top) / 4, False
+    gaps = np.diff(lines)
+    if gaps.std() > 0.25 * gaps.mean():
+        return top, (bottom - top) / 4, False
+    return (y0 + lines[0] + 0.5) / c, (lines[-1] - lines[0]) / c / 4, True
+
+
+def _ledger_pos(found, h, top: float, sp: float, il: float, below: bool):
+    """A head beyond the staff placed by the ledger lines between it and the staff (the
+    detector's ledger-line mask in the head's column): on the last of them when it runs
+    through the head's middle, else in the space past it. None where none is seen."""
+    mask = found.masks.get("ledgerLine")
+    if mask is None:
+        return None
+    c = found.cell
+    yc, hh = (h[1] + h[3]) / 2, h[3] - h[1]
+    edge = top + 4 * sp if below else top
+    lo, hi = (edge + 0.25 * sp, yc + 0.3 * hh) if below else (yc - 0.3 * hh, edge - 0.25 * sp)
+    x0, x1 = max(int(h[0] * c), 0), min(int(h[2] * c) + 1, mask.shape[1])
+    y0, y1 = max(int(lo * c), 0), min(int(hi * c) + 1, mask.shape[0])
+    if x1 <= x0 or y1 <= y0 + 1:
+        return None
+    prof = mask[y0:y1, x0:x1].mean(axis=1)
+    lines = []
+    for i in range(len(prof)):
+        if prof[i] < 0.3:
+            continue
+        if lines and i - lines[-1][-1] <= 1:
+            lines[-1].append(i)
+        else:
+            lines.append([i])
+    if not lines:
+        return None
+    ys = [(y0 + (g[0] + g[-1]) / 2 + 0.5) / c for g in lines]
+    last = ys[-1] if below else ys[0]
+    k = len(ys)
+    on = abs(last - yc) < 0.25 * hh
+    n = 4 + 2 * k + (0 if on else 1)
+    return n if below else -n
 
 
 def _midi(step: str, alter: int, octave: int) -> int:

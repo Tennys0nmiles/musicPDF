@@ -71,6 +71,22 @@ the tsv files (the detector runs before Audiveris; reuse its `Found` in `signs`)
 Next after that: Audiveris's heads, stems and beams from the detector (the owner wants
 the whole symbol stage swapped, measured step by step).
 
+Measured (`dev/eval/omrdet.sh`, real pages, re-reader on unsure bars): scans 93 → 93
+(Gallagher bar 3's triplet fixed; bar 20 lost, as its made-up staccato no longer sent it
+to the re-reader), photos 74 → 75. `MUSICPDF_UNSEEN` 1/3 and 0 gave the same.
+
+## Note positions: the detector's heads measured locally (2026-12-15)
+
+`dev/eval/heads.py` / `heads.sh`: where the re-reader's head (detector box) and
+Audiveris's are a step apart, which the answer has. With one straight staff per line,
+photos had 59 such heads, Audiveris right in 44, the detector in 2: the fault was the
+straight staff, not the detector. `rebar._local_staff` (the five lines of the detector's
+staff-line mask in the head's column) and `rebar._ledger_pos` (ledger lines counted in
+the head's column; on the last one when it runs through the head's middle) leave 3, all
+three the detector right; scans had none either way. Measured heads keep the detector's
+place (`MUSICPDF_LOCAL_STAFF`, default on); the old rule (Audiveris's place when a step
+apart) holds only where the lines cannot be measured.
+
 ## Known wrong bars worth knowing (real pages)
 
 - Gallagher p1 (scan): bars 1–2 a grace note's sharp applied to the main note; bar 3 a
@@ -82,6 +98,19 @@ the whole symbol stage swapped, measured step by step).
   Audiveris's position (detector positions drift on photos).
 - Specks on scans are not more common near errors (0.3% of heads in wrong bars vs 1.0%
   in right ones): not a signal.
+
+## Wrong bars by cause (`dev/eval/causes.py`, 2026-12-15, local staff on)
+
+Scans 26 wrong: layout 10, notes missing 6, several 3, extra 2, grace 2, timing 2, step 1.
+Photos 45 wrong: layout 23 (16 = Gallagher p3 photo, Audiveris crashed: a brace not found
+beside its staves gave null bounds; fixed in the fork, `BraceInter.getBounds`, branches
+`musicpdf` 4db514e and `detected` 8821122), notes missing 6, several 5, extra 3, step 3.
+CAUTION: the answer key puts Gallagher p3's first bar at the end of p2 (p2: 18 bars in
+the answer, 17 printed; p3: 16 vs 17), so the scan "layout" bars there are the key's
+page split, not ours.
+`MUSICPDF_LOCAL_STAFF=1` (rebar's local staff + ledger counting) helped the real pages
+(scans 93 → 95, photos 74 → 76) but hurt the simulated scans (devos doubt 382 → 379,
+all 377 → 351; devmu doubt 344 → 341): not committed; find why before turning it on.
 
 ## Measuring
 
