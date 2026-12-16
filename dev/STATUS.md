@@ -4,6 +4,8 @@ Read this first in a new session. It covers what reads the music, what each laye
 changed (measured), how to measure, the rules, and what is open. The design of the
 detector is in `LEARNED-READER.md`.
 
+`dev/report.html`: accuracy by set, causes of wrong bars, give-up reasons, issues; update it with every measured change.
+
 ## How a page is read
 
 1. **Audiveris**, our fork (`/internal/forks/audiveris`, GitHub `Tennys0nmiles/musicPDF-omr`;

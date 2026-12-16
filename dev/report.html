@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>musicPDF: accuracy and remaining errors</title>
+<style>
+  :root { --ink: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea; --bar: #3a6ea5; --bad: #c2453b; --bg: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f2f2f7; --muted: #a1a1a6; --line: #3a3a3c; --bar: #6fa3d8; --bad: #e0776d; --bg: #1c1c1e; } }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .2rem; } h2 { font-size: 1.15rem; margin-top: 2.2rem; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+  .sub { color: var(--muted); margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+  td.n { text-align: right; white-space: nowrap; } .meter { width: 34%; }
+  .track { background: var(--line); border-radius: 3px; height: 10px; } .fill { background: var(--bar); height: 10px; border-radius: 3px; }
+  .fill.bad { background: var(--bad); }
+  .note { color: var(--muted); font-size: .9rem; } ol li { margin-bottom: .4rem; } code { font-size: .88em; }
+</style>
+</head>
+<body>
+<h1>musicPDF: accuracy and remaining errors</h1>
+<p class="sub">Updated 2026-12-15 (night). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
+
+<h2>Accuracy by kind of page</h2>
+<table>
+<tr><th>Set</th><th class="n">Audiveris alone</th><th class="n">Morning 12-15</th><th class="n">Now</th><th class="meter">Now</th></tr>
+<tr><td>Real scans (2 songs)</td><td class="n">73</td><td class="n">89</td><td class="n"><b>100 / 121</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:82.6%"></div></div></td></tr>
+<tr><td>Real phone photos (same pages)</td><td class="n">53</td><td class="n">67</td><td class="n"><b>80 / 121</b> (66%)</td><td class="meter"><div class="track"><div class="fill" style="width:66.1%"></div></div></td></tr>
+<tr><td>Simulated scans, OpenScore</td><td class="n">330</td><td class="n">377</td><td class="n"><b>385 / 466</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:82.6%"></div></div></td></tr>
+<tr><td>Simulated scans, Mutopia</td><td class="n">225</td><td class="n">338</td><td class="n"><b>346 / 545</b> (63%)</td><td class="meter"><div class="track"><div class="fill" style="width:63.5%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">419</td><td class="n"><b>420 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.1%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, MuseScore set</td><td class="n"></td><td class="n">701</td><td class="n"><b>701 / 727</b> (96%)</td><td class="meter"><div class="track"><div class="fill" style="width:96.4%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, set 3</td><td class="n"></td><td class="n">957</td><td class="n"><b>957 / 970</b> (99%)</td><td class="meter"><div class="track"><div class="fill" style="width:98.7%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, Mutopia (MIDI-checked)</td><td class="n"></td><td class="n">361</td><td class="n"><b>361 / 545</b> (66%)</td><td class="meter"><div class="track"><div class="fill" style="width:66.2%"></div></div></td></tr>
+</table>
+<p class="note">Mutopia is checked against MIDI, which also counts ornaments and repeats written out, so its numbers run lower than the music read wrong. Real pages: Mister Gallagher and Mister Shean (3 pages) and 'Taint So, Honey (2 pages).</p>
+
+<h2>What the remaining wrong bars are (real pages)</h2>
+<table>
+<tr><th>Cause</th><th class="n">Scans (21 wrong)</th><th class="meter"></th><th class="n">Photos (41 wrong)</th><th class="meter"></th></tr>
+<tr><td>Page not read at all (Audiveris crashes on Gallagher p3 photo)</td><td class="n">0</td><td class="meter"></td><td class="n">16</td><td class="meter"><div class="track"><div class="fill bad" style="width:100%"></div></div></td></tr>
+<tr><td>Notes missing</td><td class="n">5</td><td class="meter"><div class="track"><div class="fill bad" style="width:31%"></div></div></td><td class="n">8</td><td class="meter"><div class="track"><div class="fill bad" style="width:50%"></div></div></td></tr>
+<tr><td>Extra notes</td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:38%"></div></div></td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:38%"></div></div></td></tr>
+<tr><td>Several things at once</td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:25%"></div></div></td><td class="n">4</td><td class="meter"><div class="track"><div class="fill bad" style="width:25%"></div></div></td></tr>
+<tr><td>Timing (right notes, wrong beats; incl. 1 triplet)</td><td class="n">3</td><td class="meter"><div class="track"><div class="fill bad" style="width:19%"></div></div></td><td class="n">3</td><td class="meter"><div class="track"><div class="fill bad" style="width:19%"></div></div></td></tr>
+<tr><td>Note a step off / accidental (scans: grace-note bars)</td><td class="n">2</td><td class="meter"><div class="track"><div class="fill bad" style="width:13%"></div></div></td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td></tr>
+<tr><td>Answer key's page split (not a reading error)</td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td><td class="n">1</td><td class="meter"><div class="track"><div class="fill bad" style="width:6%"></div></div></td></tr>
+</table>
+<p class="note">Bars counted from <code>dev/eval/causes.py</code> on the latest results (photos: 2 bars unclassified). Bar lengths are relative to the largest cause in each table.</p>
+
+<h2>Why the re-reader still gives up (unsure bars it cannot rebuild)</h2>
+<table>
+<tr><th>Reason</th><th class="n">Scans</th><th class="n">Photos</th></tr>
+<tr><td>Two voices on one staff: timing does not fit</td><td class="n">7</td><td class="n">6</td></tr>
+<tr><td>Timing does not fit (other)</td><td class="n">4</td><td class="n">3</td></tr>
+<tr><td>Stem not seen</td><td class="n">2</td><td class="n">2</td></tr>
+<tr><td>Grace (small) notes, by design</td><td class="n">1</td><td class="n">3</td></tr>
+<tr><td>Heads of two kinds on one stem, not beamed</td><td class="n">1</td><td class="n">0</td></tr>
+</table>
+<p class="note">Where it gives up, Audiveris's version of the bar stays (flagged red if unsure).</p>
+
+<h2>Remaining issues, biggest first</h2>
+<ol>
+<li><b>Release our Audiveris copy</b> (brace crash + instrument grouping fixes): reads the Gallagher p3 photo that is lost entirely now (16 bars).</li>
+<li><b>Two voices on one staff</b> in the re-reader's timing: the top reason it gives up.</li>
+<li><b>Extra notes</b>: Audiveris notes the detector does not see. The mirror of the missing-notes fix: drop or flag them where the detector is sure there is no head.</li>
+<li><b>Notes missing outside chords</b>: the detector sees them, but they need a beat and a length (re-reader timing, item 2).</li>
+<li><b>Grace notes</b>: left for review by hand (owner's call); triplets read since 12-15.</li>
+</ol>
+
+<h2>Changes on 12-15, in order</h2>
+<table>
+<tr><th>Change</th><th>Effect</th></tr>
+<tr><td>Re-read unsure bars from the detector; triplets; made-up staccatos mark doubt</td><td>scans 89 → 93, photos 67 → 74</td></tr>
+<tr><td>Accidentals land on the note under the printed head; unread accidentals mark doubt</td><td>photos → 75, OpenScore sim. 382 → 384</td></tr>
+<tr><td>Staff measured where each note stands; ledger lines counted</td><td>scans → 95, photos → 77</td></tr>
+<tr><td>Notes a step off move to the detector's head</td><td>photos → 78</td></tr>
+<tr><td>Dropped chord notes put back from the detector</td><td>scans → 99, photos → 79, sims +1 and +2</td></tr>
+<tr><td>A second voice's rest beside the other voice's notes (timing)</td><td>scans → 100, photos → 80 (simulated sets being checked)</td></tr>
+</table>
+<p class="note">Kept up to date with each measured change (see <code>dev/STATUS.md</code> for how each number is measured).</p>
+</body>
+</html>
