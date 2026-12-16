@@ -76,6 +76,7 @@ class Head:
     pitch: int     # staff position: 0 = middle line, +1 per step downward
     grade: float
     box: tuple[int, int, int, int]
+    time: Fraction | None = None   # its chord's time in the bar, in whole notes, as the reader timed it
 
 
 @dataclass
@@ -246,6 +247,25 @@ def _text(s: str) -> str:
     return unicodedata.normalize("NFKC", s)
 
 
+def _chord_times(sysx: ET.Element) -> dict[str, Fraction]:
+    """Each chord's time in its bar as the reader timed it: a part's measures pair with the
+    system's stacks in order, a voice's slots name the chord that begins at each of them."""
+    out: dict[str, Fraction] = {}
+    stacks = sysx.findall("stack")
+    for part in sysx.findall("part"):
+        measures = part.findall("measure")
+        if len(measures) != len(stacks):
+            continue
+        for m, st in zip(measures, stacks):
+            at = {sl.get("id"): Fraction(sl.get("time-offset")) for sl in st.findall("slot")}
+            for v in m.findall("voice"):
+                for e in v.iter("entry"):
+                    val = e.find("value")
+                    if val is not None and val.get("status") == "BEGIN" and e.findtext("key") in at:
+                        out.setdefault(val.get("chord"), at[e.findtext("key")])
+    return out
+
+
 def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
     z = zipfile.ZipFile(omr)
     offset = 0
@@ -258,6 +278,7 @@ def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
         page = root.find(".//page")
         # Stack ids count a page's measures from 1, or from 0 when it opens with a pickup.
         first = 0 if any(st.get("id") == "0" for st in root.iter("stack")) else 1
+        halves = 0   # (a bar split in two by a repeat, its halves sharing an id, exports as two bars)
         for sysx in root.iter("system"):
             stacks = []
             for st in sysx.findall("stack"):
@@ -267,10 +288,12 @@ def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
                 # chord name and note check of the piece one bar early.)
                 if st.get("special") == "CAUTIONARY":
                     continue
+                if st.get("special") == "SECOND_HALF":
+                    halves += 1
                 left = int(st.get("left"))
                 slots = [(left + int(sl.get("x-offset")), Fraction(sl.get("time-offset")))
                          for sl in st.findall("slot")]
-                stacks.append(Stack(offset + int(st.get("id")) - first, left, int(st.get("right")), slots))
+                stacks.append(Stack(offset + int(st.get("id")) - first + halves, left, int(st.get("right")), slots))
             staff_of = {}  # Audiveris staff id -> (part index, staff number in part)
             for pi, part in enumerate(sysx.findall("part")):
                 # A system's part names the score's part it belongs to (id 1 = the first):
@@ -344,6 +367,9 @@ def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
                     book.texts.append(Mark(sheet, measure_at(box), part, el.get("role", ""), text, box))
                 elif el.tag == "dynamics":
                     book.dynamics.append(Mark(sheet, measure_at(box), part, el.get("shape", ""), "", box))
+            chord_time = _chord_times(sysx)
+            chords = [(c.get("staff"), tuple(int(cb.get(k)) for k in ("x", "y", "w", "h")), chord_time.get(c.get("id")))
+                      for c in sysx.iter("head-chord") if (cb := c.find("bounds")) is not None]
             for h in sysx.iter("head"):
                 b = h.find("bounds")
                 if b is None or h.get("staff") not in staff_of or not stacks:
@@ -352,6 +378,9 @@ def _read_book(omr: Path, book: Book, sheets: list[int] | None = None):
                 cx = box[0] + box[2] // 2
                 st = next((s for s in stacks if s.left <= cx < s.right), None)
                 if st is not None:
+                    hx, hy = cx, box[1] + box[3] / 2
+                    t = next((t for cs, cb, t in chords if cs == h.get("staff") and t is not None
+                              and cb[0] <= hx <= cb[0] + cb[2] and cb[1] - 2 <= hy <= cb[1] + cb[3] + 2), None)
                     book.heads.append(Head(sheet, st.measure, *staff_of[h.get("staff")], int(h.get("pitch", 0)),
-                                           float(h.get("grade", 1)), box))
+                                           float(h.get("grade", 1)), box, t))
         offset += int(page.get("measure-count", 0)) if page is not None else 0

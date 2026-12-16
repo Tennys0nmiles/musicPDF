@@ -140,11 +140,11 @@ def marks(xml: bytes) -> dict[str, str]:
 
 INJECT = """<style>.b.unsure{background:none!important;outline:1.5px dashed rgba(211,47,47,.55)}
 .mk{position:absolute;pointer-events:none;border-radius:3px}.mk.bad{outline:2.5px solid #d32f2f;background:rgba(211,47,47,.18)}
-.mk.late{outline:2.5px solid #ef8f00;background:rgba(239,143,0,.15)}
+.mk.late{outline:2.5px solid #1565c0;background:rgba(21,101,192,.13)}
 #legend{font-size:.85rem;margin:.3rem 0}#legend span{padding:0 .4rem;margin-right:.6rem;border-radius:3px}</style>
 <script>
 const MARKS = __MARKS__;
-document.querySelector('#info')?.insertAdjacentHTML('beforebegin', '<div id=legend><span style="outline:2px solid #d32f2f">wrong note (not in the music)</span><span style="outline:2px solid #ef8f00">right note, wrong time</span><span style="outline:1.5px dashed rgba(211,47,47,.6)">bar with an error (missing notes: point at it)</span></div>');
+document.querySelector('#info')?.insertAdjacentHTML('beforebegin', '<div id=legend><span style="outline:2px solid #d32f2f">wrong note (not in the music)</span><span style="outline:2px solid #1565c0">right note, wrong time (rhythm)</span><span style="outline:1.5px dashed rgba(211,47,47,.6)">bar with an error (missing notes: point at it)</span></div>');
 afterDraw = () => {
   const S = D.scores[score];
   document.querySelectorAll('#right .sheet').forEach(el => {
@@ -185,6 +185,8 @@ if __name__ == '__main__':
         limit = max(st.measure for sy in book.systems if sy.sheet <= n for st in sy.stacks) + 1
     wrong = errors(xml, mid, limit)
     mk = marks(xml)
+    import fixup
+    fixup.FLAG_COLOR = '#000000'   # (the app's red for bars the reader doubted: off, only confirmed errors show)
     review.notes = lambda f: {i - 1: ["wrong against the answer: " + s for s in say] for i, say in wrong.items()}
     book, r = run(d, pdf, work)
     import json

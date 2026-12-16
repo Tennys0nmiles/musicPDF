@@ -198,8 +198,9 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                 n, last = n + 1, dx
         e.dots = min(n, 2)
     events.sort(key=lambda e: e.x)
-    # triplets: the run of notes under (or over) a 3 that makes three of one plain length
-    for n, g in enumerate(g for g in glyphs if g[4] == TRIPLET and mine(g, 4)):
+    # triplets: the run of notes under (or over) a 3 that makes three of one plain length (the 3
+    # as far from the staff as a head: over a beam of high notes, stems up, it stands well above)
+    for n, g in enumerate(g for g in glyphs if g[4] == TRIPLET and mine(g, 6)):
         gx, gy = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
         side = events      # (the 3 is printed on either side: by the beam or by the heads)
         best = None

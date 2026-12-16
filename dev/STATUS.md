@@ -208,3 +208,34 @@ commit if nothing breaks, and update dev/report.html.
 - fixup._mark_short_bars: the repairs padded those bars to the meter too. A bar most voices
   read short, a whole number of beats, beside a repeat sign or under an ending keeps its length
   (attribute mp-short while repairing). Arioso 4 -> 11/24, Mutopia 362 -> 369/521; full check rb15.
+
+## 2026-12-16 (later): the print as the answer on born-digital pages
+Validated in full check rb19 (nothing broke on any set; real 100/80, devos 386, devmu 378/545,
+os5 421, ms 701, set3 957, Mutopia 373 -> 376/521):
+- omr: a bar split by a mid-bar repeat (FIRST_HALF/SECOND_HALF stacks share an id) exports as
+  two bars; the page geometry now numbers them two, so later bars on that page are no longer one
+  off (every repair hit the wrong bar there: menuet 29/30). Heads carry the reader's own time
+  (`Head.time`, from the .omr voices' slots); a mid-bar clef takes effect from its first note's
+  time (`_clef_when`, pilm bar 14), not from where the note is pushed right of it.
+- signs: a sign belongs to a system within 6 spaces of its nearest staff, by that staff's own
+  spacing (arioso's small cello staff above the piano; Chopin's low octaves); a notehead inside a
+  line of words (metronome mark) is not a note; staff positions by each staff's own spacing.
+- signs.unprinted_pitches: every printed head of a bar (timed or not, unison drawn twice counted
+  once) against the bar's notes, per part; a difference flags the bar (certain): 43 Mutopia bars
+  fire, 41 really wrong. 8va/8vb lines undone and small (cue/grace) heads left out (Feeling Good
+  bars 85-110 fired on its 8va: fixed after rb19, check rb20).
+- signs.unread_heads on PDF pages without the detector: a printed head with no reader note goes
+  into the chord on its stem at its exact place, with its own accidental.
+- fixup: `_misfilled` flags a bar only when a voice runs past it or none fills it (Mutopia flags
+  43% -> 62% real; real scans recall 67 -> 57%: to look at); six-to-a-beat groups (rest + 5 beamed)
+  read as 6:4 (Tschaikowsky 31, 33); `_clef_when`.
+- harness midibars: re-syncs on any MIDI note start within a bar after a mismatch (swallows as a
+  scan: one dot short in its pickup made all 25 bars wrong; 0 -> 22). devmu 356 -> 378.
+Measured, not default: MUSICPDF_BD_DETECT=1 runs the detector on born-digital pages too (PDF
+signs exact + the detector's strokes) so doubt bars get re-read as on scans: rb17x +24/-14 bars.
+The breaks were the re-reader losing triplets: a PDF sets the 3 in italic text, now given to it
+(`_tuplet_threes`), and a 3 is taken up to 6 spaces off the staff (menuet bar 12). Check rb20x.
+Same PDFs as printed-and-scanned pages (devmu) now beat the PDF-symbol route, 378 vs 373 of 521
+bars: the scan rules fix 17 bars the PDF route does not.
+Next: read stems/beams/ties/slurs from the PDF's drawn shapes (exact rhythm and tie vs slur on
+born-digital pages); January's sextuplet voices; the real-scan flag recall.

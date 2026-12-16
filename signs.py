@@ -41,6 +41,21 @@ SHARPS_ORDER = "FCGDAEB"
 SURE = 0.5   # a detected sign is taken from this score on (the detector's own threshold is lower)
 
 
+def _tuplet_threes(book: Book, page: int) -> list[tuple]:
+    """A triplet's 3 as a PDF sets it, in text: an italic "3" standing alone (a fingering is
+    upright; a 3 in a number or a word has neighbours), as the sign the re-reader reads."""
+    chars = getattr(book.text, "chars", {}).get(page, []) if book.text else []
+    out = []
+    for c in chars:
+        if c[4] != "3" or len(c) < 9 or not c[8]:
+            continue
+        w = c[2] - c[0]
+        if not any(o is not c and o[1] < c[3] and c[1] < o[3] and -w < o[0] - c[2] < w * 1.5 or
+                   o is not c and o[1] < c[3] and c[1] < o[3] and -w < c[0] - o[2] < w * 1.5 for o in chars):
+            out.append((c[0], c[1], c[2], c[3], 0xE883, 1.0))
+    return out
+
+
 def _music(book: Book) -> dict[int, list[tuple]]:
     """The signs of each page: those a born-digital PDF draws; for a page with none (a scan,
     a photo, a PDF made of pictures) what the trained detector (detector.py) sees on the
@@ -65,6 +80,17 @@ def _music(book: Book) -> dict[int, list[tuple]]:
                 # surer than which head it is, and on old prints the network often splits a
                 # head between black and half, each under SURE)
                 seen[i] = [g[:5] for g in found.signs if HEADS[0] <= g[4] <= HEADS[1]]
+    if book.pages and os.environ.get("MUSICPDF_BD_DETECT", "0") == "1":
+        # A born-digital page: its signs are the PDF's own, exact; what the PDF draws as lines
+        # (stems, beams, ledger lines, ties and slurs) the detector's strokes give, so that a
+        # bar in doubt can be read again from both (rebar.py) as on a scan.
+        import dataclasses, detector
+        for i in sorted(set(music) - set(book._found)):
+            if i < len(book.pages):
+                found = detector.page(book.pages[i])
+                if found is None:
+                    break
+                book._found[i] = dataclasses.replace(found, signs=[(*g[:5], 1.0) for g in music[i]] + _tuplet_threes(book, i))
     book._signs = music
     book._heads_seen = seen
     return music
@@ -247,6 +273,8 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
             for g in mine:
                 if g[4] in CLEFS:
                     when = (first.measure, Fraction(0)) if g in header else _when(system, (g[0] + g[2]) / 2, head_end)
+                    if when and g not in header:
+                        when = _clef_when(book, system, k, g, when)
                     if when:
                         clefs.setdefault(part, {}).setdefault(staff, []).append((*when, _clef(g, top, bottom, il), g[0]))
             # key signatures: at the head of the line after the clef, or in a bar before its
@@ -360,7 +388,22 @@ def _on_system(book: Book, system: System, g: tuple) -> bool:
     def dist(s):
         return min(abs(y - (t + b) / 2) for t, b in s.staves)
     best = min((s for s in book.systems if s.sheet == system.sheet), key=dist)
-    return best is system and dist(system) < 3 * system.interline + (system.staves[0][1] - system.staves[0][0]) / 2
+    # (within six spaces beyond the nearest staff, as far as a head is taken (_staff_of), by that
+    # staff's own spacing: a part printed small above a piano, arioso's cello, would set too short
+    # a reach for the piano's ledger notes; a low octave three spaces under the bass, Chopin's)
+    t, b = min(system.staves, key=lambda tb: abs(y - (tb[0] + tb[1]) / 2))
+    return (best is system and abs(y - (t + b) / 2) < 6 * (b - t) / 4 + (b - t) / 2
+            and not _in_text(book, system, g))
+
+
+def _in_text(book: Book, system: System, g: tuple) -> bool:
+    """A note drawn in a line of words: a metronome mark's, "(♩ = 63)", not one played."""
+    if not HEADS[0] <= g[4] <= HEADS[1] or not book.text:
+        return False
+    il, y = system.interline, (g[1] + g[3]) / 2
+    return any(c[4] in "(=)" and c[1] <= y <= c[3] and -0.5 * il <= g[0] - c[2] <= 2.5 * il or
+               c[4] in "(=)" and c[1] <= y <= c[3] and -0.5 * il <= c[0] - g[2] <= 2.5 * il
+               for c in getattr(book.text, "chars", {}).get(system.sheet - 1, []))
 
 
 def _staff_of(system: System, y: float, reach: float = 1) -> int | None:
@@ -380,6 +423,25 @@ def _when(system: System, x: float, head_end: float):
             later = [t for sx, t in st.slots if sx > x]
             return (st.measure, min(later)) if later else (st.measure + 1, Fraction(0))
     return None   # past the line's last barline: a courtesy sign for the next line
+
+
+def _clef_when(book: Book, system: System, k: int, g: tuple, when: tuple) -> tuple:
+    """A clef change in mid-bar takes effect from the first note of its own staff after it.
+    That note stands pushed right by the clef, past where its time's column stands (the
+    other staves' notes of that time are left of the clef): its time is the last column at
+    or left of it, which may be earlier than the first column right of the clef."""
+    part, staff = system.staff_parts[k]
+    st = next((st for st in system.stacks if st.left <= g[2] < st.right), None)
+    if st is None or st.measure != when[0]:
+        return when
+    after = [(hd.box[0] + hd.box[2] / 2, hd.time) for hd in book.heads if hd.sheet == system.sheet and hd.measure == st.measure
+             and (hd.part, hd.staff) == (part, staff) and hd.box[0] >= g[2] - 0.2 * system.interline]
+    if not after:
+        return when
+    first = min(after, key=lambda h: h[0])
+    if first[1] is not None and first[1] < when[1]:
+        return st.measure, first[1]   # (the reader's own time for it: pushed right of its column)
+    return when
 
 
 def _clef(g: tuple, top: float, bottom: float, il: float) -> tuple[str, int, int]:
@@ -435,6 +497,8 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
     order: dict[tuple, list] = {}
     dotted: dict[tuple, object] = {}
     shape: dict[tuple, int] = {}
+    every: dict[tuple, Counter] = {}
+    book._every_printed = every
     for system in book.systems:
         il = system.interline
         glyphs = [g for g in music[system.sheet - 1] if _on_system(book, system, g)]
@@ -448,6 +512,7 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
             mine = [g for g in glyphs if _staff_of(system, (g[1] + g[3]) / 2) == k]
             # (notes and their accidentals: on ledger lines too)
             heads = [g for g in glyphs if HEADS[0] <= g[4] <= HEADS[1] and _staff_of(system, (g[1] + g[3]) / 2, 6) == k]
+            seen_heads: list[tuple] = []
             dots = [g for g in glyphs if g[4] == AUGMENTATION_DOT]
             accs = [g for g in glyphs if g[4] in ALTERS and _staff_of(system, _pitch_y(g, il), 6) == k]
             clef_at = sorted((g for g in mine if g[4] in CLEFS), key=lambda g: g[0])
@@ -455,13 +520,24 @@ def _printed_notes(book: Book, music: dict[int, list[tuple]]) -> tuple[dict, dic
                 xc, yc = (h[0] + h[2]) / 2, (h[1] + h[3]) / 2
                 before = [c for c in clef_at if c[2] <= h[0]]
                 st = next((st for st in system.stacks if st.left <= xc < st.right), None)
-                if xc < head_end or not before or st is None or not st.slots:
+                if xc < head_end or not before or st is None:
                     continue
                 middle = _middle(_clef(before[-1], top, bottom, il))
-                sx, t = min(st.slots, key=lambda sl: abs(sl[0] - xc))
-                if middle is None or abs(sx - xc) > 1.5 * il:
+                if middle is None:
                     continue
-                diatonic = middle + 4 - round((yc - top) / (il / 2))
+                # (every head the bar prints, timed or not: its place under the clef, by its own
+                # staff's spacing, is its pitch; two voices' unison drawn twice is one head)
+                if h[3] - h[1] >= 0.7 * (bottom - top) / 4 and not any(
+                        abs((o[0] + o[2]) / 2 - xc) < 0.3 * il and abs((o[1] + o[3]) / 2 - yc) < 0.3 * il
+                        for o in seen_heads):
+                    every.setdefault((part, st.measure), Counter())[middle + 4 - round((yc - top) / ((bottom - top) / 8))] += 1
+                seen_heads.append(h)
+                if not st.slots:
+                    continue
+                sx, t = min(st.slots, key=lambda sl: abs(sl[0] - xc))
+                if abs(sx - xc) > 1.5 * il:
+                    continue
+                diatonic = middle + 4 - round((yc - top) / ((bottom - top) / 8))
                 on = [(abs(x - xc) + abs(y - yc), hd) for x, y, hd in theirs
                       if abs(x - xc) < 0.6 * il and abs(y - yc) < 0.75 * il and (hd.part, hd.staff) == (part, staff)]
                 if on:
@@ -1306,43 +1382,66 @@ def unread_heads(score: ET.Element, book: Book) -> set[tuple[int, int]]:
     none: a note dropped. A head on the stem of a chord the reader has, of the chord's kind
     (black, half, whole), is put in that chord. The bars where heads stay unread are returned
     (in doubt: re-read, flagged). Pages the detector read only."""
-    found_all = getattr(book, "_found", None)
-    if not found_all:
+    found_all = getattr(book, "_found", None) or {}
+    pdf = (getattr(book.text, "music", None) or {}) if book.text else {}
+    if not found_all and not pdf:
         return set()
     import rebar
     parts = score.findall("part")
     out = set()
     for system in book.systems:
         found = found_all.get(system.sheet - 1)
-        if found is None:
+        exact = bool(pdf.get(system.sheet - 1))
+        if exact:
+            # (a born-digital page: its heads are the PDF's own, each where it is printed)
+            mine = [g for g in pdf[system.sheet - 1] if _on_system(book, system, g)]
+            signs_ = [(*g[:5], 1.0) for g in mine]
+            accs = [g for g in mine if g[4] in ALTERS]
+        elif found is not None:
+            signs_, accs = found.signs, None
+        else:
             continue
         il = system.interline
         theirs = [hd for hd in book.heads if hd.sheet == system.sheet]
-        for g in found.signs:
-            if not (0xE0A2 <= g[4] <= 0xE0A4) or g[5] < SURE or g[3] - g[1] < 0.7 * il:
+        for g in signs_:
+            if not (0xE0A2 <= g[4] <= 0xE0A4) or g[5] < SURE:
                 continue
             x, y = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
-            if any(abs(x - (hd.box[0] + hd.box[2] / 2)) < 0.6 * il and abs(y - (hd.box[1] + hd.box[3] / 2)) < 0.75 * il
+            k = _staff_of(system, y, 6)
+            if k is None or k >= len(system.staff_parts):
+                continue
+            top, bottom = system.staves[k]
+            sp = (bottom - top) / 4 if exact else il    # (a staff printed small: its own spacing)
+            if g[3] - g[1] < 0.7 * sp:
+                continue    # (a cue or grace note's small head)
+            if any(abs(x - (hd.box[0] + hd.box[2] / 2)) < 0.6 * sp and abs(y - (hd.box[1] + hd.box[3] / 2)) < 0.75 * sp
                    for hd in theirs):
                 continue
-            k = _staff_of(system, y, 6)
             st = next((st for st in system.stacks if st.left <= x < st.right), None)
-            if k is None or st is None or k >= len(system.staff_parts):
+            if st is None:
                 continue
             pi, staff = system.staff_parts[k]
             if pi >= len(parts) or st.measure >= len(parts[pi].findall("measure")):
                 continue
-            if not _add_to_chord(parts[pi], pi, staff, st.measure, g, x, system, k, found, theirs, il):
+            pos = round((y - top) / (sp / 2)) - 4 if exact else None
+            alter = None
+            if exact:
+                near = [a for a in accs if abs(_pitch_y(a, sp) - y) < 0.4 * sp and -0.3 * sp <= g[0] - a[2] <= 4 * sp]
+                alter = ALTERS[max(near, key=lambda a: a[2])[4]] if near else None
+            if not _add_to_chord(parts[pi], pi, staff, st.measure, g, x, system, k, found, theirs, sp, pos, alter):
                 out.add((pi, st.measure))
     return out
 
 
-def _add_to_chord(part, pi, staff, mi, g, x, system, k, found, theirs, il) -> bool:
+def _add_to_chord(part, pi, staff, mi, g, x, system, k, found, theirs, il, pos=None, alter=None) -> bool:
     """Put a detected head in the chord of the reader's head on its stem (same column, same
-    staff, the chord's kind of head); False where there is none or it cannot be placed."""
+    staff, the chord's kind of head); False where there is none or it cannot be placed.
+    `pos`: its staff position where it is known exactly (a PDF's own head); `alter`: its own
+    accidental's, printed beside it."""
     import rebar
     top, bottom = system.staves[k]
-    pos = _detector_place(found, g, top, bottom, il)
+    if pos is None:
+        pos = _detector_place(found, g, top, bottom, il) if found is not None else None
     if pos is None:
         return False
     mates = [hd for hd in theirs if (hd.part, hd.staff) == (pi, staff) and hd.measure == mi
@@ -1383,7 +1482,13 @@ def _add_to_chord(part, pi, staff, mi, g, x, system, k, found, theirs, il) -> bo
         new.insert(0, ET.Element("chord"))
     d = middle - pos
     new.find("pitch/step").text, new.find("pitch/octave").text = STEPS[d % 7], str(d // 7)
-    _set_alter(new, _key_alter(fifths or 0, STEPS[d % 7]), False)
+    if alter is None:
+        # (no accidental of its own: one on its line or space earlier in the bar holds, else the key)
+        same_place = [n for n in m.iter("note") if n.find("pitch") is not None and int(n.findtext("staff") or 1) == staff
+                      and n.findtext("pitch/step") == STEPS[d % 7] and n.findtext("pitch/octave") == str(d // 7)]
+        alter = (int(float(same_place[0].findtext("pitch/alter") or 0)) if same_place
+                 else _key_alter(fifths or 0, STEPS[d % 7]))
+    _set_alter(new, alter, False)
     m.insert(j, new)
     from omr import Head
     book_head = Head(system.sheet, mi, pi, staff, pos, g[5], (int(g[0]), int(g[1]), int(g[2] - g[0]), int(g[3] - g[1])))
@@ -1393,6 +1498,45 @@ def _add_to_chord(part, pi, staff, mi, g, x, system, k, found, theirs, il) -> bo
 
 
 _ADDED: list = []
+
+
+def unprinted_pitches(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """(part, measure) on a born-digital page whose notes differ from its printed heads: the PDF
+    draws every head exactly, and its place on the staff under the clef gives its letter and
+    octave for certain; a bar lacking a printed one, or holding one at a place no head is
+    printed, is wrong whatever else holds (two voices sharing a head: one head, two notes)."""
+    pdf_pages = set((getattr(book.text, "music", None) or {}) if book.text else {})
+    if not pdf_pages:
+        return set()
+    _printed_notes(book, _music(book))
+    printed = book._every_printed
+    pages_of = {}
+    for system in book.systems:
+        for st in system.stacks:
+            pages_of.setdefault(st.measure, set()).add(system.sheet - 1)
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        shift: dict[str, int] = {}   # staff -> steps an octave line (8va, 8vb) moves its notes from print
+        for mi, m in enumerate(part.findall("measure")):
+            # (the part's staves together: a note beamed across from the other staff sounds the
+            # same; each where it is printed, under any octave line; grace notes apart, as the
+            # small heads are: a cue note the reader leaves out is not a note dropped)
+            got = Counter()
+            for el in m:
+                o = el.find(".//octave-shift") if el.tag == "direction" else None
+                if o is not None:
+                    size = int(o.get("size") or 8)
+                    steps = 7 if size == 8 else 14 if size == 15 else 0
+                    shift[el.findtext("staff") or "1"] = {"down": steps, "up": -steps}.get(o.get("type"), 0)
+                elif el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None:
+                    d = int(el.findtext("pitch/octave")) * 7 + STEPS.index(el.findtext("pitch/step"))
+                    got[d - shift.get(el.findtext("staff") or "1", 0)] += 1
+            if not pages_of.get(mi) or not pages_of[mi] <= pdf_pages:
+                continue
+            want = printed.get((pi, mi), Counter())
+            if any(got[d] < c for d, c in want.items()) or any(d not in want for d in got):
+                out.add((pi, mi))
+    return out
 
 
 def unread_accidentals(score: ET.Element, book: Book) -> set[tuple[int, int]]:

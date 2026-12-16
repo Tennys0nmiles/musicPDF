@@ -90,6 +90,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     made_up = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
     made_up |= signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
     made_up |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
+    made_up |= signs.unprinted_pitches(score, book)   # (born-digital: notes other than the printed heads)
     reread, agreed = set(), set()
     if mode != "0":
         doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up
@@ -671,6 +672,16 @@ def _usual_length(measures: list[ET.Element]) -> Fraction | None:
     return best if best > 0 and inner.count(best) >= 0.6 * len(inner) else None
 
 
+def _misfilled(m: ET.Element, expected: int) -> bool:
+    """A bar whose rhythm does not hold: a voice running past it, or a staff none of whose
+    voices fills it. A second voice that ends early (its last note sounding on, no rests
+    written after it) is how printed music often stands, and is not taken for a fault."""
+    ends: dict[str, list[int]] = {}
+    for (staff, _), notes in _voices(m).items():
+        ends.setdefault(staff, []).append(_voice_end(notes))
+    return any(max(es) != expected or min(es) > expected for es in ends.values())
+
+
 def _voice_end(notes: list[tuple[int, ET.Element]]) -> int:
     onset, last = notes[-1]
     return onset + int(last.findtext("duration", "0"))
@@ -707,6 +718,16 @@ def _triplet_groups(notes: list[tuple[int, ET.Element]]) -> list[list[ET.Element
     or of six, two such triplets under one beam (Minuit, chrétiens)."""
     out, i = [], 0
     while i + 3 <= len(notes):
+        group = [n for _, n in notes[i:i + 6]]
+        if (len(group) == 6 and group[0].find("rest") is not None and group[0].find("beam") is None
+                and len({n.findtext("duration") for n in group}) == 1 and int(group[0].findtext("duration") or 0) > 0
+                and len({n.findtext("type") for n in group}) == 1
+                and all(n.find("time-modification") is None for n in group)
+                and all(n.find("rest") is None for n in group[1:])
+                and [n.findtext("beam") for n in group[1:]] == ["begin"] + ["continue"] * 3 + ["end"]):
+            out.append(group)   # (a rest, then five beamed: six to a beat, the first silent: Tchaikovsky's January)
+            i += 6
+            continue
         for k in (3, 6):
             group = [n for _, n in notes[i:i + k]]
             if (len(group) == k and len({n.findtext("duration") for n in group}) == 1
@@ -1419,7 +1440,7 @@ def _flag(m: ET.Element, expected: int | None, unsure: bool = False) -> bool:
     or whose noteheads Audiveris itself was unsure of."""
     if m.get("implicit") == "yes" and not unsure:
         return False
-    bad = unsure or (expected is not None and any(_voice_end(notes) != expected for notes in _voices(m).values()))
+    bad = unsure or (expected is not None and _misfilled(m, expected))
     if bad:
         for n in m.iter("note"):
             n.set("color", FLAG_COLOR)
