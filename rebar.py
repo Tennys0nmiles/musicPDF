@@ -419,20 +419,7 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     if not ks:
         return None
     staff_no = {k: system.staff_parts[k][1] for k in ks}
-    index = {sp: k for k, sp in enumerate(system.staff_parts)}
-    theirs = [((h.box[0] + h.box[2] / 2), (h.box[1] + h.box[3] / 2), index.get((h.part, h.staff)), h.pitch)
-              for h in book.heads if h.sheet == system.sheet and h.measure == st.measure]
-
-    def seen(x, y):
-        """(staff, staff position) of the head the reader saw at (x, y), if it saw one."""
-        near = [(abs(hx - x) + abs(hy - y), k, pitch) for hx, hy, k, pitch in theirs if k is not None
-                and abs(hx - x) < 0.6 * il and abs(hy - y) < 0.6 * il]
-        return min(near)[1:] if near else None
-
-    def staff_at(x, y):
-        got = seen(x, y)
-        return got[0] if got else None
-
+    seen, staff_at = _reader_heads(book, system, st)
     allev = []
     for k in ks:
         events = _events(system, st, k, found, glyphs, il, staff_at)
@@ -449,6 +436,65 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
         return None
     return out
+
+
+def _reader_heads(book: Book, system: System, st):
+    """Lookups of the heads the reader saw in the bar: seen(x, y) gives (staff, staff
+    position) of the one at (x, y), staff_at(x, y) its staff; None where it saw none."""
+    il = system.interline
+    index = {sp: k for k, sp in enumerate(system.staff_parts)}
+    theirs = [((h.box[0] + h.box[2] / 2), (h.box[1] + h.box[3] / 2), index.get((h.part, h.staff)), h.pitch)
+              for h in book.heads if h.sheet == system.sheet and h.measure == st.measure]
+
+    def seen(x, y):
+        near = [(abs(hx - x) + abs(hy - y), k, pitch) for hx, hy, k, pitch in theirs if k is not None
+                and abs(hx - x) < 0.6 * il and abs(hy - y) < 0.6 * il]
+        return min(near)[1:] if near else None
+
+    def staff_at(x, y):
+        got = seen(x, y)
+        return got[0] if got else None
+
+    return seen, staff_at
+
+
+# Bar lengths tried for a page that prints no time signature, in whole notes: 3/8, 2/4,
+# 5/8, 3/4 (and 6/8), 4/4, 9/8, 5/4, 6/4 (and 12/8)
+LENGTHS = tuple(Fraction(n, 8) for n in (3, 4, 5, 6, 8, 9, 10, 12))
+
+
+def bar_fits(book: Book, parts: int) -> tuple[dict[Fraction, int], int]:
+    """For a page that prints no time signature: how many of the bars the detector can read
+    each bar length (whole notes) fits exactly, one voice from the bar's start to its end (a
+    second dot taken off where it does not fit with it, as read_bar does); and how many
+    bars were tried."""
+    fits: dict[Fraction, int] = {}
+    tried = 0
+    for system in book.systems:
+        found = _found(book, system.sheet - 1)
+        if found is None or not found.masks:
+            continue
+        il = system.interline
+        glyphs = [g for g in found.signs if g[5] >= SURE]
+        for st in system.stacks:
+            _, staff_at = _reader_heads(book, system, st)
+            for pi in range(parts):
+                ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi]
+                allev = []
+                for k in ks:
+                    events = _events(system, st, k, found, glyphs, il, staff_at)
+                    if not events:
+                        allev = []
+                        break
+                    allev += events
+                if not allev or all(e.rest is not None for e in allev):
+                    continue   # (a bar of rests fits any length)
+                tried += 1
+                for length in LENGTHS:
+                    trial = [copy.copy(e) for e in allev]
+                    if _timed(trial, length, il) is not None or (_drop_a_dot(trial) and _timed(trial, length, il) is not None):
+                        fits[length] = fits.get(length, 0) + 1
+    return fits, tried
 
 
 LOCAL = os.environ.get("MUSICPDF_LOCAL_STAFF", "1") == "1"

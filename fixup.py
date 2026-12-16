@@ -44,6 +44,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _mark_short_bars(score)
     guessed = signs.fix_clefless(score, book)   # (while bars are numbered as the reader's)
     doubtful = signs.fix(score, book)
+    _detected_meter(score, book)   # (after signs.fix: the detector has run)
     _drop_courtesy_slivers(score)
     _fix_text(score)
     _use_pdf_text(score, book)
@@ -881,7 +882,70 @@ def _infer_meter(score: ET.Element) -> None:
     best = max(set(lengths), key=lengths.count)
     if best not in METERS or lengths.count(best) < 0.3 * len(lengths):
         return
-    beats, unit = COMPOUND[best] if best in COMPOUND and threes > twos else METERS[best]
+    _write_meter(score, best, threes > twos)
+
+
+def _eighths_in_threes(score: ET.Element) -> bool:
+    """Whether the score's beamed eighths run in threes more often than in twos or fours."""
+    threes = twos = 0
+    for part in score.findall("part"):
+        for m in part.findall("measure"):
+            for notes in _voices(m).values():
+                run = 0
+                for _, n in notes:
+                    b = n.findtext("beam")
+                    if n.findtext("type") == "eighth" and b in ("begin", "continue", "end"):
+                        run = 1 if b == "begin" else run + 1
+                        if b == "end":
+                            threes += run == 3
+                            twos += run in (2, 4)
+    return threes > twos
+
+
+def _detected_meter(score: ET.Element, book: Book) -> None:
+    """A page with no time signature, printed or inferred from the reader's bars (whose
+    lengths may scatter too widely to show one: an old print's page whose rhythm it misread,
+    2 1/2, 3, 4, 2 beats about as often): the bar length most of the bars the detector can
+    read fill exactly (rebar.bar_fits), ties going to the length more of the reader's bars
+    come to. With no meter the rhythm repairs and the re-reading all stood aside (4 of 19 old
+    prints' pages). None where fewer than 4 bars fit it."""
+    if any(score.iter("time")) or os.environ.get("MUSICPDF_DETECTED_METER", "1") == "0":
+        return
+    import rebar
+    fits, _ = rebar.bar_fits(book, len(score.findall("part")))
+    if not fits:
+        return
+    read = _bar_lengths(score)
+    ranked = sorted(fits, key=lambda L: (fits[L], read.count(L * 4)), reverse=True)
+    best = ranked[0]
+    if fits[best] < 4 or best * 4 not in METERS:
+        return
+    if len(ranked) > 1 and (fits[ranked[1]], read.count(ranked[1] * 4)) == (fits[best], read.count(best * 4)):
+        return
+    _write_meter(score, best * 4, _eighths_in_threes(score))
+    _mark_short_bars(score)
+
+
+def _bar_lengths(score: ET.Element) -> list[Fraction]:
+    """Each staff's bar length as read, in quarters (bars with notes)."""
+    lengths = []
+    for part in score.findall("part"):
+        div = 1
+        for m in part.findall("measure"):
+            for a in m.findall("attributes"):
+                if a.findtext("divisions"):
+                    div = int(a.findtext("divisions")) or div
+            ends: dict = {}
+            for (staff, _), notes in _voices(m).items():
+                ends[staff] = max(ends.get(staff, 0), _voice_end(notes))
+            lengths += [Fraction(e, div) for e in ends.values() if e]
+    return lengths
+
+
+def _write_meter(score: ET.Element, best: Fraction, compound: bool) -> None:
+    """The meter of bars `best` quarters long written into every part's first bar."""
+    parts = score.findall("part")
+    beats, unit = COMPOUND[best] if best in COMPOUND and compound else METERS[best]
     for part in parts:
         ms = part.findall("measure")
         if not ms:
