@@ -461,3 +461,106 @@ def _tie(note, kind: str, on: bool) -> bool:
             if not len(nots):
                 note.remove(nots)
     return True
+
+
+TYPE_OF_BEAMS = {1: "eighth", 2: "16th", 3: "32nd", 4: "64th"}
+
+
+def stem_beams(shapes: Shapes, heads: list[tuple]) -> list[tuple[tuple, list[tuple], int, str]]:
+    """Each beamed stem the PDF draws: (stem, the black heads at its foot or head, how many
+    beams cross it, which way it points from them). A stem runs from its notes' heads out to the outermost beam, so every
+    beam that is the stem's (a full beam, or a sixteenth's stub) crosses it within its length;
+    a head is the stem's where its side touches the stem and its middle sits at the stem's
+    head end (a chord stacks its heads up the stem from there)."""
+    sp = shapes.space
+    out = []
+    for st in shapes.stems:
+        x, top, bot, th = st
+        tol = max(th, 0.15 * sp)
+        ys = []
+        for bx0, by0, bx1, by1, bth in shapes.beams:
+            if bx0 - tol <= x <= bx1 + tol and bx1 - bx0 > 0.5 * sp:
+                y = by0 + (by1 - by0) * (min(max(x, bx0), bx1) - bx0) / max(bx1 - bx0, 1e-6)
+                if top - 0.6 * bth <= y <= bot + 0.6 * bth:
+                    ys.append(y)
+        # (beams a level apart, 0.75 space; one beam drawn twice, filled and stroked, is one)
+        ys.sort()
+        n = sum(1 for k, y in enumerate(ys) if k == 0 or y - ys[k - 1] > 0.35 * sp)
+        if not n:
+            continue
+        mine = []
+        for h in heads:
+            if h[4] != 0xE0A4 or h[3] - h[1] < 0.7 * sp:
+                continue   # (a black head, full size: only those take beams; a grace's is small)
+            hx0, hy0, hx1, hy1 = h[:4]
+            yc = (hy0 + hy1) / 2
+            side = min(abs(hx1 - x), abs(hx0 - x))
+            if side <= 0.35 * sp and top - 0.6 * sp <= yc <= bot + 0.6 * sp:
+                mine.append(h)
+        if mine:
+            # (the heads sit at one end of the stem, the beams at the other)
+            ys = [(h[1] + h[3]) / 2 for h in mine]
+            end = bot if abs(max(ys) - bot) < abs(min(ys) - top) else top
+            mine = [h for h in mine if abs((h[1] + h[3]) / 2 - end) <= abs((h[1] + h[3]) / 2 - (top + bot - end))]
+            out.append((st, mine, n, "up" if end == bot else "down"))
+    return out
+
+
+def fix_beams(score, book) -> set[tuple[int, int]]:
+    """Note lengths as a born-digital PDF's beams give them: the reader misses a beam (a
+    sixteenth's short stub most of all: Mutopia's Prelude bar 4, a whole cello line in the
+    arioso) or counts one too many, and the note comes out twice or half as long, the rest
+    of its voice late or early. A black head on a stem that n beams cross is an eighth (n = 1),
+    a sixteenth (2), a 32nd (3): a note read otherwise takes that length, its dots and tuplet
+    kept, the rest of its voice moving with it and the other voices staying where they are.
+    Returns the (part, measure) changed."""
+    text = getattr(book, "text", None)
+    pdf = getattr(text, "pdf", None)
+    if pdf is None or not getattr(text, "music", None):
+        return set()
+    import edit
+    import signs
+    pages = read(pdf, text.dpi)
+    _, _, shape = signs._printed_notes(book, signs._music(book))
+    where = {(sheet, round(h[0]), round(h[1])): key for key, hs in shape.items() for h, sheet, il in hs}
+    notes: dict[tuple, list] = {}
+    parts = score.findall("part")
+    for pi, part in enumerate(parts):
+        for m, t, el in signs._walk(part):
+            if el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None:
+                d = int(el.findtext("pitch/octave")) * 7 + signs.STEPS.index(el.findtext("pitch/step"))
+                notes.setdefault((pi, int(el.findtext("staff") or 1), m, t, d), []).append(el)
+    want: dict[int, tuple] = {}    # id(note) -> (note, part, measure, type)
+    for page, s in pages.items():
+        heads = [g for g in text.music.get(page, []) if 0xE0A0 <= g[4] <= 0xE0A4]
+        for st, mine, n, way in stem_beams(s, heads):
+            if n not in TYPE_OF_BEAMS:
+                continue
+            for h in mine:
+                key = where.get((page + 1, round(h[0]), round(h[1])))
+                els = notes.get(key, []) if key else []
+                if len(els) > 1:
+                    # (one head two voices share, a quarter stemmed up and an eighth down: the
+                    # stem is the voice's that points its way; a voice of that length has it)
+                    if any(e.findtext("type") == TYPE_OF_BEAMS[n] for e in els):
+                        continue
+                    els = [e for e in els if e.findtext("stem") == way]
+                for el in els:
+                    want[id(el)] = (el, key[0], key[2], TYPE_OF_BEAMS[n])
+    # (each head once: a chord's notes share their head's length)
+    changed, done = set(), set()
+    for el, pi, mi, typ in want.values():
+        if el.findtext("type") == typ or el.findtext("type") not in edit.BEAMS and el.findtext("type") != "quarter":
+            continue   # (right already; or read as a half or longer: a head the stem is no part of)
+        part = score.findall("part")[pi]
+        m = part.findall("measure")[mi]
+        head = edit._head(m, el)
+        if id(head) in done:
+            continue
+        done.add(id(head))
+        try:
+            edit._set_length(part, m, head, typ, len(head.findall("dot")), edit._context(part, mi)["divisions"])
+        except Exception:
+            continue
+        changed.add((pi, mi))
+    return changed

@@ -60,6 +60,9 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     if os.environ.get("MUSICPDF_PDF_TIES", "1") != "0":
         import pdfshapes
         pdfshapes.fix_ties(score, book)   # (born-digital: ties and slurs as the PDF draws them)
+    if os.environ.get("MUSICPDF_PDF_BEAMS", "1") != "0":
+        import pdfshapes
+        pdfshapes.fix_beams(score, book)   # (born-digital: note lengths as the PDF's beams give them)
     used = _fix_glued_accidentals(score, book)
     octaves.apply(score, book, octaves.find(book),
                   lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)

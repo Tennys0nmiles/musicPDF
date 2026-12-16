@@ -1,6 +1,7 @@
 """Check pdfshapes.py on a PDF drawn here: a staff, a stem drawn twice as LilyPond draws it (a
 filled box and its stroked outline), a beam, a ledger line, a barline and a tie; then whether
-a curve is a tie or a slur by the heads at its tips, and a tie set and taken off a note.
+a curve is a tie or a slur by the heads at its tips, the beams a stem takes, and a tie set
+and taken off a note.
 
     .venv/bin/python tests/pdfshapes.py          (Windows: .venv\\Scripts\\python.exe tests\\pdfshapes.py)
 """
@@ -86,6 +87,17 @@ check("a note of another pitch between: not a tie",
       pdfshapes.tie_or_slur(sh, [a, head(200, 140), b], (130, 163, 295, 163, 10))[0] != "tie")
 check("heads of two pitches: a slur",
       pdfshapes.tie_or_slur(sh, [a, head(300, 130)], (130, 163, 295, 143, 10))[0] == "slur")
+
+# beams on a stem: a sixteenth's two beams (one drawn twice, filled and stroked), a grace's
+# small head, and a stem pointing down from its head
+st = pdfshapes.Shapes(space=20.0, staves=[(0, 2000, (100, 120, 140, 160, 180))],
+                      stems=[(125, 80, 150, 2), (325, 150, 220, 2)],
+                      beams=[(120, 82, 400, 82, 10), (120, 83, 400, 83, 10), (120, 97, 400, 97, 10),
+                             (320, 215, 500, 215, 10)])
+got = pdfshapes.stem_beams(st, [head(100, 150), head(325, 150), (100, 100, 115, 110, 0xE0A4)])
+check("two beam levels on the stem (one beam drawn twice counted once), its head at the foot",
+      len(got) == 2 and got[0][2] == 2 and got[0][1] == [head(100, 150)] and got[0][3] == "up")
+check("a stem pointing down, one beam", got[1][2] == 1 and got[1][3] == "down")
 
 note = ET.fromstring("<note><pitch><step>E</step><octave>3</octave></pitch><duration>2</duration>"
                      "<voice>1</voice><type>half</type></note>")
