@@ -96,6 +96,9 @@ def fix(score: ET.Element, book: Book) -> set[tuple[int, int]]:
         _fix_by_heads(part, pi, clefs.get(pi, {}), book)
         _fix_times(part, times.get(pi, []))
     stepped = _fix_steps_by_detector(score, book)
+    _ADDED.clear()
+    book.unread_heads = unread_heads(score, book)   # (dropped chord notes put back first)
+    book.heads.extend(_ADDED)
     printed, dots, shapes = _printed_notes(book, music)
     doubtful = set()
     for pi, part in enumerate(score.findall("part")):
@@ -1280,6 +1283,116 @@ def _fix_steps_by_detector(score: ET.Element, book: Book) -> set[tuple[int, int]
             hd.pitch += d
             changed.add((pi, mi))
     return changed
+
+
+def _detector_place(found, g, top: float, bottom: float, il: float):
+    """A detected head's staff position (0 = middle line, + downward) by the staff lines where
+    it stands and the ledger lines beside it; None where they cannot be measured."""
+    import rebar
+    ltop, lsp, measured = rebar._local_staff(found, (g[0] + g[2]) / 2, top, bottom, il)
+    if not measured:
+        return None
+    pos = round(((g[1] + g[3]) / 2 - ltop) / (lsp / 2)) - 4
+    if abs(pos) >= 6:
+        lp = rebar._ledger_pos(found, g, ltop, lsp, il, pos > 0)
+        if lp is None or abs(lp - pos) > 1:
+            return None
+        pos = lp
+    return pos
+
+
+def unread_heads(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+    """(part, measure) where the detector is sure of a head (full size) on which the reader has
+    none: a note dropped. A head on the stem of a chord the reader has, of the chord's kind
+    (black, half, whole), is put in that chord. The bars where heads stay unread are returned
+    (in doubt: re-read, flagged). Pages the detector read only."""
+    found_all = getattr(book, "_found", None)
+    if not found_all:
+        return set()
+    import rebar
+    parts = score.findall("part")
+    out = set()
+    for system in book.systems:
+        found = found_all.get(system.sheet - 1)
+        if found is None:
+            continue
+        il = system.interline
+        theirs = [hd for hd in book.heads if hd.sheet == system.sheet]
+        for g in found.signs:
+            if not (0xE0A2 <= g[4] <= 0xE0A4) or g[5] < SURE or g[3] - g[1] < 0.7 * il:
+                continue
+            x, y = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+            if any(abs(x - (hd.box[0] + hd.box[2] / 2)) < 0.6 * il and abs(y - (hd.box[1] + hd.box[3] / 2)) < 0.75 * il
+                   for hd in theirs):
+                continue
+            k = _staff_of(system, y, 6)
+            st = next((st for st in system.stacks if st.left <= x < st.right), None)
+            if k is None or st is None or k >= len(system.staff_parts):
+                continue
+            pi, staff = system.staff_parts[k]
+            if pi >= len(parts) or st.measure >= len(parts[pi].findall("measure")):
+                continue
+            if not _add_to_chord(parts[pi], pi, staff, st.measure, g, x, system, k, found, theirs, il):
+                out.add((pi, st.measure))
+    return out
+
+
+def _add_to_chord(part, pi, staff, mi, g, x, system, k, found, theirs, il) -> bool:
+    """Put a detected head in the chord of the reader's head on its stem (same column, same
+    staff, the chord's kind of head); False where there is none or it cannot be placed."""
+    import rebar
+    top, bottom = system.staves[k]
+    pos = _detector_place(found, g, top, bottom, il)
+    if pos is None:
+        return False
+    mates = [hd for hd in theirs if (hd.part, hd.staff) == (pi, staff) and hd.measure == mi
+             and abs(x - (hd.box[0] + hd.box[2] / 2)) < 0.6 * il and hd.pitch != pos]
+    if not mates:
+        return False
+    m = part.findall("measure")[mi]
+    clefs, fifths, _ = rebar._clefs_keys(part, mi)
+    middle = _middle(clefs[staff]) if clefs.get(staff) else None
+    if middle is None:
+        return False
+    mate = mates[0]
+    want = middle - mate.pitch
+    same = sorted((hd for hd in theirs if (hd.part, hd.staff, hd.measure, hd.pitch) == (pi, staff, mi, mate.pitch)),
+                  key=lambda hd: hd.box[0])
+    notes = [n for n in m.iter("note") if n.find("pitch") is not None and n.find("grace") is None
+             and int(n.findtext("staff") or 1) == staff
+             and int(n.findtext("pitch/octave")) * 7 + STEPS.index(n.findtext("pitch/step")) == want]
+    if len(notes) != len(same):
+        return False
+    note = notes[same.index(mate)]
+    kind = {"whole": 0xE0A2, "half": 0xE0A3}.get(note.findtext("type"), 0xE0A4)
+    if kind != g[4]:
+        return False
+    chord = [note]   # (the chord's notes follow its first: put the new one after the last)
+    kids = list(m)
+    i = kids.index(note)
+    while i > 0 and kids[i].find("chord") is not None:
+        i -= 1
+    j = i + 1
+    while j < len(kids) and kids[j].tag == "note" and kids[j].find("chord") is not None:
+        j += 1
+    new = copy.deepcopy(note)
+    for tag in ("lyric", "notations", "accidental", "beam", "tie"):
+        for el in new.findall(tag):
+            new.remove(el)
+    if new.find("chord") is None:
+        new.insert(0, ET.Element("chord"))
+    d = middle - pos
+    new.find("pitch/step").text, new.find("pitch/octave").text = STEPS[d % 7], str(d // 7)
+    _set_alter(new, _key_alter(fifths or 0, STEPS[d % 7]), False)
+    m.insert(j, new)
+    from omr import Head
+    book_head = Head(system.sheet, mi, pi, staff, pos, g[5], (int(g[0]), int(g[1]), int(g[2] - g[0]), int(g[3] - g[1])))
+    theirs.append(book_head)
+    _ADDED.append(book_head)
+    return True
+
+
+_ADDED: list = []
 
 
 def unread_accidentals(score: ET.Element, book: Book) -> set[tuple[int, int]]:
