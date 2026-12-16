@@ -155,8 +155,7 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
     for i, hs in on.items():
         x, s_top, s_bot = stems[i]
         hs.sort(key=lambda h: h[1])
-        if len({h[4] for h in hs}) > 1:
-            return _no("heads of two shapes on a stem")
+        mixed = len({h[4] for h in hs}) > 1   # (decided below by what the stem carries)
         up = abs(s_bot - (hs[-1][1] + hs[-1][3]) / 2) < abs(s_top - (hs[0][1] + hs[0][3]) / 2)
         free = s_top if up else s_bot          # the stem's end away from its heads
         inward = free + (3.5 * il if up else -3.5 * il)
@@ -164,6 +163,11 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                  and min(abs(g[1] - free), abs(g[3] - free)) < 2.5 * il]
         beams, ids = _beams_at(found, x, free, inward, il)
         levels = max(max(flags, default=0), beams)
+        if mixed:
+            if not levels:
+                return _no("heads of two shapes on a stem")
+            # a beamed or flagged stem carries black heads only: a hollow one is misread
+            hs = [h if h[4] == BLACK else (*h[:4], BLACK, *h[5:]) for h in hs]
         base = HEAD_LENGTH[hs[0][4]] / 2 ** levels
         if hs[0][4] != BLACK and levels:
             return _no("flagged half or whole")
