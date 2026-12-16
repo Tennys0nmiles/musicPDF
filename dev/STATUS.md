@@ -1,4 +1,4 @@
-# Reading accuracy: where things stand (2026-12-15)
+# Reading accuracy: where things stand (2026-12-16)
 
 Read this first in a new session. It covers what reads the music, what each layer
 changed (measured), how to measure, the rules, and what is open. The design of the
@@ -239,6 +239,110 @@ Same PDFs as printed-and-scanned pages (devmu) now beat the PDF-symbol route, 37
 bars: the scan rules fix 17 bars the PDF route does not.
 Next: read stems/beams/ties/slurs from the PDF's drawn shapes (exact rhythm and tie vs slur on
 born-digital pages); January's sextuplet voices; the real-scan flag recall.
+
+## 2026-12-16 (day): what the real sets still get wrong, and the fixes for it
+
+Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
+
+| | real scans (16 wrong) | real photos (22) | iPhone photos (487) | old prints (423) |
+|---|---|---|---|---|
+| notes missing | 3 | 3 | 12 (+111 missing and extra) | 163 (+107) |
+| notes extra | 8 | 9 | 46 | 27 |
+| accidental / step | 2 | 2 | 98 + 6 | 28 + 8 |
+| rhythm | 2 | 6 | 8 | 23 |
+| bar not read (no partner) | 1 | 1 | 183 | 16 |
+
+1. **A photo line whose clef the detector missed switched off every sign check on the page.**
+   `signs._printed` gave up (None) when any line lacked a clef at its head: on 22 of 81 iPhone
+   photos (all curled or slanted), so their keys, times, accidentals and clefs went unchecked
+   (the wrong accidentals were nearly all lost key sharps: F#->F, C#->C). Now, on detector
+   pages only, such a line takes the clef printed on the staff's nearest line (each line
+   repeats the clef in force), and the key in force carries on where no key sign was seen there
+   either (an unseen key read as "no sharps" put a line in C). The clef's line and the key
+   signs' places are measured against the staff as the detector's staff lines run there
+   (`rebar._local_staff`; a curled line's head sat off the straight staff: alto read as tenor).
+   iPhone photos (same readings) 2121 -> 2268/2681; viola photos 85 -> 133/184. Born-digital
+   pages keep the strict rule; every other set unchanged. (9ece3ee)
+2. **Old prints with no time signature on the page** (4 of 19, 2/112 bars right): the reader's
+   bar lengths scatter too widely to infer one, and without a meter the re-reader skipped every
+   bar. `fixup._detected_meter`: the length most bars the detector can read fill exactly
+   (`rebar.bar_fits`, a second dot dropped where needed), ties to the length more of the
+   reader's bars come to; at least 4 bars. Polish 125 -> 129/565 (page 002: bar 2 read exactly). (4f56ae9)
+   The zero pages fail deeper: Audiveris loses notes (whole bass chords) and the detector times
+   only a few bars per page (dots of stepped chord heads read as a double dot, etc.).
+3. **Image changes for photos and faint prints** (`omr._pale_strokes`, `photos.straighten`):
+   stems repaired on every picture; staff lines only where under 75% of staff lines are whole
+   (`omr._whole_lines`: simulated scans 0.92-1.00, bad old prints 0.05-0.50); a curl followed
+   only where it leaves the straight fit by over 1/8 staff height; rows stretched to even staves
+   only where staff height grows by 1.35 or more down the page (angled photos 1.52-1.71, others
+   <= 1.23). Old prints (fresh reads, mp8): 63 -> 125/565 (notes read 64 -> 81%); simulated
+   scans 386 -> 383 OpenScore (the reader crashed on a different page in each run; +2 on the
+   pages both read), 381 -> 385 Mutopia.
+   The curl gate cost camera photos: on 31 curled iPhone photos (1026 bars) gated 728, staff
+   lines always 731, curl always followed 802. So a camera photo (`photos.load`, which knows
+   it is one) always follows its staves (`straighten(photo=True)`); a picture inside a PDF keeps
+   the gate. iPhone photos read fresh with all of it (mp9): 2268 -> 2303/2681 (angled 238 ->
+   275/331; curled, curled in shadow, flat, shadow and stand within 2 bars of before).
+4. **One failing page lost the whole score** (Fauré's 4th page: a chain of null staves after its
+   lower staves came out as one-staff systems). Fork `musicpdf`: null-staff guards in
+   `ArcRetriever`/`SlursBuilder`; a sheet whose processing fails is flagged invalid and the
+   rest exported (`Book.transcribe`); a sheet left out no longer splits the book into
+   movements (`Book.createScores`), which the app refuses. Released as mp9 (Windows, Linux,
+   Apple Silicon; Intel Macs keep mp7): Fauré 0 -> 28/48. (6e06190)
+5. Checked and set aside: two voices sharing one notehead (6 old-print bars wrong by that alone).
+   Candidate, not tried: Audiveris's small-heads switch is off (`ProcessingSwitches.smallHeads`,
+   its CUE_BEAMS step skipped), so grace notes on scans and photos are read as ordinary notes
+   (piece i's grace groups as sixteenths on every photo; "grace notes differ" 8 photo bars, 18
+   old-print bars). Needs fresh reads of every set, born-digital included, to adopt.
+6. The engraver's alto/tenor clef redrawn as engraved ones are (8278036).
+
+## 2026-12-16 (early morning): real answer keys, and what fails on them
+
+New test material with answer keys (`/internal/sheets-test/real/README.md`; scratch tools for it
+listed below). The owner asked for ordinary-looking printed music, not handwriting or wrecked photos:
+- `real/polish/`: 109 old printed piano pages (PRAIG scans, ~180 dpi) with MusicXML keys (btrkeks),
+  matched by image. License non-commercial: evaluation only. Pages 008 and 015 carry pencil marks.
+- `real/gphotos/`: 81 real iPhone photos of 10 printed pages (flat, shadow, on a stand, curled,
+  curled + shadow, at an angle; `raw/real.txt`), and the 10 pages' own PDFs (the "print twins").
+
+What fails, measured (scratch tools in `$S/tools`: `xkinds2.py` kinds + note recall, `split.py`
+detection vs rhythm, `missfeat.py` missed notes by feature, `clefkey.py`, `linecov.py` staff-line
+continuity after the cut, `bend.py`/`persp.py` staff shape on photos, `abbars.py` A/B by bar):
+1. **Pages with no time signature** (a middle page; two old prints' pages in three) got no meter,
+   so every rhythm repair and the re-reader stood aside. `fixup._infer_meter`: the bar length most
+   staves agree on (x/8 if eighths beam in threes). Real scans 100 -> 105/121, photos 74 -> 83,
+   Polish 102 -> 118/565; born-digital identical. (3aa953e, on main)
+2. **Photos: the page's curl and slant, not the print.** Flat/shadow/stand photos read 90-93%,
+   as their print twins (92%); curled 45%, curled + shadow 22%, angled 61%, always the first and
+   last systems. (a) The straightening's staff samples need a line level over ~85 px; a curl's ends
+   climb more steeply, so they were never straightened: `photos._follow` follows each staff out to
+   its ends in narrow steps (MUSICPDF_FOLLOW_STAVES). Curled 44.9 -> 61.3%, curled + shadow 22.1 ->
+   52.3%, flat unchanged. (b) At an angle the far staves are a third shorter (staff height 50 -> 80
+   px down the page, the reader takes one size per page): `photos._even_staves` stretches rows so
+   every staff is as tall as the tallest, only where height grows steadily down the page
+   (MUSICPDF_EVEN_STAVES).
+3. **Old prints: faint ink broken by the cut.** Polish pages split in two kinds: 2-11% of notes
+   missed vs 23-69%. The bad ones are those whose staff lines break in the black-and-white cut
+   (49-94% of lines broken vs 0-16%): the reader then loses its systems (one-staff systems, a piano
+   split into parts, keys read 0 in them, a G clef as F3). Stems at 180 dpi are pale too.
+   `omr._pale_strokes` (picture pages; MUSICPDF_STROKES): long upright and level runs of gray kept
+   whole. Stems taken with their gray edge only where no black stroke is (a black stem thickened by
+   its edge read as two on photos: doubled heads); staff/ledger lines as thin ridges (darker than
+   the paper either side, so a shadow is not one). Notes read 76.6 -> 80.3% (page 010: 6 -> 15 bars
+   read), bars about even (those pages fail in other ways too).
+4. **Multi-bar rests** on born-digital parts were read as one bar (12 of the print twins' 20 wrong
+   bars): `fixup._multi_rests` writes them out from the PDF's digits above the staff (also when the
+   reader ran the rest into the next bar). Twins 305 -> 312/331. (1fcc6fd, on main)
+5. Tried and dropped: a rest then two beamed eighths as an unmarked triplet (Polish canon +1, but
+   Bach's arioso beams plain eighths r,2,r,r,3: -1); stems filled only at their darkest middle
+   (Polish 118 -> 86: the reader drops one-pixel stems).
+
+Left on old prints after these: wrong timing on well-read pages (94% of notes read, 69% at the right
+time: dots, flags, unmarked triplets, a missed note shifting its voice), clef changes on the lower
+staff read in the old clef, faint 8va lines, key signatures partly missed on one line (page 016:
+1 sharp read for 4 on the first line). Gallagher p3's photo: Audiveris (mp7) crashes on a brace whose
+second staff it lost; fixed in the fork's release mp8 (setup installs it on Windows and Linux;
+Macs keep mp7 until GitHub's macOS runners build it).
 
 ## 2026-12-16 (night): rhythm marks are the bottleneck
 What is read as what, 145 wrong born-digital Mutopia bars (scratch lay/kinds.py, MIDI lengths):

@@ -6,6 +6,7 @@ estimated everywhere (the notes removed by a gray closing, then smoothed a littl
 divided out, leaving black ink on white paper. A picture showing the table round the page
 is cropped to the page, never cutting away a staff. Each image becomes one Letter-width page.
 """
+import os
 from pathlib import Path
 
 import numpy as np
@@ -101,13 +102,15 @@ def _sheet(paper: np.ndarray) -> tuple[int, int, int, int] | None:
     return xs.min() + pad, ys.min() + pad, xs.max() - pad, ys.max() - pad
 
 
-def straighten(page: np.ndarray) -> np.ndarray:
+def straighten(page: np.ndarray, photo: bool = False) -> np.ndarray:
     """The page turned and bent back so its staves run straight across: a photo taken at a
     slant, of a page that curls, shows staff lines that tilt, bow and close in on one side.
     The reader takes a stem or barline to be square to the staff lines and a staff to keep
     one height; off by a few pixels down a system, it lost the barline joining a piano's two
     staves, and with it the brace (the piano came out as two parts). Measured on the staff
-    lines themselves, so it needs no page edge in view. Unchanged if no staff is found."""
+    lines themselves, so it needs no page edge in view. Unchanged if no staff is found.
+    `photo`: a camera photo (the app's own photo upload), whose page curls: each staff is
+    followed out to its ends always; on a scanned PDF only where it bends away from its fit."""
     h, w = page.shape
     run = max(8, w // 60)
     # 1. Turn: the slope of the pieces of staff line, longest counting most.
@@ -134,11 +137,28 @@ def straighten(page: np.ndarray) -> np.ndarray:
     # 2. Bend: each staff's top and bottom lines, followed along it, are moved to where they
     # are on average; between and beyond staves each column of the page moves with them.
     staves = []
+    ink = ndimage.binary_dilation(line_ink(page), structure=np.ones((3, 1)))
     for samples in staff_samples(page, run, 2 * run):
         if len(samples) < 4:
             continue
-        x, top, bottom = np.asarray(samples).T
         deg = 2 if len(samples) >= 6 else 1
+        if os.environ.get("MUSICPDF_FOLLOW_STAVES", "1") != "0":
+            followed = _follow(ink, samples, run)
+            # (taken only where the staff bends away beyond its samples, a curl: on a flat page
+            # its ends lie on the fit already, and a looser fit there only moved the print,
+            # costing an old print 28 -> 16 bars)
+            x0, t0, b0 = np.asarray(samples).T
+            x1, t1, _ = np.asarray(followed).T
+            if photo or os.environ.get("MUSICPDF_FOLLOW_GATE", "1") == "0":
+                # (a photo's curl: 31 curled iPhone photos 728 -> 802/1026 bars followed always)
+                samples = followed
+                deg = 3 if len(samples) >= 12 else deg
+            elif len(followed) > len(samples) and len(samples) >= 3:
+                c = np.polyfit(x0, t0, min(deg, len(samples) - 1))
+                if np.abs(np.polyval(c, x1) - t1).max() > float(np.median(b0 - t0)) / 8:
+                    samples = followed
+                    deg = 3 if len(samples) >= 12 else deg
+        x, top, bottom = np.asarray(samples).T
         fits = []
         for y in (top, bottom):
             c = np.polyfit(x, y, deg)
@@ -177,16 +197,100 @@ def straighten(page: np.ndarray) -> np.ndarray:
     # across the page, gives how far each row is to move sideways.
     space = float(np.median([st[5] for st in staves])) / 4
     lean = _lean(out, space)
-    if lean is None:
-        return out
-    c0, c1, c2 = lean
-    mid = h / 2
-    rows = rows[:, None]
-    xsrc = cols[None, :] + (c0 + c1 * cols[None, :]) * (rows - mid) + c2 * (rows ** 2 - mid ** 2) / 2
-    if np.abs(xsrc - cols[None, :]).max() < 0.5:
-        return out
-    out = ndimage.map_coordinates(out.astype(np.float32), [np.broadcast_to(rows, (h, w)), xsrc], order=1, cval=255)
+    if lean is not None:
+        c0, c1, c2 = lean
+        mid = h / 2
+        rows2 = rows[:, None]
+        xsrc = cols[None, :] + (c0 + c1 * cols[None, :]) * (rows2 - mid) + c2 * (rows2 ** 2 - mid ** 2) / 2
+        if np.abs(xsrc - cols[None, :]).max() >= 0.5:
+            out = ndimage.map_coordinates(out.astype(np.float32), [np.broadcast_to(rows2, (h, w)), xsrc], order=1, cval=255)
+            out = np.clip(out, 0, 255).astype(np.uint8)
+    if os.environ.get("MUSICPDF_EVEN_STAVES", "1") != "0":
+        out = _even_staves(out, run)
+    return out
+
+
+def _even_staves(page: np.ndarray, run: int) -> np.ndarray:
+    """4. Even out: a page seen at a slant from its foot has its far staves smaller, the top
+    ones of a phone photo a third shorter than the bottom ones (squashed upright: the turn
+    and lean leave every staff as wide). The reader takes one staff size for the page and
+    lost those lines. Where the staves' height grows steadily down the page, the rows are
+    stretched so each staff is as tall as the tallest. (Staves printed smaller, a voice's
+    over a piano's, alternate rather than grow: left alone.)"""
+    h = page.shape[0]
+    found = []
+    for samples in staff_samples(page, run, 2 * run):
+        if len(samples) < 6:
+            continue
+        x, top, bottom = np.asarray(samples).T
+        found.append((float(np.median(top)), float(np.median(bottom - top))))
+    if len(found) < 3:
+        return page
+    ys, hs = np.asarray(sorted(found)).T
+    if np.corrcoef(ys, hs)[0, 1] < 0.9:
+        return page
+    a, b = np.polyfit(ys, hs, 1)[::-1]   # staff height a + b y
+    rows = np.arange(h, dtype=np.float64)
+    height = np.clip(a + b * rows, hs.min() * 0.8, hs.max() * 1.2)
+    if hs.max() / hs.min() < 1.35:
+        # (a photo at a slant: its staves 1.5 to 1.7 times as tall at the foot as at the head
+        # (iPhone photos, 10 pages). A curled or flat page varies up to 1.25 times, from its
+        # bends, not its distance: stretched, it read worse)
+        return page
+    scale = hs.max() / height          # each row stretched by
+    ynew = np.concatenate([[0.0], np.cumsum(scale)])[:-1]
+    out_h = int(np.ceil(ynew[-1] + scale[-1]))
+    src = np.interp(np.arange(out_h, dtype=np.float64), ynew, rows)
+    w = page.shape[1]
+    out = ndimage.map_coordinates(page.astype(np.float32),
+                                  [np.broadcast_to(src[:, None], (out_h, w)), np.broadcast_to(np.arange(w, dtype=np.float64), (out_h, w))],
+                                  order=1, cval=255)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _follow(ink: np.ndarray, samples: list, run: int) -> list:
+    """A staff's samples carried on to its ends. They are taken where its lines run level
+    across a band some 40 pixels wide; where a page curls (most near its edges), the lines
+    climb too steeply for that and the staff's ends went unseen, unstraightened (the first
+    and last lines of a curled photo were lost). From each end the staff is followed in
+    narrow steps: its five lines looked for near where they were heading, light paper
+    between them; a few steps without them (a dense chord, the staff's end) and it stops."""
+    h, w = ink.shape
+    pts = sorted(samples)
+    gap = float(np.median([b - t for _, t, b in pts])) / 4
+    step, half, reach = max(4, run // 2), max(3, run // 4), max(2, int(0.6 * gap))
+    for way in (1, -1):
+        seq = pts if way > 0 else pts[::-1]
+        tail = seq[-4:]
+        x, top, _ = seq[-1]
+        slope = float(np.polyfit([p[0] for p in tail], [p[1] for p in tail], 1)[0]) if len(tail) >= 2 else 0.0
+        found, misses = [], 0
+        while misses <= 2:
+            x2 = x + way * step
+            guess = top + slope * (x2 - x)
+            lo, hi = int(guess - gap - reach), int(guess + 5 * gap + reach) + 2
+            if x2 - half < 0 or x2 + half >= w or lo < 0 or hi >= h:
+                break
+            prof = ink[lo:hi, int(x2 - half):int(x2 + half) + 1].mean(axis=1)
+            best, at = 0.0, None
+            for d in range(-reach, reach + 1):
+                ys = [int(round(guess + d + k * gap)) - lo for k in range(5)]
+                mids = [int(round(guess + d + (k + 0.5) * gap)) - lo for k in range(4)]
+                on = [prof[y - 1:y + 2].max() for y in ys]
+                if min(on) < 0.6 or max(prof[m] for m in mids) > 0.4:
+                    continue
+                if sum(on) > best:
+                    best, at = sum(on), guess + d
+            if at is None:
+                misses += 1
+                x, top = x2, guess
+                continue
+            misses = 0
+            slope = 0.6 * slope + 0.4 * (at - top) / (x2 - x)
+            x, top = x2, at
+            found.append((x2, at, at + 4 * gap))
+        pts = sorted(pts + found)
+    return pts
 
 
 def _lean(page: np.ndarray, space: float) -> tuple[float, float, float] | None:
@@ -244,7 +348,7 @@ def load(path: Path) -> Image.Image:
         gray = gray.resize((2 * WIDTH, round(gray.height * 2 * WIDTH / gray.width)), Image.LANCZOS)
     page = Image.fromarray(flatten(np.asarray(gray)))
     page = page.resize((WIDTH, round(page.height * WIDTH / page.width)), Image.LANCZOS)
-    return Image.fromarray(straighten(np.asarray(page)))
+    return Image.fromarray(straighten(np.asarray(page), photo=True))
 
 
 def to_pdf(images: list[Path], out: Path) -> Path:

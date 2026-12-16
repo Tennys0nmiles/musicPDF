@@ -139,19 +139,109 @@ def _picture_share(page, raw) -> float:
     return covered / max(w * h, 1)
 
 
-def _binarize(gray: np.ndarray) -> Image.Image:
+def _binarize(gray: np.ndarray, picture: bool = False) -> Image.Image:
     """Black and white for Audiveris. Black print is cut at a fixed gray level: PDFium's
     smooth edges, dithered, read worse (bars and chords lost). Pages with colored or gray
     print (a purple title, a gray instrument name) are cut lower, below the page's
     typical gray, so those letters stay whole. Such print shows as solid mid-tone areas;
-    black print has mid-tones only on its antialiased edges."""
+    black print has mid-tones only on its antialiased edges.
+
+    A picture (a scan, a photo) draws a thin stem a pale gray, lighter than the cut where the
+    camera or scanner blurred it: cut, it breaks into dashes, its notes lose their beams and
+    the reader their lengths (old prints scanned at under 200 dpi lost most of their stems).
+    There a long upright run of gray is kept whole as well: stems and barlines, which nothing
+    else on a page is."""
     ink = gray < 200
     solid = ndimage.binary_erosion((gray >= 25) & ink, np.ones((5, 5)))
     if solid.sum() <= 0.02 * max(ink.sum(), 1):
         threshold = 145.0
     else:
         threshold = min(158.0, float(np.median(gray)) - 35)   # 170 thickened PDFium's soft edges: bars lost
-    return Image.fromarray(np.where(gray < threshold, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
+    black = gray < threshold
+    if picture and os.environ.get("MUSICPDF_PALE_STEMS", "1") != "0":
+        black = _pale_strokes(gray, black)
+    return Image.fromarray(np.where(black, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
+
+
+PALE_STROKE = 205   # a picture's stem is gray darker than this (paper, evened out, is white)
+PALE_LINE = 235     # and its staff and ledger lines (old prints' fade to near 230)
+
+
+def _pale_strokes(gray: np.ndarray, black: np.ndarray) -> np.ndarray:
+    """The page's thin strokes made whole where the cut broke them: a long upright run of gray
+    (a stem, a barline) and a long level one (a staff line, a ledger line), nothing else on a
+    page being so. A stroke is a thin ridge, darker than the paper a little way either side
+    (a photo's shadow, as gray, is broad); only the gaps are filled, and only with each
+    stroke's darkest middle: a stroke already black is not made thicker by its gray edge (a
+    stem so thickened read as two on photos, its head doubled). On old prints scanned at
+    under 200 dpi the cut lost most stems, and on faded pages the staff lines themselves,
+    and with them the reader's systems: staves taken for parts of their own, keys lost, half
+    the notes."""
+    space = _staff_space(gray < PALE_LINE)
+    if not space:
+        return black
+    # Staff lines are mended only where the cut broke them (their faint ridges elsewhere are
+    # not lines); stems on every picture: at 180 dpi an old print's stems are a pixel of
+    # gray, and without them a well-printed page read 1 bar in 50 instead of 28.
+    broken = os.environ.get("MUSICPDF_STROKES_GATE", "1") == "0" or _whole_lines(gray, black) < 0.75
+    g = gray.astype(np.int16)
+    side = 2 * max(int(space / 4), 2) + 1
+    out = black.copy()
+    mode = os.environ.get("MUSICPDF_STROKES", "gap-stems,lines")
+    if "wide-stems" in mode or "gap-stems" in mode:
+        # (stems taken whole with their gray edge: thin ones, a pixel wide, the reader drops)
+        upright = ndimage.binary_opening(gray < PALE_STROKE, structure=np.ones((int(1.5 * space), 1), bool))
+        if "gap-stems" in mode:
+            upright &= ~ndimage.binary_dilation(black, structure=np.ones((1, 5), bool))
+        out |= upright
+    for run, across, limit in (((int(1.5 * space), 1), (1, side), PALE_STROKE),
+                               ((1, int(1.2 * space)), (side, 1), PALE_LINE)):
+        if (across[0] == 1 and "thin-stems" not in mode) or (across[0] != 1 and ("lines" not in mode or not broken)):
+            continue
+        mid = (1, 5) if across[0] == 1 else (5, 1)
+        ridge = ((g < limit) & (g <= ndimage.maximum_filter(g, size=across) - 25)
+                 & (g <= ndimage.minimum_filter(g, size=mid) + 20))
+        stroke = ndimage.binary_opening(ridge, structure=np.ones(run, bool))
+        beside = ndimage.binary_dilation(black, structure=np.ones(mid, bool))
+        out |= stroke & ~beside
+    return out
+
+
+def _whole_lines(gray: np.ndarray, black: np.ndarray) -> float:
+    """The share of the page's staff lines the cut kept whole (nine tenths of their length
+    black). Old prints: on the pages read well 84-100%, on those that lost their systems
+    6-51%."""
+    from clean import find_staves
+    staves = find_staves(np.where(gray < PALE_LINE, 0, 255).astype(np.uint8), gray.shape[1] // 60)
+    whole = []
+    for top, bottom, left, right in staves:
+        for k in range(5):
+            y = int(round(top + k * (bottom - top) / 4))
+            rows = black[max(y - 2, 0):y + 3, int(left):int(right)]
+            whole.append(rows.any(axis=0).mean() >= 0.9)
+    return float(np.mean(whole)) if whole else 1.0
+
+
+def _staff_space(black: np.ndarray) -> float | None:
+    """The page's staff space from its staff lines: the commonest gap between dark rows,
+    in pixels (None on a page without staves)."""
+    from clean import find_staves
+    staves = find_staves(np.where(black, 0, 255).astype(np.uint8), black.shape[1] // 60)
+    gaps = sorted((bottom - top) / 4 for top, bottom, _, _ in staves)
+    return gaps[len(gaps) // 2] if gaps else None
+
+
+def _pictures(pdf: Path) -> list[bool]:
+    """Which pages are mostly a picture (a scan or photo)."""
+    import pypdfium2
+    import pypdfium2.raw as raw
+    try:
+        doc = pypdfium2.PdfDocument(str(pdf))
+        out = [_picture_share(page, raw) > 0.5 for page in doc]
+        doc.close()
+        return out
+    except Exception:
+        return []
 
 
 def music_font(pdf: Path) -> str | None:
@@ -182,7 +272,8 @@ def music_font(pdf: Path) -> str | None:
 def run(pdf: Path, workdir: Path, progress=None) -> Book:
     """`progress(fraction, message)` is called as Audiveris works through the pages."""
     pages = [erase_fretboards(g, DPI)[0] for g in rasterize(pdf, workdir)]
-    imgs = [_binarize(p) for p in pages]
+    pictures = _pictures(pdf)
+    imgs = [_binarize(p, k < len(pictures) and pictures[k]) for k, p in enumerate(pages)]
     font = music_font(pdf)
     sheets = list(range(1, len(pages) + 1))
     try:
