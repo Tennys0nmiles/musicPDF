@@ -166,3 +166,26 @@ Scripts in `dev/eval/` (outputs go under `$WORK`, default `/internal/sheets-test
 - Push `own-engines`, wait for CI on all three systems, then fast-forward `main`.
 - Big effective changes over many narrow rules; check every wrong bar on a shown page,
   not only error tallies.
+
+## 2026-12-15 night: the detector corrects Audiveris's notes (unsure-bars mode stays default)
+
+| | Audiveris alone | morning | after |
+|---|---|---|---|
+| real scans | 73 | 89 | 99 / 121 |
+| real photos | 53 | 67 | 79 / 121 |
+| simulated OpenScore | 330 | 377 | 385 / 466 |
+| simulated Mutopia | 225 | 338 | 346 / 545 |
+
+Born-digital unchanged throughout (420/466, 701/727, 957/970, 361/545). In order:
+- 702fbb3 accidentals land on the reader's note under the printed head; unread accidentals → doubt.
+- 4a8222b local staff + ledger counting ON (guards for blur; see above).
+- bcf44ad `_fix_steps_by_detector`: a note one step from the detector's (locally placed) head moves.
+- cfa9678 `unread_heads`: a dropped chord note goes back on its chord's stem; other unread
+  sure heads → doubt + flag. `dev/eval/missing.py` counts detector heads the reader lacks.
+
+Why the re-reader gives up (real pages; scratch tool lay/giveups.py, rebar.WHY + a `_timed` hook):
+two voices on one staff 8/19 scans, 9/20 photos (the top cause); heads of two shapes on a stem 4
+(scans); timing other 4/3; stem not seen 2/2; small (grace) heads 1/3. A second voice's rest
+printed beside the other voice's notes made a column of its own: `_timed` now also tries
+joining a rest column to its neighbour (uncommitted until measured: rb13).
+Next: heads of two shapes on one stem (split by stem end), then the fork release (mp8).
