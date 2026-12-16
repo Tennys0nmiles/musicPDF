@@ -365,8 +365,10 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
             # and, beyond the staff, by the ledger lines counted, the detector's place holds
             ltop, lsp, measured = _local_staff(found, (h[0] + h[2]) / 2, top, bottom, il) if LOCAL and found is not None else (top, sp, False)
             diatonic = middle + 4 - round((yc - ltop) / (lsp / 2))
-            if measured and abs(middle - diatonic) >= 5:
+            if measured and abs(middle - diatonic) >= 6:
                 pos = _ledger_pos(found, h, ltop, lsp, il, middle - diatonic > 0)
+                if pos is not None and abs(pos - (middle - diatonic)) > 1:
+                    pos = None   # (the lines counted disagree with the place by more than a step)
                 if pos is None:
                     measured = False
                 else:
@@ -439,7 +441,7 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     return out
 
 
-LOCAL = os.environ.get("MUSICPDF_LOCAL_STAFF", "0") == "1"   # (helps real photos, hurts simulated scans: see dev/STATUS.md)
+LOCAL = os.environ.get("MUSICPDF_LOCAL_STAFF", "1") == "1"
 
 
 def _local_staff(found, x: float, top: float, bottom: float, il: float) -> tuple[float, float, bool]:
@@ -481,7 +483,7 @@ def _ledger_pos(found, h, top: float, sp: float, il: float, below: bool):
     c = found.cell
     yc, hh = (h[1] + h[3]) / 2, h[3] - h[1]
     edge = top + 4 * sp if below else top
-    lo, hi = (edge + 0.25 * sp, yc + 0.3 * hh) if below else (yc - 0.3 * hh, edge - 0.25 * sp)
+    lo, hi = (edge + 0.5 * sp, yc + 0.3 * hh) if below else (yc - 0.3 * hh, edge - 0.5 * sp)
     x0, x1 = max(int(h[0] * c), 0), min(int(h[2] * c) + 1, mask.shape[1])
     y0, y1 = max(int(lo * c), 0), min(int(hi * c) + 1, mask.shape[0])
     if x1 <= x0 or y1 <= y0 + 1:
@@ -491,7 +493,7 @@ def _ledger_pos(found, h, top: float, sp: float, il: float, below: bool):
     for i in range(len(prof)):
         if prof[i] < 0.3:
             continue
-        if lines and i - lines[-1][-1] <= 1:
+        if lines and i - lines[-1][-1] < 0.5 * sp * c:   # (one line seen broken: one line)
             lines[-1].append(i)
         else:
             lines.append([i])

@@ -108,9 +108,12 @@ beside its staves gave null bounds; fixed in the fork, `BraceInter.getBounds`, b
 CAUTION: the answer key puts Gallagher p3's first bar at the end of p2 (p2: 18 bars in
 the answer, 17 printed; p3: 16 vs 17), so the scan "layout" bars there are the key's
 page split, not ours.
-`MUSICPDF_LOCAL_STAFF=1` (rebar's local staff + ledger counting) helped the real pages
-(scans 93 → 95, photos 74 → 76) but hurt the simulated scans (devos doubt 382 → 379,
-all 377 → 351; devmu doubt 344 → 341): not committed; find why before turning it on.
+`MUSICPDF_LOCAL_STAFF` (rebar's local staff + ledger counting): ON since 2026-12-15 night.
+It first hurt the simulated scans (devos all 377 → 351): blurred ledger lines counted as
+several, and the staff's bottom line counted below it. Guards: pieces within half a space
+are one line, counting starts half a space past the staff, only from the first ledger
+place, and a count may move a note one step at most. Then: real scans 93 → 95 (all 98),
+photos 75 → 77 (all 78), simulated and born-digital unchanged, nothing broken.
 
 NEXT (found 21h40): photos' worst layout fault = a brace missed on one line: Audiveris
 reads that line's staves as separate one-staff parts, so the whole page's parts misalign
