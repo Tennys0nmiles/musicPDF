@@ -1,90 +1,89 @@
-"""causes.py RESULTS XBARSLOG ARGSFILE: every wrong bar of a run sorted by what is wrong in it
-(from the notes extra and missing, as barsdiff.py gives them, and what the answer's bar holds)."""
-import re, subprocess, sys, os
-import xml.etree.ElementTree as ET
+"""causes.py RESULTS ARGSFILE: every wrong bar of a run sorted by what is wrong in it.
+Bars are compared pooled (onset, MIDI pitch), grace notes aside. Where the reading has one
+bar more or fewer than the answer, the alignment with the most bars right is taken (the
+answer key of Mister Gallagher puts p3's first bar at the end of p2)."""
+import sys, os
 from collections import Counter, defaultdict
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-res, log, args = Path(sys.argv[1]), sys.argv[2], open(sys.argv[3]).read().split()
-STEPS = "CDEFGAB"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xbars
 
-
-def parse(item):
-    m = re.match(r"([A-G])(#|b|##|bb)?(-?\d+)@([\d.]+)", item)
-    if not m:
-        return None
-    step, acc, octave, beat = m.groups()
-    return STEPS.index(step) + 7 * int(octave), acc or "", float(beat)
+res, args = Path(sys.argv[1]), open(sys.argv[2]).read().split()
 
 
-def features(truth, n):
-    bars = ET.parse(truth).getroot().find("part").findall("measure")
-    out = set()
-    for part in ET.parse(truth).getroot().findall("part"):
-        ms = part.findall("measure")
-        if n - 1 < len(ms):
-            m = ms[n - 1]
-            if m.find(".//grace") is not None:
-                out.add("grace")
-            if m.find(".//time-modification") is not None:
-                out.add("tuplet")
-    return out
+def plain(bar):
+    return Counter({(t, m): c for (t, m, g), c in bar.items() if not g})
 
 
-def kind(extra, missing):
-    e, mi = [parse(x) for x in extra], [parse(x) for x in missing]
-    e, mi = [x for x in e if x], [x for x in mi if x]
-    if not e and mi:
+def kind(ours, ans):
+    extra, missing = ours - ans, ans - ours
+    if not extra and missing:
         return "notes missing"
-    if e and not mi:
+    if extra and not missing:
         return "extra notes"
-    if sorted((d, a) for d, a, _ in e) == sorted((d, a) for d, a, _ in mi):
+    if sorted(m for _, m in extra.elements()) == sorted(m for _, m in missing.elements()):
         return "timing (right notes, wrong beats)"
+    e, mi = sorted(extra.elements()), sorted(missing.elements())
     if len(e) == len(mi):
-        diffs = Counter()
-        for (d1, a1, b1), (d2, a2, b2) in zip(sorted(e, key=lambda x: (x[2], x[0])), sorted(mi, key=lambda x: (x[2], x[0]))):
-            diffs[("same" if d1 == d2 else "step" if abs(d1 - d2) == 1 else "octave" if abs(d1 - d2) == 7 else "other", b1 == b2)] += 1
-        if len(e) >= 3 and len({d1 - d2 for (d1, _, _), (d2, _, _) in zip(sorted(e), sorted(mi))}) == 1 and e[0][0] != mi[0][0]:
+        diffs = {a[1] - b[1] for a, b in zip(e, mi)}
+        if len(e) >= 3 and len(diffs) == 1:
             return "whole staff shifted (clef/staff)"
-        (what, same_beat), _ = diffs.most_common(1)[0]
-        if what == "same" and same_beat:
-            return "accidental"
-        if what == "step":
-            return "note a step off"
-        if what == "octave":
+        same_beat = all(a[0] == b[0] for a, b in zip(e, mi))
+        if same_beat and all(abs(d) in (1, 2) for d in diffs):
+            return "note a step off / accidental"
+        if same_beat and all(abs(d) == 12 for d in diffs):
             return "octave"
-        return "wrong pitches"
+        if same_beat:
+            return "wrong pitches"
     return "several things (notes missing/extra/moved)"
 
 
+def features(truth):
+    out = []
+    for part in ET.parse(truth).getroot().findall("part"):
+        for i, m in enumerate(part.findall("measure")):
+            while len(out) <= i:
+                out.append(set())
+            if m.find(".//grace") is not None:
+                out[i].add("grace")
+            if m.find(".//time-modification") is not None:
+                out[i].add("tuplet")
+    return out
+
+
 tally, where = Counter(), defaultdict(list)
-for line in open(log):
-    m = re.match(r"(\S+): (\d+)/(\d+) bars \((\d+) read\).*wrong \[([^\]]*)\]", line)
-    if not m:
+total = right = 0
+for a in args:
+    pdf, truth = a.split("=", 1)
+    name = Path(pdf).stem
+    ans = [plain(b) for b in xbars.pooled(Path(truth).read_bytes())]
+    total += len(ans)
+    f = res / f"{name}.musicxml"
+    if not f.exists():
+        tally["page not read"] += len(ans)
+        where["page not read"].append(name)
         continue
-    name, nbars, nread = m.group(1), int(m.group(3)), int(m.group(4))
-    wrong = [int(x) for x in m.group(5).split(",") if x.strip()]
-    truth = next(a.split("=", 1)[1] for a in args if f"/{name}.pdf=" in a)
-    if nread != nbars:
-        tally["bars found wrong (layout: bars split/merged/missed)"] += len(wrong)
-        where["bars found wrong (layout: bars split/merged/missed)"].append(f"{name}({len(wrong)})")
+    ours = [plain(b) for b in xbars.pooled(f.read_bytes())]
+    shifts = [0] + ([1] if len(ours) == len(ans) + 1 else [-1] if len(ours) == len(ans) - 1 else [])
+    best = max(shifts, key=lambda s: sum(1 for i in range(len(ans)) if 0 <= i + s < len(ours) and ours[i + s] == ans[i]))
+    if len(ours) != len(ans) and abs(len(ours) - len(ans)) > 1:
+        tally["bars found wrong (layout)"] += len(ans)
+        where["bars found wrong (layout)"].append(name)
         continue
-    out = subprocess.run([sys.executable, "-I", f"{HERE}/barsdiff.py", str(res / f"{name}.musicxml"), truth],
-                         capture_output=True, text=True).stdout
-    diff = {}
-    for l in out.splitlines():
-        mm = re.match(r"bar (\d+): extra \[([^\]]*)\] missing \[([^\]]*)\]", l)
-        if mm:
-            diff[int(mm.group(1))] = ([x.strip() for x in mm.group(2).split(",") if x.strip()],
-                                      [x.strip() for x in mm.group(3).split(",") if x.strip()])
-    for b in wrong:
-        f = features(truth, b)
-        k = kind(*diff[b]) if b in diff else "rests/ties/other (no note differs)"
-        if f:
-            k += " [" + ",".join(sorted(f)) + " in bar]"
+    feats = features(truth)
+    for i in range(len(ans)):
+        j = i + best
+        o = ours[j] if 0 <= j < len(ours) else Counter()
+        if o == ans[i]:
+            right += 1
+            continue
+        k = "bar missing (answer key's page split)" if not o else kind(o, ans[i])
+        if i < len(feats) and feats[i]:
+            k += " [" + ",".join(sorted(feats[i])) + " in bar]"
         tally[k] += 1
-        where[k].append(f"{name[4:20]} {b}")
+        where[k].append(f"{name[4:20]} {i + 1}")
+print(f"right {right}/{total}")
 for k, n in tally.most_common():
-    print(f"{n:3d}  {k}: {', '.join(where[k][:6])}{' …' if len(where[k]) > 6 else ''}")
-print(f"{sum(tally.values()):3d}  TOTAL wrong")
+    print(f"{n:3d}  {k}: {', '.join(where[k][:5])}{' …' if len(where[k]) > 5 else ''}")

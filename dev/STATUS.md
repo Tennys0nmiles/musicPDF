@@ -118,6 +118,20 @@ reads that line's staves as separate one-staff parts, so the whole page's parts 
 4 parts instead of 2; 'Taint p4 photo the same). Planned fix: map each line onto the page's
 majority staff layout (same staff count) and merge the stray parts.
 
+## Signs the detector reads right in wrong bars (2026-12-15 late, `dev/eval/symbols.py/.sh`, `symbols_sum.py`)
+
+Half the wrong bars on real pages hold an accidental or dot read wrong (scans 16/27,
+photos 22/42). The answer key marks accidentals not printed (carried in the bar), so
+compare against print, not its counts. The detector seeing an accidental our reading
+lacks: photos 12/42 wrong bars vs 3/78 right ones (a strong flag). Gallagher p3 photo,
+printed bar 4: the detector reads all heads and sharps right; Audiveris drops the voice's
+C#5, puts a D#4 at C4 and times the chords late, so the sharp cannot land. Not a training
+problem. UNCOMMITTED in signs.py: `_printed_notes` names a printed head by the reader's head
+on it (its place) and keeps an ("order", ...) list; `_fix_accidentals` falls back to the
+k-th head of that line/space when the beat differs. Untested on the sets. NEXT: bars where
+the detector sees sure accidentals/heads the score lacks go to the re-reader (doubt), and
+where it gives up, patch notes from the detector's sure heads (add missing, move a step).
+
 ## Measuring
 
 Data that must not be lost is in `/internal/sheets-test/kept/` (kept Audiveris readings
