@@ -335,6 +335,36 @@ checks[f"a photo's line with no clef or key seen: those of the line before it ({
     got10 == ([("G", 2, 0)] * 3, [-2, -2, -2])
 pdf10 = Book(mxl=Path("x"), pages=[], systems=systems10, text=Print({0: music10}))
 checks["a born-digital line with no clef: no signs taken"] = signs._printed(pdf10, {0: music10})[0] is None
+# The first line's clef missed (a curl at the page's top), its key seen: the key is read under
+# the clef the staff shows first, on a later line (a page in three flats read with none).
+music11 = []
+for i, (top, _) in enumerate(lines10):
+    if i:
+        music11.append(glyph(20, top + 50, 0xE050, h=150))
+    music11 += [flat_at(70, top + 40), flat_at(90, top + 10), head(200, top + 40)]
+clefs11, keys11, _ = signs._printed(Book(mxl=Path("x"), pages=[], systems=systems10, text=None), {0: music11})
+got11 = None if clefs11 is None else ([c for _, _, c in clefs11[0][1]], [f for _, f in keys11[0]])
+checks[f"a photo's first line with no clef seen: its key read under the staff's first clef shown ({got11})"] = \
+    got11 == ([("G", 2, 0)] * 3, [-2, -2, -2])
+# A curl moves a line's key signs off their lines (a flat read on D, not B): signs all of the
+# key in force's kind, no more of them, keep that key; a sharp under a key of flats does not.
+music12 = []
+for i, (top, _) in enumerate(lines10):
+    music12.append(glyph(20, top + 50, 0xE050, h=150))
+    if i == 0:
+        music12 += [flat_at(70, top + 40), flat_at(90, top + 10)]
+    elif i == 1:
+        music12.append(flat_at(70, top + 20))
+    else:
+        music12.append(glyph(70, top + 20, signs.SHARP))
+    music12.append(head(200, top + 40))
+photo12 = Book(mxl=Path("x"), pages=[], systems=systems10, text=None)
+from types import SimpleNamespace
+photo12._found = {0: SimpleNamespace(masks={})}
+_, keys12, _ = signs._printed(photo12, {0: music12})
+got12 = None if keys12 is None else [f for _, f in keys12[0]]
+checks[f"a photo's line-head flats moved off their lines: the key in force; a sharp: not known ({got12})"] = \
+    got12 == [-2, -2, None]
 
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)

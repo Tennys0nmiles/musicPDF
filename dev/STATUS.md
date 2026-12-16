@@ -319,6 +319,13 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    2401/2681 (31 pages gain, none lose; pieces j, r, p, q, l, k).
    Candidate, not done: a barline the reader missed (bars run together: 12 photo pairs, 1 on
    old prints); the detector's barline mask could split the bar where the reading fills two.
+10. **Photo "accidental" errors were mostly keys missed on curled lines** (64 bars, 50 on
+   curled photos): a page whose curled first lines showed no clef read their key under no clef
+   (o2: three flats, read with none); now `_printed` runs again seeded with each staff's first
+   clef shown (`SEED_CLEFS`). And a line-head key whose signs a curl moved off their lines
+   (l2: B E A read C E A; r2: one of two sharps seen) keeps the key in force when its signs
+   are all of that key's kind and no more of them (`KEEP_BENT_KEYS`; a change reads in
+   order). iPhone photos 2401 -> 2413 -> 2421/2681; every other set the same.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

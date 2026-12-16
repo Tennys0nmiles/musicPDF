@@ -39,6 +39,8 @@ SHARPS_ORDER = "FCGDAEB"
 
 
 SURE = 0.5   # a detected sign is taken from this score on (the detector's own threshold is lower)
+SEED_CLEFS = os.environ.get("MUSICPDF_SEED_CLEFS", "1") != "0"
+KEEP_BENT_KEYS = os.environ.get("MUSICPDF_KEEP_BENT_KEYS", "1") != "0"
 
 
 def _tuplet_threes(book: Book, page: int) -> list[tuple]:
@@ -242,10 +244,13 @@ def fix_clefless(score: ET.Element, book: Book) -> set[tuple[int, int]]:
 
 # ---------------------------------------------------------------- the print
 
-def _printed(book: Book, music: dict[int, list[tuple]]):
+def _printed(book: Book, music: dict[int, list[tuple]], seed: dict | None = None):
     """Clef events per part and staff, key and time events per part: {part: {staff:
     [(measure, time, clef)]}}, {part: [(measure, fifths)]}, {part: [(measure, (beats,
-    beat type))]}; Nones when the lines do not all open with clefs."""
+    beat type))]}; Nones when the lines do not all open with clefs. seed: (part, staff) ->
+    the clef a photo's clef-less line reads its key under when no line before it showed one
+    (the staff's first clef shown: a page whose curled first lines the detector half missed)."""
+    unseeded = False   # (a clef-less line with no clef before it: its key not read)
     clefs: dict[int, dict[int, list]] = {}
     keys: dict[int, list] = {}
     times: dict[int, dict[int, set]] = {}   # part -> measure -> times its staves show
@@ -292,9 +297,12 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                 clefless.add(part)
                 events = clefs.setdefault(part, {}).setdefault(staff, [])
                 carried = next((e[2] for e in reversed(events) if e[2] is not None), None)
+                if carried is None and seed:
+                    carried = seed.get((part, staff))
                 events.append((first.measure, Fraction(0), None, -1))
                 staves -= 1
                 if carried is None:
+                    unseeded = True
                     continue
             else:
                 opened += 1
@@ -346,6 +354,14 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                 # apart: the key from here to the next one printed is not known)
                 ktop, _, kil = here((signs[0][0] + signs[-1][2]) / 2) if signs else (top, bottom, il)
                 key = _key_of(signs, clef, ktop, kil) if clef else None
+                if key is None and found is not None and m == first.measure and signs and KEEP_BENT_KEYS:
+                    # A photo's line-head key whose signs stand out of order (a curl moves them
+                    # off their lines; some go unseen) but are all of the key in force's kind
+                    # and no more of them: that key (a change would read in order).
+                    held = next((f for _, f in reversed(keys.get(part, [])) if f is not None), None)
+                    kind = {g[4] for g in signs}
+                    if held and kind == {SHARP if held > 0 else FLAT} and len(signs) <= abs(held):
+                        key = held
                 if not signs and m == first.measure and not header:
                     key = None   # (no key signs seen on a line whose clef went unseen too: not known)
                 if m != first.measure and (key is None or len(signs) < 2):
@@ -391,6 +407,12 @@ def _printed(book: Book, music: dict[int, list[tuple]]):
                 keys.setdefault(part, []).append((m, known.pop() if len(known) == 1 else None))
     if not staves or opened < staves:
         return None, None, None
+    if unseeded and seed is None and SEED_CLEFS:
+        first_shown = {(pi, staff): next(e[2] for e in sorted(events, key=lambda e: (e[0], e[1], e[3])) if e[2] is not None)
+                       for pi, staves_ in clefs.items() for staff, events in staves_.items()
+                       if any(e[2] is not None for e in events)}
+        if first_shown:
+            return _printed(book, music, first_shown)
     for part in clefs.values():
         for staff, events in part.items():
             # (a line's clef the photo did not show: the one printed before it on the staff,
