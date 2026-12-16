@@ -53,7 +53,7 @@ def _label(page: np.ndarray, start: int, cy: int, il: float) -> tuple[str, int] 
         return None
     ya = min(objs[i - 1][0].start for i in keep); yb = max(objs[i - 1][0].stop for i in keep)
     xa = min(objs[i - 1][1].start for i in keep); xb = max(objs[i - 1][1].stop for i in keep)
-    if not (0.8 * il <= yb - ya <= 2.5 * il and il <= xb - xa <= 4 * il) or region.shape[1] - xb > 1.3 * il:
+    if not (0.8 * il <= yb - ya <= 2.5 * il and 0.5 * il <= xb - xa <= 4 * il) or region.shape[1] - xb > 1.3 * il:
         return None  # not a label-sized mark right at the line's start
     crop = np.isin(lab[ya:yb, xa:xb], keep)
     return ocr.read_text(np.pad(crop, 8), allowed="0123456789vabm()").replace(" ", ""), max(x0, 0) + xa
