@@ -40,6 +40,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     score = tree.getroot()
     _scale_durations(score)
     _zero_divisions(score)
+    _infer_meter(score)
     _mark_short_bars(score)
     guessed = signs.fix_clefless(score, book)   # (while bars are numbered as the reader's)
     doubtful = signs.fix(score, book)
@@ -661,6 +662,68 @@ def _lines(m: ET.Element) -> list[list[tuple[int, ET.Element]]]:
             joined.append(notes)
             used |= {(st, v) for st in staves}
     return joined + [notes for k, notes in _voices(m).items() if k not in used]
+
+
+METERS = {Fraction(3, 2): (3, 8), Fraction(2): (2, 4), Fraction(3): (3, 4), Fraction(4): (4, 4),
+          Fraction(5, 2): (5, 8), Fraction(9, 2): (9, 8), Fraction(5): (5, 4), Fraction(6): (6, 4)}
+COMPOUND = {Fraction(3): (6, 8), Fraction(6): (12, 8)}
+
+
+def _infer_meter(score: ET.Element) -> None:
+    """A page that prints no time signature (a middle page of a piece, scanned or
+    photographed alone; a part's later page) still has bars of one length, and every
+    rhythm repair works towards it: without one they all stood aside (two old prints'
+    pages in three). The length most staves' bars come to, as read, if at least 4 bars
+    and three in ten of the staves' bars agree, is taken for the meter (x/8 where the
+    eighths are beamed in threes), written into the first bar. Scales and exercises, bars
+    of free length, agree less and are left without."""
+    parts = score.findall("part")
+    if not parts or any(score.iter("time")):
+        return
+    lengths, bars, threes, twos = [], 0, 0, 0
+    for part in parts:
+        div = 1
+        for m in part.findall("measure"):
+            for a in m.findall("attributes"):
+                if a.findtext("divisions"):
+                    div = int(a.findtext("divisions")) or div
+            voices = _voices(m)
+            if not voices:
+                continue
+            bars += 1
+            ends: dict = {}
+            for (staff, _), notes in voices.items():
+                ends[staff] = max(ends.get(staff, 0), _voice_end(notes))
+                run = 0
+                for _, n in notes:
+                    b = n.findtext("beam")
+                    if n.findtext("type") == "eighth" and b in ("begin", "continue", "end"):
+                        run = 1 if b == "begin" else run + 1
+                        if b == "end":
+                            threes += run == 3
+                            twos += run in (2, 4)
+            lengths += [Fraction(e, div) for e in ends.values() if e]
+    if bars < 4 or not lengths:
+        return
+    best = max(set(lengths), key=lengths.count)
+    if best not in METERS or lengths.count(best) < 0.3 * len(lengths):
+        return
+    beats, unit = COMPOUND[best] if best in COMPOUND and threes > twos else METERS[best]
+    for part in parts:
+        ms = part.findall("measure")
+        if not ms:
+            continue
+        a = ms[0].find("attributes")
+        if a is None:
+            a = ET.Element("attributes")
+            ms[0].insert(0, a)
+        t = ET.Element("time")
+        ET.SubElement(t, "beats").text = str(beats)
+        ET.SubElement(t, "beat-type").text = str(unit)
+        # (MusicXML's order: divisions, key, time, staves, clef)
+        kids = list(a)
+        at = max((i + 1 for i, c in enumerate(kids) if c.tag in ("footnote", "level", "divisions", "key")), default=0)
+        a.insert(at, t)
 
 
 def _usual_length(measures: list[ET.Element]) -> Fraction | None:

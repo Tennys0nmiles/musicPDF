@@ -173,6 +173,29 @@ for el in m:
 checks[f"a voice run from one hand to the other and back split, each from the bar's start ({got})"] = \
     sorted(got) == [("B", 0, "5"), ("D", 0, "1"), ("E", 4, "1"), ("G", 0, "5")]
 
+def page(bars, beamed3=False):
+    """A one-part score of bars of quarters (n quarters each), no time signature."""
+    ms = []
+    for i, n in enumerate(bars):
+        div = "<attributes><divisions>2</divisions></attributes>" if i == 0 else ""
+        if beamed3:
+            notes = "".join(f"<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice>"
+                            f"<type>eighth</type><beam number='1'>{b}</beam></note>"
+                            for _ in range(n * 2 // 3) for b in ("begin", "continue", "end"))
+        else:
+            notes = "".join("<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice></note>"
+                            for _ in range(n))
+        ms.append(f"<measure number='{i + 1}'>{div}{notes}</measure>")
+    return ET.fromstring("<score-partwise><part id='P1'>" + "".join(ms) + "</part></score-partwise>")
+got = []
+for bars, b3 in (([3, 3, 2, 3, 3, 4, 3], False), ([3, 3, 3, 3, 3], True), ([3, 5, 2, 4, 1, 6], False)):
+    sc = page(bars, b3)
+    fixup._infer_meter(sc)
+    t = sc.find(".//time")
+    got.append(None if t is None else f"{t.findtext('beats')}/{t.findtext('beat-type')}")
+checks[f"a page with no time signature takes the bar length most bars have, x/8 if beamed in threes ({got})"] = \
+    got == ["3/4", "6/8", None]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
