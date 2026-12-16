@@ -31,6 +31,9 @@ jobs:
       - name: Symbol detector
         shell: cmd
         run: .venv\Scripts\python.exe tests\detector.py
+      - name: Bar re-reader
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\rebar.py
       - name: Fixup marks
         shell: cmd
         run: .venv\Scripts\python.exe tests\fixup.py
@@ -73,6 +76,7 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/detector.py
+      - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
@@ -90,6 +94,7 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/detector.py
+      - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py

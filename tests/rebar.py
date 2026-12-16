@@ -1,0 +1,150 @@
+"""Check the bar re-reader (rebar.py) on a page whose notes are known: engrave a short piano
+piece (chords, a dotted half and its quarter, beamed eighths, two voices on a staff, a whole
+note under moving notes, a rest, an accidental carried through a bar), draw the page as a
+picture, find its staves and bars (reader/staves.py), run the detector, and read every bar
+again from what it sees. Each bar must read back as written, and once written into the score
+(rebar._write) the score must still engrave.
+
+    .venv/bin/python tests/rebar.py          (Windows: .venv\\Scripts\\python.exe tests\\rebar.py)
+"""
+import copy
+import sys
+import xml.etree.ElementTree as ET
+from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pypdfium2
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import detector, engrave, rebar  # noqa: E402
+from omr import Stack, System  # noqa: E402
+from reader import staves as staff_finder  # noqa: E402
+
+DIV = 4   # divisions per quarter
+# per bar, per staff, per voice: notes as (pitches or "r", quarters, dots, stem); pitches
+# as "C5", "F#4", "Fn4" (a natural printed)
+BARS = [
+    {1: [[(["G4"], 3, 1, "up"), (["A4"], 1, 0, "up")],
+         [(["C4", "E4"], 1, 0, "down")] * 4],
+     2: [[(["C3"], 4, 0, None)]]},
+    {1: [[(["C5"], .5, 0, "up"), (["D5"], .5, 0, "up"), (["E5"], .5, 0, "up"), (["F#5"], .5, 0, "up"),
+          (["G5"], 1, 0, "down"), ("r", 1, 0, None)]],
+     2: [[(["C3", "G3"], 2, 0, "down"), (["D3"], 1, 0, "down"), ("r", 1, 0, None)]]},
+    {1: [[(["C5", "E5", "G5"], 1, 0, "down"), (["Fn4"], 2, 0, "up"), (["F4"], 1, 0, "up")]],
+     2: [[("r", 1, 0, None), (["G2"], 1, 0, "up"), (["G2", "D3"], 2, 0, "up")]]},
+    {1: [[(["D5"], 4, 0, None)],
+         [(["B4"], 1, 0, "down"), (["A4"], 1, 0, "down"), (["G4"], 1, 0, "down"), (["F#4"], 1, 0, "down")]],
+     2: [[(["G2"], 1.5, 1, "up"), (["A2"], .5, 0, "up"), (["B2"], 2, 0, "up")]]},
+]
+TYPES = {4: "whole", 3: "half", 2: "half", 1.5: "quarter", 1: "quarter", .5: "eighth"}
+
+
+def score() -> bytes:
+    root = ET.Element("score-partwise", version="4.0")
+    pl = ET.SubElement(root, "part-list")
+    sp = ET.SubElement(pl, "score-part", id="P1")
+    ET.SubElement(sp, "part-name").text = "Piano"
+    part = ET.SubElement(root, "part", id="P1")
+    for i, bar in enumerate(BARS):
+        m = ET.SubElement(part, "measure", number=str(i + 1))
+        if i == 0:
+            a = ET.SubElement(m, "attributes")
+            ET.SubElement(a, "divisions").text = str(DIV)
+            ET.SubElement(ET.SubElement(a, "key"), "fifths").text = "1"
+            t = ET.SubElement(a, "time")
+            ET.SubElement(t, "beats").text = "4"
+            ET.SubElement(t, "beat-type").text = "4"
+            ET.SubElement(a, "staves").text = "2"
+            for n, (sign, line) in enumerate((("G", 2), ("F", 4)), 1):
+                c = ET.SubElement(a, "clef", number=str(n))
+                ET.SubElement(c, "sign").text = sign
+                ET.SubElement(c, "line").text = str(line)
+        first = True
+        for staff, voices in bar.items():
+            for v, notes in enumerate(voices):
+                if not first:
+                    b = ET.SubElement(m, "backup")
+                    ET.SubElement(b, "duration").text = str(4 * DIV)
+                first = False
+                eighths = [k for k, nt in enumerate(notes) if nt[1] == .5 and nt[0] != "r" and nt[2] == 0]
+                for k, (pitches, q, dots, stem) in enumerate(notes):
+                    for j, p in enumerate(["r"] if pitches == "r" else pitches):
+                        n = ET.SubElement(m, "note")
+                        if j:
+                            ET.SubElement(n, "chord")
+                        if p == "r":
+                            ET.SubElement(n, "rest")
+                        else:
+                            pe = ET.SubElement(n, "pitch")
+                            ET.SubElement(pe, "step").text = p[0]
+                            if "#" in p:
+                                ET.SubElement(pe, "alter").text = "1"
+                            ET.SubElement(pe, "octave").text = p[-1]
+                        ET.SubElement(n, "duration").text = str(int(q * DIV))
+                        ET.SubElement(n, "voice").text = str(1 + v + 4 * (staff - 1))
+                        ET.SubElement(n, "type").text = TYPES[q]
+                        for _ in range(dots):
+                            ET.SubElement(n, "dot")
+                        if p != "r" and "n" in p:
+                            ET.SubElement(n, "accidental").text = "natural"
+                        if stem and p != "r":
+                            ET.SubElement(n, "stem").text = stem
+                        ET.SubElement(n, "staff").text = str(staff)
+                        if k in eighths and len(eighths) > 1 and j == 0:
+                            ET.SubElement(n, "beam", number="1").text = (
+                                "begin" if k == eighths[0] else "end" if k == eighths[-1] else "continue")
+                    # (the pitch "Fn4": a natural printed; its pitch is F)
+        for n in m.iter("step"):
+            n.text = n.text[0]
+    return ET.tostring(root)
+
+
+def main():
+    if not detector.available():
+        print("FAIL  the detector cannot run (onnxruntime missing, or detector.onnx)")
+        sys.exit(1)
+    xml = score()
+    pdf = engrave.engrave_xml(xml).pdf
+    gray = np.asarray(pypdfium2.PdfDocument(pdf)[0].render(scale=300 / 72, grayscale=True).to_pil().convert("L"))
+    page = staff_finder.find(gray)
+    found = detector.page(gray, page.space)
+    sy = page.systems[0]
+    sts = [page.staves[k] for k in sy.staves]
+    x0 = sts[0].x0
+    staves = [(s.y(0, x0), s.y(4, x0)) for s in sts]
+    cols = sy.measures(page.space)
+    system = System(1, staves, [Stack(i, int(a), int(b), []) for i, (a, b) in enumerate(cols)], [(0, 1), (0, 2)])
+    book = SimpleNamespace(systems=[system], heads=[], pages=[gray], _found={0: found})
+    root = ET.fromstring(xml)
+    part = root.find("part")
+    checks = {f"the page's bars found ({len(cols)} of {len(BARS)})": len(cols) == len(BARS)}
+    out = copy.deepcopy(root)
+    for st in system.stacks[:len(BARS)]:
+        m = part.findall("measure")[st.measure]
+        read = rebar.read_bar(book, system, st, 0, part, Fraction(1))
+        ok = read is not None and rebar._ours(read) == rebar._as_read(m, DIV)
+        lengths = read is not None and sorted(
+            (str(e.onset), str(e.length)) for _, vs in read for g in vs for e in g) == sorted(
+            (str(t), str(Fraction(int(n.findtext("duration")), 4 * DIV)))
+            for _, t, n in rebar.signs._walk_measure(m, DIV) if n.find("chord") is None)
+        checks[f"bar {st.measure + 1} read back: its notes{'' if ok else ' NOT'} as written, "
+               f"their times and lengths{'' if lengths else ' NOT'}"] = ok and lengths
+        if read is not None:
+            rebar._write(out.find("part").findall("measure")[st.measure], read, DIV, st, Fraction(1))
+    try:
+        engrave.engrave_xml(ET.tostring(out))
+        drawn = True
+    except Exception as e:   # noqa: BLE001
+        print("      ", type(e).__name__, e)
+        drawn = False
+    checks["the bars written back into the score, which still engraves"] = drawn
+    for name, ok in checks.items():
+        print(("ok    " if ok else "FAIL  ") + name)
+    sys.exit(0 if all(checks.values()) else 1)
+
+
+if __name__ == "__main__":
+    main()

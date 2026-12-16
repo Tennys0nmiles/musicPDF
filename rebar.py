@@ -57,6 +57,7 @@ class Event:
     up: bool | None = None    # stem up, down, or no stem
     onset: Fraction = Fraction(0)
     voice: int = 0
+    beams: frozenset = frozenset()   # the beam strokes at its stem's free end
 
     @property
     def length(self) -> Fraction:
@@ -81,9 +82,13 @@ def _components(mask: np.ndarray, cell: float, box: tuple) -> list[tuple[float, 
     return out
 
 
-def _beams_at(beam: np.ndarray, cell: float, x: float, y_from: float, y_to: float, il: float) -> int:
-    """How many beams cross a stem's free end: separate runs of beam down a column beside it."""
-    best = 0
+def _beams_at(found, x: float, y_from: float, y_to: float, il: float) -> tuple[int, frozenset]:
+    """How many beams cross a stem's free end (separate runs of beam down a column beside
+    it), and which beam strokes those are (the notes a beam joins share one)."""
+    beam, cell = found.masks["beam"], found.cell
+    if not hasattr(found, "beam_labels"):
+        found.beam_labels = ndimage.label(beam)[0]
+    best, ids = 0, set()
     lo, hi = sorted((y_from, y_to))
     for dx in (-0.5, -0.3, 0.3, 0.5):
         col = int((x + dx * il) * cell)
@@ -91,10 +96,20 @@ def _beams_at(beam: np.ndarray, cell: float, x: float, y_from: float, y_to: floa
             continue
         run = beam[max(0, int(lo * cell)):int(hi * cell) + 1, col]
         best = max(best, int(np.count_nonzero(np.diff(np.concatenate([[0], run.astype(np.int8), [0]])) == 1)))
-    return best
+        ids |= set(found.beam_labels[max(0, int(lo * cell)):int(hi * cell) + 1, col].tolist()) - {0}
+    return best, frozenset(ids)
 
 
-def _events(system: System, st, k: int, found, glyphs: list, il: float) -> list[Event] | None:
+WHY: list | None = None   # (set to a list to hear why bars are not read)
+
+
+def _no(reason: str):
+    if WHY is not None:
+        WHY.append(reason)
+    return None
+
+
+def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at=None) -> list[Event] | None:
     """The chords and rests of one staff in one bar; None when the bar shows something this
     reading does not know."""
     top, bottom = system.staves[k]
@@ -102,15 +117,22 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float) -> list[
 
     def mine(g, r=6):
         xc, yc = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
-        return st.left <= xc < st.right and signs._staff_of(system, yc, r) == k
+        if not st.left <= xc < st.right:
+            return False
+        if staff_at is not None and signs.HEADS[0] <= g[4] <= signs.HEADS[1]:
+            known = staff_at(xc, yc)
+            if known is not None:
+                return known == k
+        return signs._staff_of(system, yc, r) == k
 
     heads = [g for g in glyphs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and mine(g)]
     if any(g[4] not in HEAD_LENGTH for g in heads) or any(g[4] in UNKNOWN and mine(g) for g in glyphs):
-        return None
+        return _no("unknown head or sign")
     if heads and min(g[2] - g[0] for g in heads) < 0.75 * float(np.median([g[2] - g[0] for g in heads])):
-        return None   # (a small head: a grace or cue note)
-    if any(g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > st.left + il for g in glyphs):
-        return None   # a clef changing in the bar
+        return _no("small head")   # (a small head: a grace or cue note)
+    first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and mine(g, 2)], default=st.right)
+    if any(g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first for g in glyphs):
+        return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
     stems = [s for s in _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
              if s[2] - s[1] > 1.5 * il]
     # each head on the stem nearest it that runs past it, at its left or right edge
@@ -122,25 +144,27 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float) -> list[
         if h[4] == WHOLE:
             continue
         if not near:
-            return None   # a stemmed head whose stem was not seen
+            return _no("stem not seen")   # a stemmed head whose stem was not seen
         on.setdefault(min(near)[1], []).append(h)
     events = []
     for i, hs in on.items():
         x, s_top, s_bot = stems[i]
         hs.sort(key=lambda h: h[1])
         if len({h[4] for h in hs}) > 1:
-            return None
+            return _no("heads of two shapes on a stem")
         up = abs(s_bot - (hs[-1][1] + hs[-1][3]) / 2) < abs(s_top - (hs[0][1] + hs[0][3]) / 2)
         free = s_top if up else s_bot          # the stem's end away from its heads
         inward = free + (3.5 * il if up else -3.5 * il)
         flags = [FLAGS[g[4]] for g in glyphs if g[4] in FLAGS and g[0] - 0.6 * il <= x <= g[2] + 0.6 * il
                  and min(abs(g[1] - free), abs(g[3] - free)) < 2.5 * il]
-        beams = _beams_at(found.masks["beam"], found.cell, x, free, inward, il)
+        beams, ids = _beams_at(found, x, free, inward, il)
         levels = max(max(flags, default=0), beams)
         base = HEAD_LENGTH[hs[0][4]] / 2 ** levels
         if hs[0][4] != BLACK and levels:
-            return None
-        events.append(Event(k, x, hs, None, base, 0, up))
+            return _no("flagged half or whole")
+        # (where its heads stand: the middle one's, a head moved aside for a second aside)
+        xs = sorted((h[0] + h[2]) / 2 for h in hs)
+        events.append(Event(k, xs[len(xs) // 2], hs, None, base, 0, up, beams=ids if beams else frozenset()))
     wholes = sorted((h for h in heads if h[4] == WHOLE), key=lambda h: h[0])
     for h in wholes:   # whole notes standing together are a chord
         same = next((e for e in events if e.up is None and e.heads and abs(e.x - (h[0] + h[2]) / 2) < 0.6 * il), None)
@@ -158,7 +182,7 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float) -> list[
         right = max(g[2] for g in (e.heads or [e.rest]))
         ys = [(g[1] + g[3]) / 2 for g in (e.heads or [e.rest])]
         row = sorted(d[0] for d in dots if -0.2 * il <= d[0] - right <= 2.2 * il
-                     and any(-0.8 * il <= y - (d[1] + d[3]) / 2 <= 0.35 * il for y in ys))
+                     and any(abs(y - (d[1] + d[3]) / 2) <= 0.75 * il for y in ys))   # (a head on a line: its dot in a space)
         n, last = 0, right
         for dx in row:     # dots one after another, each close to the one before
             if dx - last <= 1.2 * il:
@@ -167,63 +191,93 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float) -> list[
     return sorted(events, key=lambda e: e.x)
 
 
-def _voices(events: list[Event], length: Fraction, middle: float) -> list[list[Event]] | None:
-    """The staff's events as voices that each fill the bar; None if they do not."""
-    ups = {e.up for e in events if e.heads and e.up is not None}
-    if len(ups) <= 1:
-        groups = [events]
-    else:
-        def side(e):
-            if e.up is not None:
-                return 0 if e.up else 1
-            y = (e.rest[1] + e.rest[3]) / 2 if e.rest else (e.heads[0][1] + e.heads[0][3]) / 2
-            return 0 if y < middle else 1
-        groups = [[e for e in events if side(e) == 0], [e for e in events if side(e) == 1]]
-    out = []
-    for g in groups:
-        if not g:
-            continue
-        # a whole rest alone fills its voice's bar, whatever the time
-        if len(g) == 1 and g[0].rest is not None and g[0].rest[4] == WHOLE_REST:
-            g[0].base, g[0].dots = length, 0
-        t = Fraction(0)
-        for e in g:
-            e.onset = t
-            t += e.length
-        if t != length:
-            # a dot seen faintly may be a smudge: the bar's arithmetic says
-            fix = _drop_a_dot(g, length)
-            if fix is None:
-                return None
-        out.append(g)
-    return out
+def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[list[Event]]] | None:
+    """Onsets from where the events stand, then voices: {staff: [voice, ...]}, or None when
+    they do not hold together.
 
-
-def _drop_a_dot(g: list[Event], length: Fraction) -> list[Event] | None:
-    for e in g:
-        if e.dots == 2:
-            e.dots = 1
-            t = Fraction(0)
-            for f in g:
-                f.onset = t
-                t += f.length
-            if t == length:
-                return g
-            e.dots = 2
+    Events one above the other (over all the part's staves) start together; the next column
+    to the right starts when the first note still sounding ends. Each staff's events then
+    chain into voices, each starting where one before it ends (stems the same way first);
+    every voice must fill the bar."""
+    for e in events:   # a whole rest alone in its staff fills the bar, whatever the time
+        if e.rest is not None and e.rest[4] == WHOLE_REST and sum(f.staff == e.staff for f in events) == 1:
+            e.base, e.dots = length, 0
+    cols: list[list[Event]] = []
+    for e in sorted(events, key=lambda e: e.x):
+        if cols and e.x - cols[-1][0].x < il:
+            cols[-1].append(e)
+        else:
+            cols.append([e])
+    # a chord a step from a note it starts with is printed beside it, not under it: such
+    # columns are tried as one too (the fewest joined that holds together)
+    def pos(h, e):
+        return round(((h[1] + h[3]) / 2) / (il / 2)), e.staff
+    seconds = [j for j in range(len(cols) - 1)
+               if cols[j + 1][0].x - max(e.x for e in cols[j]) < 2.5 * il
+               and any(abs(p1[0] - p2[0]) <= 1 and p1[1] == p2[1]
+                       for e in cols[j] for h in e.heads for p1 in [pos(h, e)]
+                       for f in cols[j + 1] for g in f.heads for p2 in [pos(g, f)])]
+    for n in range(min(len(seconds), 3) + 1):
+        for join in itertools.combinations(seconds, n):
+            got = _try(cols, set(join), length)
+            if got is not None:
+                return got
     return None
 
 
-def _in_columns(events: list[Event], il: float) -> bool:
-    """Notes one above the other start together; one further right starts later."""
-    for a, b in itertools.combinations(events, 2):
-        if a.voice == b.voice and a.staff == b.staff:
-            continue
-        dx = abs(a.x - b.x)
-        if dx < 0.4 * il and a.onset != b.onset:
-            return False
-        if dx > 1.5 * il and (a.x < b.x) != (a.onset < b.onset):
-            return False
-    return True
+def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list[list[Event]]] | None:
+    merged: list[list[Event]] = []
+    for j, col in enumerate(cols):
+        if j - 1 in join:
+            merged[-1] = merged[-1] + col
+        else:
+            merged.append(list(col))
+    events = [e for col in merged for e in col]
+    t, ends = Fraction(0), []
+    for col in merged:
+        if ends:
+            later = [x for x in ends if x > t]
+            if not later:
+                return None   # (nothing sounding ends after the last column: notes past the bar)
+            t = min(later)
+        for e in col:
+            e.onset = t
+        ends += [t + e.length for e in col]
+    out: dict[int, list[list[Event]]] = {}
+    for staff in sorted({e.staff for e in events}):
+        voices: list[list[Event]] = []
+        for e in sorted((e for e in events if e.staff == staff), key=lambda e: (e.onset, e.x)):
+            open_ = [v for v in voices if v[-1].onset + v[-1].length == e.onset]
+            if open_:
+                min(open_, key=lambda v: _apart(v[-1], e)).append(e)
+            else:
+                voices.append([e])   # (from the bar's start; or later: printed as a second
+                                     # voice once the first has room for it)
+        # one voice fills the bar; any other lies within it, two at most
+        if not any(v[0].onset == 0 and v[-1].onset + v[-1].length == length for v in voices) or len(voices) > 3:
+            return None
+        if any(v[-1].onset + v[-1].length > length for v in voices):
+            return None
+        voices.sort(key=lambda v: (v[0].onset != 0 or v[-1].onset + v[-1].length != length, v[0].onset))
+        out[staff] = voices
+    return out
+
+
+def _apart(a: Event, b: Event) -> float:
+    """How unlike two events are as neighbours in one voice: steps apart, more if their
+    stems point different ways."""
+    ya = (a.heads[0][1] + a.heads[0][3]) / 2 if a.heads else (a.rest[1] + a.rest[3]) / 2
+    yb = (b.heads[0][1] + b.heads[0][3]) / 2 if b.heads else (b.rest[1] + b.rest[3]) / 2
+    il = max((a.heads or [a.rest])[0][3] - (a.heads or [a.rest])[0][1], 1)   # (a head's height: about a space)
+    return abs(ya - yb) / (il / 2) + (3 if a.up != b.up and None not in (a.up, b.up) else 0)
+
+
+def _drop_a_dot(events: list[Event]) -> bool:
+    """A second dot seen faintly may be a smudge: take one off (False if there was none)."""
+    two = [e for e in events if e.dots == 2]
+    for e in two:
+        e.dots = 1
+    return bool(two)
 
 
 def _clefs_keys(part: ET.Element, m: int):
@@ -250,12 +304,55 @@ def _clefs_keys(part: ET.Element, m: int):
     return clefs, key, div
 
 
-def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_no: dict, glyphs: list, il: float):
+def _drift(found, system: System, k: int, x: float, il: float) -> float:
+    """How far the staff's lines lie below where the reader has them, beside x (a page
+    a little askew, or bent): the shift that best fits the detector's staff lines there."""
+    lines = found.masks.get("staffLine")
+    if lines is None:
+        return 0.0
+    top, bottom = system.staves[k]
+    il = (bottom - top) / 4
+    c = found.cell
+    x0, x1 = max(0, int((x - 3 * il) * c)), int((x + 3 * il) * c) + 1
+    y0, y1 = max(0, int((top - il) * c)), int((bottom + il) * c) + 1
+    profile = lines[y0:y1, x0:x1].sum(1).astype(float)
+    if not profile.any():
+        return 0.0
+    best_hits, best_d = -1.0, 0.0
+    for d in sorted(np.arange(-0.6 * il, 0.6 * il + 1e-9, 0.5 / c), key=abs):   # (ties: the smaller shift)
+        hits = 0.0
+        for j in range(5):
+            r = int(round((top + j * il + d) * c)) - y0
+            if 0 <= r < len(profile):
+                hits += profile[max(0, r - 1):r + 2].max()
+        if hits > best_hits:
+            best_hits, best_d = hits, float(d)
+    return best_d
+
+
+def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_no: dict, glyphs: list, il: float,
+             st=None, found=None, seen=None):
     """Each chord's notes: (step, alter, octave, printed accidental or None), top to bottom."""
     accs = [g for g in glyphs if g[4] in signs.ALTERS and g[5] >= SURE]
+    if st is not None and st is system.stacks[0] and key:
+        # the line's first bar: its key signature is no accidental of a note
+        kind = signs.FLAT if key < 0 else signs.SHARP
+        clef_end = max([g[2] for g in glyphs if g[4] in signs.CLEFS and st.left <= g[0] < st.right], default=st.left)
+        drop = set()
+        for k in {e.staff for e in events}:
+            row = sorted((a for a in accs if a[4] == kind and a[0] >= clef_end - 0.3 * il and st.left <= a[0] < st.right
+                          and signs._staff_of(system, signs._pitch_y(a, il), 6) == k), key=lambda a: a[0])
+            run = row[:1]
+            for a in row[1:abs(key)]:
+                if a[0] - run[-1][2] < 1.5 * il:
+                    run.append(a)
+            drop |= {id(a) for a in run}
+        accs = [a for a in accs if id(a) not in drop]
     carry: dict[tuple, int] = {}
     for e in sorted((e for e in events if e.heads), key=lambda e: e.x):
-        top, _ = system.staves[e.staff]
+        top, bottom = system.staves[e.staff]
+        sp = (bottom - top) / 4     # (this staff's own spacing: a page's staves differ a little)
+        top += _drift(found, system, e.staff, e.x, sp)
         clef = clefs.get(staff_no[e.staff])
         middle = signs._middle(clef) if clef else None
         if middle is None:
@@ -263,7 +360,12 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
         e.notes = []
         for h in e.heads:
             yc = (h[1] + h[3]) / 2
-            diatonic = middle + 4 - round((yc - top) / (il / 2))
+            diatonic = middle + 4 - round((yc - top) / (sp / 2))
+            theirs = seen((h[0] + h[2]) / 2, yc) if seen else None
+            if theirs and theirs[0] == e.staff and abs(middle - theirs[1] - diatonic) == 1:
+                # (a step apart: the reader fits heads to the staff and ledger lines; the
+                # detector's box is pulled by ink beside the head, a ledger line in a photo)
+                diatonic = middle - theirs[1]
             near = [a for a in accs if abs(signs._pitch_y(a, il) - yc) < 0.4 * il and -0.3 * il <= h[0] - a[2] <= 4 * il
                     and signs._staff_of(system, signs._pitch_y(a, il), 6) == e.staff]
             acc = max(near, key=lambda a: a[2]) if near else None
@@ -290,26 +392,34 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     if not ks:
         return None
     staff_no = {k: system.staff_parts[k][1] for k in ks}
-    allev, out = [], []
+    index = {sp: k for k, sp in enumerate(system.staff_parts)}
+    theirs = [((h.box[0] + h.box[2] / 2), (h.box[1] + h.box[3] / 2), index.get((h.part, h.staff)), h.pitch)
+              for h in book.heads if h.sheet == system.sheet and h.measure == st.measure]
+
+    def seen(x, y):
+        """(staff, staff position) of the head the reader saw at (x, y), if it saw one."""
+        near = [(abs(hx - x) + abs(hy - y), k, pitch) for hx, hy, k, pitch in theirs if k is not None
+                and abs(hx - x) < 0.6 * il and abs(hy - y) < 0.6 * il]
+        return min(near)[1:] if near else None
+
+    def staff_at(x, y):
+        got = seen(x, y)
+        return got[0] if got else None
+
+    allev = []
     for k in ks:
-        events = _events(system, st, k, found, glyphs, il)
-        if events is None:
-            return None
-        top, bottom = system.staves[k]
+        events = _events(system, st, k, found, glyphs, il, staff_at)
         if not events:
-            return None   # (an empty staff: a bar rest the detector did not see, or nothing read)
-        voices = _voices(events, length, (top + bottom) / 2)
-        if voices is None:
-            return None
-        for v, g in enumerate(voices):
-            for e in g:
-                e.voice = v
+            return None   # (something it cannot read; or an empty staff: a bar rest not seen)
         allev += events
-        out.append((staff_no[k], voices))
-    if not _in_columns(allev, il):
+    timed = _timed(allev, length, il)
+    if timed is None and _drop_a_dot(allev):
+        timed = _timed(allev, length, il)
+    if timed is None:
         return None
+    out = [(staff_no[k], timed[k]) for k in ks]
     clefs, key, _ = _clefs_keys(part, st.measure)
-    if not _pitches(allev, system, clefs, key, staff_no, glyphs, il):
+    if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen):
         return None
     return out
 
@@ -325,6 +435,16 @@ def _as_read(m: ET.Element, div: int) -> set:
         p = el.find("pitch")
         if p is not None and el.find("grace") is None:
             out.add((t, _midi(p.findtext("step"), int(float(p.findtext("alter") or 0)), int(p.findtext("octave")))))
+    return out
+
+
+def _as_read_list(m: ET.Element, div: int) -> list:
+    """As _as_read, each note counted (a unison in two voices twice)."""
+    out = []
+    for _, t, el in signs._walk_measure(m, div):
+        p = el.find("pitch")
+        if p is not None and el.find("grace") is None:
+            out.append((t, _midi(p.findtext("step"), int(float(p.findtext("alter") or 0)), int(p.findtext("octave")))))
     return out
 
 
@@ -355,26 +475,52 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
                 best = (d, n)
         return best[1] if best else None
 
-    # (elements other than notes keep their order; the notes go where the first note was)
-    keep_before, keep_after, seen_note = [], [], False
+    # (other elements keep their time in the bar: those at its start first, the rest
+    # (directions) before the first voice's note at or after their time)
+    keep_before, keep_after, later, t = [], [], [], Fraction(0)
     for el in list(m):
-        if el.tag in ("note", "backup", "forward"):
-            seen_note = True
-            m.remove(el)
-            continue
-        (keep_after if seen_note and el.tag == "barline" else keep_before).append(el)
         m.remove(el)
+        if el.tag == "note":
+            if el.find("chord") is None and el.find("grace") is None:
+                t += Fraction(int(el.findtext("duration") or 0), 4 * div)
+        elif el.tag == "backup":
+            t -= Fraction(int(el.findtext("duration") or 0), 4 * div)
+        elif el.tag == "forward":
+            t += Fraction(int(el.findtext("duration") or 0), 4 * div)
+        elif el.tag == "barline" and el.get("location") == "right":
+            keep_after.append(el)
+        elif t > 0 and el.tag == "direction":
+            later.append((t, el))
+        else:
+            keep_before.append(el)
+    later.sort(key=lambda p: p[0])
     for el in keep_before:
         m.append(el)
-    first_voice = True
+    first_voice, cursor = True, Fraction(0)
+    from edit import _beam_group
     for staff_no, voices in read:
         for v, g in enumerate(voices):
-            if not first_voice:
+            if not first_voice and cursor:
                 b = ET.SubElement(m, "backup")
-                ET.SubElement(b, "duration").text = str(int(length * 4 * div))
+                ET.SubElement(b, "duration").text = str(int(cursor * 4 * div))
             first_voice = False
+            if g[0].onset:
+                f = ET.SubElement(m, "forward")
+                ET.SubElement(f, "duration").text = str(int(g[0].onset * 4 * div))
+                ET.SubElement(f, "voice").text = str(1 + v + 4 * (staff_no - 1))
+                ET.SubElement(f, "staff").text = str(staff_no)
+            cursor = g[-1].onset + g[-1].length
             voice = str(1 + v + 4 * (staff_no - 1))
+            firsts, groups = {}, []
+            for j, e in enumerate(g):   # notes a beam joins: one after another, sharing a stroke
+                if e.beams and e.base <= Fraction(1, 8):
+                    if j and groups and groups[-1][-1] is g[j - 1] and e.beams & g[j - 1].beams:
+                        groups[-1].append(e)
+                    else:
+                        groups.append([e])
             for e in g:
+                while later and v == 0 and first_voice_of_bar(staff_no, read) and later[0][0] <= e.onset:
+                    m.append(later.pop(0)[1])
                 dur = e.length * 4 * div
                 if dur.denominator != 1:
                     raise ValueError("length not in divisions")
@@ -429,8 +575,20 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
                                     new = ET.SubElement(n, "notations")
                                     new.extend(copy.deepcopy(c) for c in keep)
                     n[:] = sorted(n, key=lambda el: NOTE_ORDER.index(el.tag) if el.tag in NOTE_ORDER else len(NOTE_ORDER))
+                    if i == 0:
+                        firsts[id(e)] = n
+            for grp in groups:
+                _beam_group(m, [firsts[id(e)] for e in grp])
+            if v == 0 and first_voice_of_bar(staff_no, read):
+                for _, el in later:   # (past the voice's last note)
+                    m.append(el)
+                later = []
     for el in keep_after:
         m.append(el)
+
+
+def first_voice_of_bar(staff_no: int, read) -> bool:
+    return staff_no == read[0][0]
 
 
 def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]]) -> set[tuple[int, int]]:
