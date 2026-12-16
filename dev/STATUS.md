@@ -112,6 +112,12 @@ page split, not ours.
 (scans 93 → 95, photos 74 → 76) but hurt the simulated scans (devos doubt 382 → 379,
 all 377 → 351; devmu doubt 344 → 341): not committed; find why before turning it on.
 
+NEXT (found 21h40): photos' worst layout fault = a brace missed on one line: Audiveris
+reads that line's staves as separate one-staff parts, so the whole page's parts misalign
+(Gallagher p3 photo: line 4 staff_parts [(0,1),(1,1),(2,1)] vs lines 1-3 [(2,1),(3,1),(3,2)],
+4 parts instead of 2; 'Taint p4 photo the same). Planned fix: map each line onto the page's
+majority staff layout (same staff count) and merge the stray parts.
+
 ## Measuring
 
 Data that must not be lost is in `/internal/sheets-test/kept/` (kept Audiveris readings
