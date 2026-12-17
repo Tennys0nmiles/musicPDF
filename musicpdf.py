@@ -17,7 +17,7 @@ had low confidence in) are printed in red and listed.
   ./musicpdf.py --app                                 # the web page as an app: opens the browser,
                                                       # quits once the page has been closed
 """
-import argparse, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
+import argparse, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -618,14 +618,32 @@ def serve(port: int, app: bool = False):
         cookie = ""
 
         def _send(self, body: bytes, ctype: str, extra=(), code: int = 200):
+            extra = list(extra)
+            if ctype.startswith(("audio/", "application/pdf")):
+                # A phone's player (iPhone Safari above all) asks for the file in byte ranges and
+                # will not play one served whole without its length: a practice track failed there.
+                extra.append(("Accept-Ranges", "bytes"))
+                got = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+                if code == 200 and got and (got[1] or got[2]):
+                    n = len(body)
+                    start, end = (int(got[1]), int(got[2] or n - 1)) if got[1] else (max(0, n - int(got[2])), n - 1)
+                    end = min(end, n - 1)
+                    if start >= n or start > end:
+                        code, body = 416, b""
+                        extra.append(("Content-Range", f"bytes */{n}"))
+                    else:
+                        code, body = 206, body[start:end + 1]
+                        extra.append(("Content-Range", f"bytes {start}-{end}/{n}"))
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
             if self.cookie:
                 self.send_header("Set-Cookie", self.cookie)
             for k, v in extra:
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def _allowed(self) -> bool:
             """This computer always; other devices (the phone) only with the key."""
@@ -643,6 +661,9 @@ def serve(port: int, app: bool = False):
                        "system-ui;margin:2rem'>musicPDF: open this from the link or QR code shown on the computer "
                        "(<i>Use it from your phone</i>).".encode(), "text/html; charset=utf-8", code=403)
             return False
+
+        def do_HEAD(self):   # (a player may ask what a file is before fetching it)
+            self.do_GET()
 
         def do_GET(self):
             if not self._allowed():
