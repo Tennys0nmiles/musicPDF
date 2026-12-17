@@ -444,8 +444,10 @@ def serve(port: int, app: bool = False):
         def progress(f, msg):
             job.update(pct=f, msg=msg)
         try:
-            job["msg"] = "Waiting for the previous run to finish"
+            if one_at_a_time.locked():
+                job["msg"] = "Waiting for the previous run to finish"
             with one_at_a_time:
+                job["msg"] = "Getting the pages ready"
                 r = process(src, opts, progress, audit=True, title=job["name"])
             for mode, data in r.tracks.items():
                 job["audio"][f"{mode}-{opts.speed:g}"] = {"state": "ready", "data": data}
