@@ -283,6 +283,55 @@ rebar._octave_lines([(1, [evs])], part, 0, 1)
 got = [e.notes[0][2] for e in evs]
 checks[f"a bar read again under an octave line: its notes where they sound, those after the line's end not ({got})"] = got == [6, 5]
 
+# The key a piece starts in: a voice whose first bars are rests with no key written (it
+# comes in later) does not make a song in D-flat read as in C; a C-major intro before the
+# voice comes in under a new key stays in C.
+import engrave
+def two_parts(voice_key_at, piano_key):
+    pk = f"<key><fifths>{piano_key}</fifths></key>" if piano_key is not None else ""
+    vbars = "".join(f"<measure>{'<attributes><key><fifths>%d</fifths></key></attributes>' % voice_key_at[1] if i == voice_key_at[0] else ''}"
+                    + ("<note><rest/><duration>4</duration><voice>1</voice></note>" if i < voice_key_at[0] else
+                       "<note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>")
+                    + "</measure>" for i in range(4))
+    pbars = "".join(f"<measure>{'<attributes>' + pk + '</attributes>' if i == 0 else ''}"
+                    "<note><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice></note></measure>"
+                    for i in range(4))
+    return ET.fromstring(f"<score-partwise><part id='P1'>{vbars}</part><part id='P2'>{pbars}</part></score-partwise>")
+got = (engrave.start_key(two_parts((2, -5), -5)), engrave.start_key(two_parts((2, -3), None)))
+checks[f"the key a song starts in: a voice coming in later with its key, a C intro before a key change ({got})"] = got == (-5, 0)
+
+# A line whose staves the reader took for parts of their own (a voice and the piano's two
+# hands, the brace and the system's left line missed) given back to the voice and piano.
+def bar(attrs, body):
+    return f"<measure><attributes>{attrs}</attributes>{body}</measure>"
+HIDE, SHOW = "<staff-details print-object='no'/>", "<staff-details print-object='yes'/>"
+def whole(step, octv, d=4, staff=1, voice=1):
+    return (f"<note><pitch><step>{step}</step><octave>{octv}</octave></pitch><duration>{d}</duration>"
+            f"<voice>{voice}</voice><staff>{staff}</staff></note>")
+REST = "<note><rest measure='yes'/><duration>4</duration><voice>1</voice></note>"
+G, F = "<clef><sign>G</sign><line>2</line></clef>", "<clef><sign>F</sign><line>4</line></clef>"
+sc = ET.fromstring(
+    "<score-partwise><part-list>" + "".join(f"<score-part id='P{i}'><part-name>{n}</part-name></score-part>"
+                                            for i, n in enumerate(("Voice", "Piano", "Voice", "Voice", "Voice"), 1))
+    + "</part-list>"
+    + "<part id='P1'>" + bar("<divisions>1</divisions>" + G + HIDE, REST) + bar(SHOW, whole("C", 5)) + bar("", whole("D", 5)) + "</part>"
+    + "<part id='P2'>" + bar("<divisions>1</divisions><staves>2</staves><clef number='1'><sign>G</sign><line>2</line></clef>"
+                             "<clef number='2'><sign>F</sign><line>4</line></clef>" + HIDE, REST)
+    + bar(SHOW, whole("E", 4) + "<backup><duration>4</duration></backup>" + whole("C", 3, staff=2, voice=5))
+    + bar("", whole("E", 4) + "<backup><duration>4</duration></backup>" + whole("C", 3, staff=2, voice=5)) + "</part>"
+    + "<part id='P3'>" + bar("<divisions>1</divisions>" + G + SHOW, whole("A", 4)) + bar(HIDE, REST) + bar("", REST) + "</part>"
+    + "<part id='P4'>" + bar("<divisions>2</divisions>" + G + SHOW, whole("F", 4, d=8)) + bar(HIDE, REST) + bar("", REST) + "</part>"
+    + "<part id='P5'>" + bar("<divisions>1</divisions>" + F + SHOW, whole("D", 3)) + bar(HIDE, REST) + bar("", REST) + "</part>"
+    + "</score-partwise>")
+fixup._join_split_parts(sc)
+parts = sc.findall("part")
+first = [[(n.findtext("pitch/step") + n.findtext("pitch/octave"), n.findtext("staff"), n.findtext("voice"), n.findtext("duration"))
+          for n in p.find("measure").iter("note") if n.find("pitch") is not None] for p in parts]
+got = ([p.get("id") for p in parts], [sp.get("id") for sp in sc.iter("score-part")], first,
+       parts[1].find("measure/attributes/staff-details").get("print-object") if len(parts) > 1 else None)
+checks[f"a line split into parts of their own given back to the voice and the piano's two staves ({got})"] = got == (
+    ["P1", "P2"], ["P1", "P2"], [[("A4", "1", "1", "4")], [("F4", "1", "1", "8"), ("D3", "2", "5", "8")]], "yes")
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

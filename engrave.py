@@ -60,16 +60,35 @@ def target_key(fifths: int, semitones: int) -> int:
 
 
 def first_key(xml: Path) -> int:
-    """Key signature at the first note. A piece in C often has no <key> in its first bar
-    (Audiveris writes none), so the first <key> found may belong to a later key change."""
-    part = ET.parse(xml).getroot().find("part")
-    for el in part.iter() if part is not None else ():
-        if el.tag == "key" and el.find("fifths") is not None:
-            return int(el.findtext("fifths"))
-        if el.tag == "note":
-            return 0
-    return 0
+    return start_key(ET.parse(xml).getroot())
 
+
+def start_key(root: ET.Element) -> int:
+    """The key the piece starts in: each part's signature at its own first note, the parts
+    voting (a tie to the part that sounds first). A piece in C often has no <key> (Audiveris
+    writes none), so a <key> found later is a key change, not the start. The first part alone
+    misleads when its opening bars are rests with no key written (a voice that comes in later,
+    or a staff the reader split off a system): a song in D-flat was read as in C and, asked
+    for A major, came out in B-flat."""
+    votes: dict[int, list] = {}
+    for p in root.findall("part"):
+        key, found = 0, None
+        for i, m in enumerate(p.findall("measure")):
+            for el in m.iter():
+                if el.tag == "key" and el.find("fifths") is not None:
+                    key = int(el.findtext("fifths"))
+                elif el.tag == "note" and el.find("rest") is None and el.find("pitch") is not None:
+                    found = i
+                    break
+            if found is not None:
+                break
+        if found is not None:
+            v = votes.setdefault(key, [0, found])
+            v[0], v[1] = v[0] + 1, min(v[1], found)
+    if votes:
+        return min(votes, key=lambda k: (-votes[k][0], votes[k][1]))
+    key = root.find("part/measure/attributes/key/fifths")   # (no notes: the first signature)
+    return int(key.text) if key is not None and key.text else 0
 
 def _hands_separately(xml: Path) -> bool:
     """True when, in at least half of the systems, some part has nothing but rests: one

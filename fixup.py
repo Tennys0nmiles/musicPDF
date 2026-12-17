@@ -152,7 +152,178 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     if os.environ.get("MUSICPDF_MULTI_RESTS", "1") != "0":
         for m, n in sorted(_multi_rests(score, book), reverse=True):
             flagged = {f + n if f > m + 1 else f for f in flagged}
+    if os.environ.get("MUSICPDF_JOIN_PARTS", "1") != "0":
+        _join_split_parts(score)
     return tree, sorted(flagged)
+
+
+def _join_split_parts(score: ET.Element):
+    """A line whose staves the reader took for parts of their own (it missed the piano's
+    brace there, or the line down the system's left edge joining the voice to the piano)
+    given back to the parts the other lines have: its staves, top to bottom, are those
+    parts' staves in order, when as many and each in the same clef. The piano is otherwise
+    hidden on that line and its bars there lost, played on the new parts' instruments (a
+    song's opening bars came out sung by "Voice" parts). Parts left with nothing are
+    dropped. Done last: every repair before goes by the reader's parts."""
+    parts = score.findall("part")
+    if len(parts) < 2:
+        return
+    staves, shown, clefs = [], [], []
+    for part in parts:
+        n, cur, vis, cl, now = 1, True, [], [], {}
+        for m in part.findall("measure"):
+            n = max(n, int(m.findtext("attributes/staves") or 1))
+            for sd in m.iter("staff-details"):
+                if sd.get("print-object") in ("yes", "no"):
+                    cur = sd.get("print-object") == "yes"
+            for c in m.findall("attributes/clef"):
+                now[int(c.get("number") or 1)] = c.findtext("sign")
+            vis.append(cur)
+            cl.append(dict(now))
+        staves.append(n)
+        shown.append(vis)
+        clefs.append(cl)
+    bars = min(len(v) for v in shown)
+    lines: dict[tuple, list[int]] = {}
+    for i in range(bars):
+        lines.setdefault(tuple(pi for pi in range(len(parts)) if shown[pi][i]), []).append(i)
+    usual = max(lines, key=lambda k: len(lines[k]))
+    target = [(pi, k) for pi in usual for k in range(1, staves[pi] + 1)]
+    joined = set()
+    for key, bars_ in lines.items():
+        if not key or set(key) & set(usual):
+            continue
+        # (staves of one each, two or more on the line: one staff alone may be a part taking
+        # its turn, a hand per line; and parts never shown with the usual ones)
+        source = [(pi, 1) for pi in key]
+        if len(source) != len(target) or len(source) < 2 or any(staves[pi] != 1 for pi in key) or \
+                any(shown[pi][j] and shown[u][j] for pi in key for u in usual for j in range(bars)):
+            continue
+        # (each staff in the clef the part's own staff has on the lines around)
+        near = [j for j in range(bars) if j not in bars_ and shown[usual[0]][j]]
+        def clef_near(pi, k, i):
+            j = min(near, key=lambda j: abs(j - i), default=None)
+            return clefs[pi][j].get(k) if j is not None else None
+        i0 = bars_[0]
+        if any(clefs[sp][i0].get(sk) != clef_near(tp, tk, i0) for (sp, sk), (tp, tk) in zip(source, target)):
+            continue
+        for i in bars_:
+            for tp in usual:
+                _join_bar(parts, i, tp, [(sp, sk, tk) for (sp, sk), (t, tk) in zip(source, target) if t == tp])
+        for pi in key:   # (the source's bars left as rests, hidden: they are played here now)
+            for i in bars_:
+                m = parts[pi].findall("measure")[i]
+                at = most = 0
+                for el in [c for c in m if c.tag in ("note", "backup", "forward", "direction", "harmony")]:
+                    d = int(el.findtext("duration") or 0) if el.tag != "direction" else 0
+                    if el.tag == "backup":
+                        at -= d
+                    elif el.tag == "forward" or (el.tag == "note" and el.find("chord") is None
+                                                 and el.find("grace") is None):
+                        at += d
+                    most = max(most, at)
+                    m.remove(el)
+                n = ET.SubElement(m, "note")
+                ET.SubElement(n, "rest", measure="yes")
+                ET.SubElement(n, "duration").text = str(most or _divisions_at(parts[pi], i) * 4)
+                ET.SubElement(n, "voice").text = "1"
+                for sd in m.iter("staff-details"):
+                    sd.set("print-object", "no")
+        joined |= set(key)
+    if not joined:
+        return
+    plist = score.find("part-list")
+    for pi in sorted(joined, reverse=True):
+        part = parts[pi]
+        if any(n.find("rest") is None for n in part.iter("note")):
+            continue   # (still sings somewhere: kept)
+        score.remove(part)
+        for sp in list(plist) if plist is not None else ():
+            if sp.tag == "score-part" and sp.get("id") == part.get("id"):
+                plist.remove(sp)
+
+
+def _divisions_at(part: ET.Element, i: int) -> int:
+    div = 1
+    for m in part.findall("measure")[:i + 1]:
+        d = m.findtext("attributes/divisions")
+        div = int(d) if d and d.strip().isdigit() and int(d) > 0 else div
+    return div
+
+
+def _join_bar(parts: list, i: int, tp: int, sources: list[tuple[int, int, int]]):
+    """Part tp's bar i made of the source parts' bars: (source part, its staff, staff here)."""
+    import math
+    t = parts[tp]
+    tdiv = _divisions_at(t, i)
+    want = tdiv
+    for sp, _, _ in sources:
+        sd = _divisions_at(parts[sp], i)
+        want = want * sd // math.gcd(want, sd)
+    if want != tdiv:
+        _scale_divisions(t, want // tdiv)
+        tdiv = want
+    tm = t.findall("measure")[i]
+    att = tm.find("attributes")
+    for sd in tm.iter("staff-details"):
+        if sd.get("print-object") == "no":
+            sd.set("print-object", "yes")
+    for el in [c for c in tm if c.tag in ("note", "backup", "forward", "direction", "harmony", "barline", "figured-bass")]:
+        tm.remove(el)
+    at, ends, first = 0, [], True
+    for sp, sk, tk in sources:
+        sm = parts[sp].findall("measure")[i]
+        k = tdiv // _divisions_at(parts[sp], i)
+        for c in sm.findall("attributes/clef"):
+            if int(c.get("number") or 1) == sk:
+                if att is None:
+                    att = ET.Element("attributes")
+                    tm.insert(1 if tm.find("print") is not None else 0, att)
+                new = copy.deepcopy(c)
+                new.set("number", str(tk))
+                att.append(new)
+        if not first and at:
+            b = ET.SubElement(tm, "backup")
+            ET.SubElement(b, "duration").text = str(at)
+        at = 0
+        for c in sm:
+            if c.tag == "barline":
+                if first and c.get("location", "right") == "right":
+                    ends.append(c)
+                continue
+            if c.tag not in ("note", "backup", "forward", "direction", "harmony", "figured-bass"):
+                continue
+            if c.tag in ("note", "direction") and (c.findtext("staff") or "1").strip() != str(sk):
+                continue
+            new = copy.deepcopy(c)
+            for d in new.iter("duration"):
+                if d.text and d.text.strip().isdigit():
+                    d.text = str(int(d.text) * k)
+            for o in new.iter("offset"):
+                if o.text and o.text.strip().lstrip("-").isdigit():
+                    o.text = str(int(o.text) * k)
+            if new.tag in ("note", "direction"):
+                st = new.find("staff")
+                if st is None:
+                    st = ET.Element("staff")
+                    later = [j for j, e in enumerate(new) if e.tag in ("beam", "notations", "lyric", "play", "sound")]
+                    new.insert(later[0] if later else len(new), st)
+                st.text = str(tk)
+            if new.tag == "note":
+                v = new.find("voice")
+                if v is not None and v.text and v.text.strip().isdigit():
+                    v.text = str(int(v.text) % 4 or 4) if tk == 1 else str((int(v.text) - 1) % 4 + 1 + 4 * (tk - 1))
+                dur = int(new.findtext("duration") or 0)
+                if new.find("chord") is None and new.find("grace") is None:
+                    at += dur
+            elif new.tag == "backup":
+                at -= int(new.findtext("duration") or 0)
+            elif new.tag == "forward":
+                at += int(new.findtext("duration") or 0)
+            tm.append(new)
+        first = False
+    for b in ends:
+        tm.append(copy.deepcopy(b))
 
 
 def _multi_rests(score: ET.Element, book: Book) -> list[tuple[int, int]]:

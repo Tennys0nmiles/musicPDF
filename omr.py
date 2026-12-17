@@ -160,6 +160,8 @@ def _binarize(gray: np.ndarray, picture: bool = False) -> Image.Image:
     black = gray < threshold
     if picture and os.environ.get("MUSICPDF_PALE_STEMS", "1") != "0":
         black = _pale_strokes(gray, black)
+    if picture and os.environ.get("MUSICPDF_CONNECTORS", "1") != "0":
+        black = _connectors(gray, black)
     return Image.fromarray(np.where(black, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
 
 
@@ -211,6 +213,69 @@ def _pale_strokes(gray: np.ndarray, black: np.ndarray) -> np.ndarray:
         stroke = ndimage.binary_opening(ridge, structure=np.ones(run, bool))
         beside = ndimage.binary_dilation(black, structure=np.ones(mid, bool))
         out |= stroke & ~beside & (region if across[0] != 1 else True)
+    return out
+
+
+def _connectors(gray: np.ndarray, black: np.ndarray) -> np.ndarray:
+    """The thin line down a system's left edge made whole where the cut broke it. It is all
+    that joins a voice's staff to the piano's below (no brace, no bracket), and on a photo it
+    can be a faint gray, broken in places: cut, it had gaps, the reader took the voice's staff
+    for a system of its own, and a song's first lines were played voice first, then piano,
+    its key read wrong. Mended only between two staves whose left ends line up, where a
+    thin line darker than the paper either side runs down most of the gap between them
+    (between two systems there is only paper); drawn whole, down both staves.""" 
+    from clean import find_staves
+    staves = find_staves(np.where(gray < PALE_LINE, 0, 255).astype(np.uint8), gray.shape[1] // 60)
+    if len(staves) < 2:
+        return black
+    space = float(np.median([(b - t) / 4 for t, b, _, _ in staves]))
+    whole = []   # (a staff found in pieces, side by side on the same lines, taken as one)
+    for st in sorted(staves):
+        if whole and abs(st[0] - whole[-1][0]) < space and abs(st[1] - whole[-1][1]) < space:
+            t, b, l, r = whole[-1]
+            whole[-1] = (t, b, min(l, st[2]), max(r, st[3]))
+        else:
+            whole.append(tuple(st))
+    staves = whole
+    g = gray.astype(np.int16)
+    out = black.copy()
+
+    def left_end(top, bottom, left, right):
+        # (the first column where four of the staff's five lines are black)
+        ys = [int(round(top + k * (bottom - top) / 4)) for k in range(5)]
+        x0, x1 = max(int(left - 2 * space), 0), min(int(left + 8 * space), gray.shape[1])
+        rows = np.array([black[max(y - 1, 0):y + 2, x0:x1].any(axis=0) for y in ys])
+        hit = np.flatnonzero(ndimage.binary_opening(rows.sum(axis=0) >= 4, np.ones(int(space), bool)))
+        return x0 + int(hit[0]) if len(hit) else None
+
+    ends = [left_end(*st) for st in staves]
+    half, reach = max(int(space / 2), 3), max(int(space / 8), 1)
+    for (t1, b1, _, _), (t2, b2, _, _), e1, e2 in zip(staves, staves[1:], ends, ends[1:]):
+        y0, y1 = int(b1) + 2, int(t2) - 1
+        if e1 is None or e2 is None or abs(e1 - e2) > space or not 2 <= y1 - y0 <= 16 * space:
+            continue
+        best = None
+        for x in range(max(min(e1, e2) - reach - 1, half), min(max(e1, e2) + reach + 2, gray.shape[1] - half)):
+            col = g[y0:y1, x - 1:x + 2].min(axis=1)
+            sides = np.minimum(g[y0:y1, x - half], g[y0:y1, x + half])
+            ridge = ((col < PALE_LINE) & (col <= sides - 20)).mean()
+            if best is None or ridge > best[0]:
+                best = (ridge, x)
+        if best[0] < 0.7:
+            continue
+        # (on the line the cut kept, where it kept some: one drawn beside it made a pair too
+        # wide for a barline, and a system already whole came apart)
+        xs = np.arange(best[1] - reach - 2, best[1] + reach + 3)
+        kept = black[y0:y1, xs].mean(axis=0)
+        x = int(xs[kept.argmax()]) if kept.max() >= 0.2 else best[1]
+        if black[y0:y1, x - 1:x + 2].any(axis=1).mean() >= 0.95:
+            continue   # (whole already)
+        # (filled down both staves too: there the faint line was as broken, and the reader
+        # looks for it within each staff before it joins two staves into one system)
+        width = max(int(round(space / 6)), 3)
+        rows = np.arange(int(t1), int(b2) + 1)
+        gaps = rows[~black[rows][:, x - 2:x + 3].any(axis=1)]
+        out[gaps[:, None], np.arange(x - width // 2, x - width // 2 + width)[None, :]] = True
     return out
 
 

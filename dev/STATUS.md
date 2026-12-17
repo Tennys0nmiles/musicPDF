@@ -361,6 +361,26 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    each pick replaced the last; now picks add numbered page tiles (move, remove); a scan with
    camera names is named by its date. (A Scan pages button that opened the camera directly was
    taken out again: the phone's own menu has Take Photo, which adds a page the same way.)
+15. **The owner's phone photos of a song (voice and piano, 4 pages, 51 bars)** came out with
+   its first two lines split: the thin line down the system's left edge, all that joins the
+   voice's staff to the piano's, was a faint broken gray, so the reader took the voice's staff
+   for a system of its own (voice bars played, then the piano's; 10 bars became 15). The voice
+   then had no key in its first bars, the source key was taken as C (it is D-flat), and the
+   song asked for in A came out in B-flat; the practice track would not play on the iPhone.
+   Fixes: `omr._connectors` mends that line (pictures only; between two staves whose left ends
+   line up, where a thin gray ridge runs down most of the gap; snapped to the line the cut kept,
+   filled down both staves; 1 of 114 kept test pages changes, an old print's piano brace line);
+   `fixup._join_split_parts` gives a line whose staves became one-staff parts of their own back
+   to the usual parts (same staff count, same clefs; the strays dropped); `engrave.start_key`
+   votes the parts' keys at their own first notes (a tie to the part sounding first; on 4,016
+   scores it changed 14, all for the better but a no-notes sample, which keeps the first
+   signature); the app serves tracks and PDFs in byte ranges. Read again (from the saved
+   half-size pages): 15 lines of 3 staves, 51 bars, D-flat -> A, **35/51 bars right by eye
+   (voice 50/51)**; the wrong ones are piano chords lost or turned to rests (26, 29, 30, 34,
+   38, 48), left-hand rhythms (8, 14, 28, 33), right-hand dyads (1, 2, 4), one dotted half (16)
+   and a natural and a triplet the print lacks (36, 37). Flags: all 16 wrong bars flagged, but
+   so are 30 right ones: three voices to a staff, the reader's rhythms rarely fill, and bars
+   re-timed by columns (27) or re-read (33) stay flagged.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

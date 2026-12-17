@@ -151,10 +151,4 @@ def render(xml: bytes, semitones: int, mode: str, fmt: str = "wav", speed: float
 
 
 def _first_key(root: ET.Element) -> int:
-    part = root.find("part")
-    for el in part.iter() if part is not None else ():
-        if el.tag == "key" and el.find("fifths") is not None:
-            return int(el.findtext("fifths"))
-        if el.tag == "note":
-            break
-    return 0
+    return engrave.start_key(root)   # (the same key the PDF was transposed from)
