@@ -111,8 +111,10 @@ the phone just shows the page. At the bottom of the page on the computer, under
 **Use it from your phone**, click **Turn on** and scan the QR code with the phone's
 camera. Then add it to the home screen (iPhone: *Share → Add to Home Screen*;
 Android: *⋮ → Add to Home screen*) and it opens like an app. On the phone you can
-pick a PDF from Files, or take photos of the pages (flat, straight on, evenly lit;
-choose them in page order).
+pick a PDF from Files, or tap **Scan pages** and photograph the pages one after
+another (flat, straight on, evenly lit). Each photo, taken or chosen, is added as the
+next page: the pages show as numbered tiles, to put in order or remove before **Go**.
+On a computer, files can also be dropped onto the page.
 
 - musicPDF must be open on the computer, and both must be on the same network.
 - The link holds a secret key; other devices on the network get nothing without it.

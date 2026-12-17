@@ -170,6 +170,19 @@ audio{width:100%;margin:.3rem 0}
 .item{border-top:1px solid var(--track);padding:.6rem 0}.item .row{flex-wrap:wrap;gap:.4rem}
 .item .row button,.item .row a{margin:.2rem 0;padding:.25rem .7rem;font:inherit;font-size:.9rem;border:1px solid var(--track);
  border-radius:6px;background:none;color:inherit;text-decoration:none;cursor:pointer}
+#pick{border:2px dashed var(--track);border-radius:10px;padding:.6rem .9rem .5rem;margin:.4rem 0 .8rem}
+#pick.over{border-color:var(--fill);background:var(--box)}#pick .row button{margin:.5rem 0 .2rem}
+#scan{background:var(--fill);color:var(--bg);border:0;border-radius:7px}
+#addf{background:none;color:inherit;border:1px solid var(--muted);border-radius:7px}
+#pages{list-style:none;padding:0;margin:.5rem 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(6.4rem,1fr));gap:.6rem}
+#pages:empty{display:none}
+#pages li{border:1px solid var(--track);border-radius:8px;background:var(--box);padding:.3rem;text-align:center;font-size:.85rem}
+#pages img,#pages .doc{width:100%%;aspect-ratio:3/4;object-fit:contain;border-radius:4px;display:block;background:var(--bg)}
+#pages .doc{display:grid;place-items:center;font-weight:700;color:var(--muted);overflow-wrap:anywhere;font-size:.8rem;background:var(--bg)}
+#pages .n{font-weight:600;margin-top:.2rem}
+#pages .acts{display:flex;justify-content:center;gap:.25rem}
+#pages .acts button{margin:.2rem 0 0;padding:0;border:1px solid var(--track);border-radius:6px;background:none;color:inherit;cursor:pointer;
+ min-width:2.2rem;min-height:2.2rem}#pages .acts button:disabled{opacity:.3}
 @media (max-width:40rem){body{margin:1.2rem auto}button{padding:.7rem 1.4rem}input[type=file]{max-width:100%}}
 </style>
 <h2>musicPDF</h2>
@@ -178,8 +191,11 @@ audio{width:100%;margin:.3rem 0}
 <div id=psaved hidden><div id=lib></div><p class=note id=libroot></p></div>
 <div id=pnew>
 <form id=f>
-<label>Sheet music: a PDF, photos of the pages (in order), or MusicXML<br><input type=file name=file multiple
- accept="application/pdf,.pdf,.mxl,.musicxml,.xml,image/*,.heic" required></label>
+<div id=pick><b>Sheet music</b> <span class=note>a PDF, photos of the pages, or MusicXML</span>
+<div class=row><button type=button id=scan hidden>Scan pages</button><button type=button id=addf>Choose files</button></div>
+<input type=file id=fcam accept="image/*" capture=environment hidden>
+<input type=file id=ffile multiple accept="application/pdf,.pdf,.mxl,.musicxml,.xml,image/*,.heic" hidden>
+<ol id=pages></ol><p class=note id=pickmsg>Photos are added one after another as pages 1, 2, 3&hellip; Put them in order below.</p></div>
 <fieldset><legend><label><input type=checkbox name=transpose id=tr checked> Transpose</label></legend>
  <div id=trbox>
  <div><label><input type=radio name=how value=key checked> To key</label></div>
@@ -223,6 +239,63 @@ function sync() {
   $('bykey').classList.toggle('off', !byKey); $('bysemi').classList.toggle('off', byKey);
 }
 document.querySelectorAll('#f input').forEach(i => i.addEventListener('change', sync)); sync();
+// The pages to read, in order. Each pick adds to them: a phone's camera gives one photo a time
+// (and calls every one image.jpg), so a score of several pages is built up a page at a time.
+const pages = [];
+let urls = [];
+const isDoc = f => /\\.(pdf|mxl|musicxml|xml)$/i.test(f.name) || /pdf|xml/.test(f.type);
+const touch = matchMedia('(pointer: coarse)').matches;
+$('scan').hidden = !touch;
+function addFiles(list) {
+  let msg = '';
+  for (const f of list) {
+    if (isDoc(f)) {
+      if (pages.length) msg = 'A PDF or MusicXML file is read on its own, so it took the place of what was here.';
+      pages.length = 0;
+    } else if (pages.length && isDoc(pages[0])) {
+      msg = 'The photos took the place of the file: a score is one PDF, or photos of its pages.';
+      pages.length = 0;
+    }
+    pages.push(f);
+  }
+  showPages(msg);
+}
+function showPages(msg) {
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  const photo = pages.length > 0 && !isDoc(pages[0]), n = pages.length;
+  $('pages').innerHTML = pages.map((f, i) => {
+    let pic = '<div class=doc>' + esc(f.name) + '</div>';
+    if (!isDoc(f)) { const u = URL.createObjectURL(f); urls.push(u); pic = '<img alt="Page ' + (i + 1) + '" src="' + u + '">'; }
+    const kind = isDoc(f) ? (/xml$/i.test(f.name) ? 'MusicXML' : 'PDF') : 'Page ' + (i + 1);
+    const mv = photo && n > 1 ? '<button type=button data-mv="' + i + ',-1"' + (i ? '' : ' disabled') + ' aria-label="Move earlier" title="Earlier">&#9664;</button>' +
+      '<button type=button data-mv="' + i + ',1"' + (i < n - 1 ? '' : ' disabled') + ' aria-label="Move later" title="Later">&#9654;</button>' : '';
+    return '<li>' + pic + '<div class=n>' + kind + '</div><div class=acts>' + mv +
+      '<button type=button data-rm="' + i + '" aria-label="Remove ' + kind + '" title="Remove">&#10005;</button></div></li>';
+  }).join('');
+  $('pages').querySelectorAll('img').forEach(im => im.onerror = () => im.replaceWith(Object.assign(document.createElement('div'), {className: 'doc', textContent: im.alt})));
+  $('scan').textContent = photo ? 'Scan page ' + (n + 1) : 'Scan pages';
+  $('addf').textContent = n ? 'Add files' : 'Choose files';
+  $('pickmsg').textContent = msg || (photo ? (n === 1 ? '1 page' : n + ' pages, read in this order') + (touch ? '. Scan the next page, or press Go.' : '. Add more, or press Go.') :
+    n ? '' : 'Photos are added one after another as pages 1, 2, 3\u2026 Put them in order below.');
+}
+$('scan').onclick = () => $('fcam').click();
+$('addf').onclick = () => $('ffile').click();
+for (const id of ['fcam', 'ffile']) $(id).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('pages').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.rm !== undefined) pages.splice(+b.dataset.rm, 1);
+  else { const [i, d] = b.dataset.mv.split(',').map(Number); [pages[i], pages[i + d]] = [pages[i + d], pages[i]]; }
+  showPages();
+};
+document.addEventListener('dragover', e => { e.preventDefault(); $('pick').classList.add('over'); });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('pick').classList.remove('over'); });
+document.addEventListener('drop', e => { e.preventDefault(); $('pick').classList.remove('over'); if (!$('pnew').hidden) addFiles([...e.dataTransfer.files]); });
+const ext = f => ((f.name.match(/\\.[a-z0-9]+$/i) || [])[0] || '.' + (f.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')).toLowerCase();
+function scanName() {   // a camera's own name for a photo says nothing about the music
+  const first = pages[0].name.replace(/\\.[^.]*$/, '');
+  if (!/^(image|img|photo|pxl|dsc|scan|screenshot)[-_ ]?\\d*$/i.test(first)) return first;
+  return 'Scan ' + new Date().toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+}
 setInterval(() => fetch('/ping').catch(() => {}), 10000);  // the app quits a while after the page is closed
 function showPhone(p) {
   if (!p.local) return;
@@ -241,6 +314,9 @@ function player(job, key) {
 $('f').onsubmit = async e => {
   e.preventDefault();
   const fd = new FormData($('f'));
+  if (!pages.length) { $('out').innerHTML = '<p class=warn>Add the sheet music first: a PDF, photos of its pages, or a MusicXML file.</p>'; return; }
+  if (isDoc(pages[0])) fd.append('file', pages[0], pages[0].name);
+  else { pages.forEach((f, i) => fd.append('file', f, 'page-' + String(i + 1).padStart(2, '0') + ext(f))); fd.append('name', scanName()); }
   if (!$('tr').checked && !$('tk').checked) { $('out').innerHTML = '<p class=warn>Choose Transpose, Practice tracks, or both.</p>'; return; }
   if ($('tk').checked && !fd.get('full') && !fd.get('main')) { $('out').innerHTML = '<p class=warn>Pick at least one practice track.</p>'; return; }
   $('b').disabled = true; $('prog').hidden = false; $('out').innerHTML = '';
@@ -727,7 +803,8 @@ def serve(port: int, app: bool = False):
                 saved[-1].write_bytes(f.get_payload(decode=True))
             name, src = names[0], saved[0]
             token = secrets.token_urlsafe(8)
-            jobs[token] = {"pct": 0.0, "msg": "Starting", "name": name.stem, "done": False, "audio": {}, "opts": opts}
+            given = " ".join(field_("name").split())[:80].strip(" ./\\")   # (several photos: the page names them)
+            jobs[token] = {"pct": 0.0, "msg": "Starting", "name": given or name.stem, "done": False, "audio": {}, "opts": opts}
             if len(saved) > 1:  # several photos: the pages of one score, in the order chosen
                 if not all(p.suffix in photos.IMAGE_TYPES for p in saved):
                     jobs[token] |= {"done": True, "error": "Choose one PDF, or several photos (not a mix)."}
