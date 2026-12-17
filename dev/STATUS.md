@@ -351,6 +351,15 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    **Fork mp10:** removing a dot could remove another edge of the same inter while Audiveris
    looped over its edges ("no such edge in graph: Exclusion"); the whole sheet was lost
    (i2-curve-02: 0 -> 22/33 bars). Edges are now removed one at a time, each only if there.
+13. **Flags measured on every set** (`dev/report.html`, "How well the red flags work"; flagged
+   bar numbers from the reading log, 1-based, against the scorer's wrong bars; pages read not at
+   all left out). All sets: 758 of 989 wrong bars flagged (77%); 46% of flags right; 15% of
+   right bars flagged. Old prints 91% caught (but 67% of their right bars flagged too); iPhone
+   photos 56% caught. Every photo rhythm error is flagged; the silent ones are what the page
+   cannot disprove (iPhone, 68 classed: 24 not read, 17 accidentals, 8 grace, 7 missing).
+14. **App: pages built up a photo at a time.** A phone's camera gives one photo per pick and
+   each pick replaced the last; now picks add numbered page tiles (move, remove), Scan pages
+   (phones) opens the camera directly, a scan with camera names is named by its date.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 
