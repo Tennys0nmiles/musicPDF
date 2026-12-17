@@ -358,8 +358,9 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    photos 56% caught. Every photo rhythm error is flagged; the silent ones are what the page
    cannot disprove (iPhone, 68 classed: 24 not read, 17 accidentals, 8 grace, 7 missing).
 14. **App: pages built up a photo at a time.** A phone's camera gives one photo per pick and
-   each pick replaced the last; now picks add numbered page tiles (move, remove), Scan pages
-   (phones) opens the camera directly, a scan with camera names is named by its date.
+   each pick replaced the last; now picks add numbered page tiles (move, remove); a scan with
+   camera names is named by its date. (A Scan pages button that opened the camera directly was
+   taken out again: the phone's own menu has Take Photo, which adds a page the same way.)
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

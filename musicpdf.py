@@ -172,7 +172,6 @@ audio{width:100%;margin:.3rem 0}
  border-radius:6px;background:none;color:inherit;text-decoration:none;cursor:pointer}
 #pick{border:2px dashed var(--track);border-radius:10px;padding:.6rem .9rem .5rem;margin:.4rem 0 .8rem}
 #pick.over{border-color:var(--fill);background:var(--box)}#pick .row button{margin:.5rem 0 .2rem}
-#scan{background:var(--fill);color:var(--bg);border:0;border-radius:7px}
 #addf{background:none;color:inherit;border:1px solid var(--muted);border-radius:7px}
 #pages{list-style:none;padding:0;margin:.5rem 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(6.4rem,1fr));gap:.6rem}
 #pages:empty{display:none}
@@ -192,8 +191,7 @@ audio{width:100%;margin:.3rem 0}
 <div id=pnew>
 <form id=f>
 <div id=pick><b>Sheet music</b> <span class=note>a PDF, photos of the pages, or MusicXML</span>
-<div class=row><button type=button id=scan hidden>Scan pages</button><button type=button id=addf>Choose files</button></div>
-<input type=file id=fcam accept="image/*" capture=environment hidden>
+<div class=row><button type=button id=addf>Choose files</button></div>
 <input type=file id=ffile multiple accept="application/pdf,.pdf,.mxl,.musicxml,.xml,image/*,.heic" hidden>
 <ol id=pages></ol><p class=note id=pickmsg>Photos are added one after another as pages 1, 2, 3&hellip; Put them in order below.</p></div>
 <fieldset><legend><label><input type=checkbox name=transpose id=tr checked> Transpose</label></legend>
@@ -239,13 +237,11 @@ function sync() {
   $('bykey').classList.toggle('off', !byKey); $('bysemi').classList.toggle('off', byKey);
 }
 document.querySelectorAll('#f input').forEach(i => i.addEventListener('change', sync)); sync();
-// The pages to read, in order. Each pick adds to them: a phone's camera gives one photo a time
-// (and calls every one image.jpg), so a score of several pages is built up a page at a time.
+// The pages to read, in order. Each pick adds to them: a phone's camera (Take Photo) gives one
+// photo a time (and calls every one image.jpg), so a score of several pages is built up page by page.
 const pages = [];
 let urls = [];
 const isDoc = f => /\\.(pdf|mxl|musicxml|xml)$/i.test(f.name) || /pdf|xml/.test(f.type);
-const touch = matchMedia('(pointer: coarse)').matches;
-$('scan').hidden = !touch;
 function addFiles(list) {
   let msg = '';
   for (const f of list) {
@@ -273,14 +269,12 @@ function showPages(msg) {
       '<button type=button data-rm="' + i + '" aria-label="Remove ' + kind + '" title="Remove">&#10005;</button></div></li>';
   }).join('');
   $('pages').querySelectorAll('img').forEach(im => im.onerror = () => im.replaceWith(Object.assign(document.createElement('div'), {className: 'doc', textContent: im.alt})));
-  $('scan').textContent = photo ? 'Scan page ' + (n + 1) : 'Scan pages';
   $('addf').textContent = n ? 'Add files' : 'Choose files';
-  $('pickmsg').textContent = msg || (photo ? (n === 1 ? '1 page' : n + ' pages, read in this order') + (touch ? '. Scan the next page, or press Go.' : '. Add more, or press Go.') :
+  $('pickmsg').textContent = msg || (photo ? (n === 1 ? '1 page' : n + ' pages, read in this order') + '. Add the next page, or press Go.' :
     n ? '' : 'Photos are added one after another as pages 1, 2, 3\u2026 Put them in order below.');
 }
-$('scan').onclick = () => $('fcam').click();
 $('addf').onclick = () => $('ffile').click();
-for (const id of ['fcam', 'ffile']) $(id).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('ffile').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('pages').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.rm !== undefined) pages.splice(+b.dataset.rm, 1);
