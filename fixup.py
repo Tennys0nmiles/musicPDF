@@ -100,10 +100,13 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         _vote_keys(score)
     import rebar     # ... or read again from what the trained detector sees
     mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
-    made_up = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
+    marks = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
+    made_up = set()
     made_up |= signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
     made_up |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
     made_up |= signs.unprinted_pitches(score, book)   # (born-digital: notes other than the printed heads)
+    others = set(made_up)   # (accidentals and heads printed that found no note, pitches unprinted)
+    made_up |= marks
     reread, agreed = set(), set()
     if mode != "0":
         doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up
@@ -129,7 +132,14 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     # A bar read again differently, or with a sign the print lacks (the reader took the ink
     # of what it misread for a dot), is checked by eye. (Two readings agreeing do not clear
     # a doubt: both take the page's layout from the reader, and share its mistakes there.)
-    unsure |= reread | made_up
+    # (Not flagged, on 81 iPhone photos and the real photos and scans: bars read again
+    # differently, right 33% of the time, and marks the print lacks, 15%; together 204 of
+    # 501 flags, of which dropping them lost 7 caught wrong bars. They still mark bars to
+    # read again.)
+    if os.environ.get("MUSICPDF_FLAG_WEAK", "0") == "1":
+        unsure |= reread | made_up
+    else:
+        unsure |= others
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
