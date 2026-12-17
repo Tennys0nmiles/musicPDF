@@ -70,13 +70,16 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                   lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
     _key_labels(score, book)
     _text_to_played_part(score)
+    pickup = os.environ.get("MUSICPDF_PICKUP", "1") != "0" and _agreed_pickup(score)
     for part in score.findall("part"):
         if _thirds_wanted(part):
             _scale_divisions(part, 3)
         state = {"div": 1, "time": Fraction(3, 4)}
-        for m in part.findall("measure"):
+        for i, m in enumerate(part.findall("measure")):
             _double_heads(m)
             expected = _measure_len(m, state)
+            if i == 0 and pickup:
+                continue   # (short as printed: no dots to fill it out)
             if "meter" not in state:
                 # No time signature (scale and exercise sheets): bars have no set length
                 # to repair towards, and a lone "3" there is a fingering, not a triplet.
@@ -91,25 +94,23 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             _beat_triplets(m, expected, state.get("meter", (3, 4)), state["div"])
             _stretched_lines(m, expected, state.get("meter", (3, 4)), state["div"])
             _chain_voices(m, expected)
-            _repair_rhythm(m, expected)
+            _repair_rhythm(m, expected, state.get("meter", (3, 4)))
     import rhythm   # (here: it builds on this module's helpers)
     guessed_rhythm = rhythm.solve(score)
     import columns   # the bars still in doubt, timed from where their notes stand
-    guessed_rhythm |= columns.solve(score)
+    retimed = columns.solve(score)
     if os.environ.get("MUSICPDF_KEY_VOTE", "1") != "0":
         _vote_keys(score)
     import rebar     # ... or read again from what the trained detector sees
     mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
     marks = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
-    made_up = set()
-    made_up |= signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
-    made_up |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
-    made_up |= signs.unprinted_pitches(score, book)   # (born-digital: notes other than the printed heads)
-    others = set(made_up)   # (accidentals and heads printed that found no note, pitches unprinted)
-    made_up |= marks
+    unread = signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
+    unread |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
+    unprinted = signs.unprinted_pitches(score, book)   # (born-digital: notes other than the printed heads)
+    made_up = unread | unprinted | marks
     reread, agreed = set(), set()
     if mode != "0":
-        doubt = guessed_rhythm | doubtful | _unfilled(score) | made_up
+        doubt = guessed_rhythm | retimed | doubtful | _unfilled(score) | made_up
         if mode == "all":   # (every bar it can read)
             doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
         try:
@@ -120,15 +121,28 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             print(f"musicPDF: re-reading doubtful bars stopped: {e!r}", file=sys.stderr)
     _shared_ties(score)
     _set_harmony(score, chords)
-    unsure = _unsure_measures(book, used) | guessed_rhythm
+    unsure = _unsure_measures(book, used) | retimed | unprinted
     for pi, part in enumerate(score.findall("part")):
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):
                 unsure.add((pi, i))
-    unsure |= _dropped_heads(score, book, used) | _empty_staves(score) | guessed
-    unsure |= _untimed(score)
-    unsure |= _split_parts(score) | doubtful
+    stale = unread | guessed_rhythm | _dropped_heads(score, book, used) | _untimed(score)
+    unsure |= guessed | _split_parts(score) | doubtful
     unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
+    if os.environ.get("MUSICPDF_FLAG_EMPTY", "0") == "1":
+        # (a staff with neither note nor rest. Not flagged: of the 24 bars in 7118 that only
+        # this marked, none was wrong)
+        unsure |= _empty_staves(score)
+    if os.environ.get("MUSICPDF_SETTLED", "1") != "0":
+        # What was in doubt about the reader's notes (heads and accidentals it left out, notes
+        # it could not time, a rhythm guessed) is settled in a bar read again: it is the
+        # re-reader's now, every head the detector is sure of in it. On a page that reads
+        # well, that is: heads unread were a wrong bar 5 times in 46 there, 54 in 114 on old
+        # prints, where the detector misses as much as the reader.
+        bars = max((len(p.findall("measure")) for p in score.findall("part")), default=0)
+        if len({i for _, i in (stale | unsure) - reread}) < bars / 3:
+            stale -= reread
+    unsure |= stale
     # A bar read again differently, or with a sign the print lacks (the reader took the ink
     # of what it misread for a dot), is checked by eye. (Two readings agreeing do not clear
     # a doubt: both take the page's layout from the reader, and share its mistakes there.)
@@ -138,8 +152,6 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     # read again.)
     if os.environ.get("MUSICPDF_FLAG_WEAK", "0") == "1":
         unsure |= reread | made_up
-    else:
-        unsure |= others
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -159,6 +171,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     for m in score.iter("measure"):
         m.attrib.pop(SHORT, None)
     _even_bars(score)
+    if os.environ.get("MUSICPDF_FULL_FIRST", "1") != "0":
+        _full_first_bar(score)
     if os.environ.get("MUSICPDF_MULTI_RESTS", "1") != "0":
         for m, n in sorted(_multi_rests(score, book), reverse=True):
             flagged = {f + n if f > m + 1 else f for f in flagged}
@@ -893,6 +907,44 @@ def _pack_voices(m: ET.Element) -> bool:
                     v.text = rename[(staff, v.text)]
         changed = True
     return changed
+
+
+def _agreed_pickup(score: ET.Element) -> bool:
+    """Whether the score starts with a pickup: a first bar numbered 0 in which two voices or
+    more all end together, short of the time."""
+    ends, full = [], None
+    for part in score.findall("part"):
+        m = part.find("measure")
+        if m is None or m.get("implicit") != "yes":
+            return False
+        state = {"div": 1, "time": Fraction(3, 4)}
+        full = _measure_len(m, state) / Fraction(state["div"])
+        if "meter" not in state:
+            return False
+        ends += [Fraction(_voice_end(notes), state["div"]) for notes in _voices(m).values()]
+    return len(ends) > 1 and len(set(ends)) == 1 and 0 < ends[0] < full
+
+
+def _full_first_bar(score: ET.Element):
+    """A first bar numbered 0, as a pickup, that fills its time: the reader had read too little
+    of it. It is bar 1, and every bar's number one more (they stood one behind the print's)."""
+    parts = score.findall("part")
+    firsts = [p.find("measure") for p in parts]
+    if not firsts or any(m is None or m.get("implicit") != "yes" or m.get("number") != "0" for m in firsts):
+        return
+    for m in firsts:
+        state = {"div": 1, "time": Fraction(3, 4)}
+        expected = _measure_len(m, state)
+        if "meter" in state and any(_voice_end(notes) >= expected and any(n.find("pitch") is not None for _, n in notes)
+                                    for notes in _voices(m).values()):
+            break
+    else:
+        return
+    for p in parts:
+        for m in p.findall("measure"):
+            if (m.get("number") or "").isdigit():
+                m.set("number", str(int(m.get("number")) + 1))
+        p.find("measure").attrib.pop("implicit", None)
 
 
 def _even_bars(score: ET.Element):
@@ -1949,7 +2001,7 @@ def _drop_tuplets(m: ET.Element):
             _grow_backup_after(m, notes[-1][1], gain)
 
 
-def _repair_rhythm(m: ET.Element, expected: int):
+def _repair_rhythm(m: ET.Element, expected: int, meter: tuple[int, int] = (4, 4)):
     """Small fixes that make a voice fill its bar exactly; each applied only when it is
     the single change that does so."""
     for notes in _voices(m).values():
@@ -2007,6 +2059,15 @@ def _repair_rhythm(m: ET.Element, expected: int):
                             for d in sorted({int(n.findtext("duration")) for n in played})]
                     fits = [g for g in fits if len(g) > 1 and len(g) * int(g[0].findtext("duration")) == 2 * diff]
                     cands = fits[0] if len(fits) == 1 else []
+                    if cands and cands[0].findtext("type") in ("eighth", "16th", "32nd") and not (meter[1] >= 8 and meter[0] % 3 == 0) \
+                            and os.environ.get("MUSICPDF_DOTS_APART", "1") != "0":
+                        # (but not eighths one right after the other: a dotted one is filled out by
+                        # a shorter note; the bar is short for another reason. In 6/8 or 9/8 two
+                        # dotted eighths fill a beat: there they do follow one another)
+                        order = [n for _, n in notes]
+                        at = [order.index(n) for n in cands]
+                        if any(b - a == 1 for a, b in zip(at, at[1:])):
+                            cands = []
             else:
                 cands = [n for _, n in notes if len(n.findall("dot")) == 1
                          and int(n.findtext("duration")) == -3 * diff]

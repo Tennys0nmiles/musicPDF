@@ -1,4 +1,4 @@
-# Reading accuracy: where things stand (2026-12-16)
+# Reading accuracy: where things stand (2026-12-17)
 
 Read this first in a new session. It covers what reads the music, what each layer
 changed (measured), how to measure, the rules, and what is open. The design of the
@@ -157,6 +157,8 @@ Scripts in `dev/eval/` (outputs go under `$WORK`, default `/internal/sheets-test
 - `barsdiff.py READ ANSWER`: per wrong bar, the notes extra and missing.
 - `omrdet.py`/`omrdet.sh`: rerun Audiveris with the detector given (see above).
 - `review_one.py`: a Review page for one result.
+- `flags.sh TAG`, `compare.py RUN_A RUN_B -v`: all ten sets from a snapshot, bars and flags, then
+  before against after. The sets are in `/internal/sheets-test/kept/sets/` (they were only in /tmp).
 
 ## Rules
 
@@ -181,6 +183,9 @@ Scripts in `dev/eval/` (outputs go under `$WORK`, default `/internal/sheets-test
   (903 wrong bars against 296 on the same photos) and misleads any rate built on it.
 - Rescore kept readings (no Audiveris) on all ten sets, before against after, each from
   a snapshot. Ship only if no set loses.
+- A fix tuned on one piece is unproven until the ten sets have run: a batch that took a song
+  from 36 to 51 bars of 51 lost 14 bars elsewhere (2026-12-17). Then run each switch alone on
+  the pages touched, and look at the lost bars on the page.
 - Put every behavior change behind an env switch (`MUSICPDF_X=0` turns it off), so
   before and after is one variable.
 - Flags: judge precision and recall together. The owner reads a false flag as noise.
@@ -403,6 +408,52 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    and a natural and a triplet the print lacks (36, 37). Flags: all 16 wrong bars flagged, but
    so are 30 right ones: three voices to a staff, the reader's rhythms rarely fill, and bars
    re-timed by columns (27) or re-read (33) stay flagged.
+
+16. **The re-reader on piano and voice, and stale flags** (2026-12-17). Two of the owner's songs,
+   keyed by hand (outside the repo: `kept/songs/*_key.py`; sets `song` and `shen` in
+   `kept/sets/`). First batch tuned on the first song (36 -> 51/51) and then run on the ten
+   sets: **14 bars lost there**. Each switch alone on the pages touched showed which ones;
+   on the second song, not tuned on, that batch was worth 1 bar. What stayed, each behind a
+   switch (all on):
+   - `rebar.py`: one stroke that is two voices' stems end to end (`TWO_WAY`); a chord's place
+     from the heads on its stem's own side (`OWN_SIDE`); a chord pushed aside by the other
+     voice's note starts with it (`PUSHED`: stems apart, and closer than its neighbours stand);
+     notes under one beam never start together (`BEAM_APART`); a ledger line hidden by its own
+     head, from the trace it leaves in the mask (`HIDDEN_LEDGER`; measured from the staff
+     instead, it lost 12 bars: old prints space ledger lines wider); a faint stem in pieces
+     (`FAINT_STEMS`) and, when a bar cannot be read, up to three heads scoring 0.35-0.5
+     (`FAINT_HEADS`), both only on a staff or where ledger lines lead to it (a letter of the
+     words became a D7); a hollow head has no flags (`HOLLOW`); a note tied over the barline
+     keeps its accidental (`TIED_OVER`); a whole-bar rest counts from the bar's start, not from
+     the middle where it is printed (`BAR_REST`); a line crossing to the other hand's staff
+     (`HANDOVER`, `EMPTY_STAFF`); a half note filled with ink, when one quarter made a half is
+     all the bar needs (`FILLED_HALF`).
+   - `signs.py`: a missed rest goes in by its place on the page, not by the reader's time, which
+     is off for want of it (`REST_PLACE`); a note moved a step takes its head along, or the next
+     repair finds nothing printed there and drops it (`MOVE_HEAD`).
+   - `fixup.py`: eighths in a row are not all dotted to fill a bar, but in 6/8 and 9/8, where
+     they are (`DOTS_APART`); a pickup all voices agree on is left short (`PICKUP`); a first bar
+     numbered 0 that came out full is bar 1 (`FULL_FIRST`: the bar numbers stood one behind
+     the print's).
+   - Dropped: joining split parts before timing (1 bar won on the tuned song, 1 lost on old
+     prints: a hand that can be read is lost with the one that cannot).
+   - **Bars right, before -> after** (kept readings): old prints 168 -> 185, simulated scans
+     388 -> 390 and 386 -> 390, real scans 107 -> 108, born-digital os5 420 -> 421, mut5
+     398 -> 399; photos, iPhone photos, ms, set3 unchanged; no set lower. The songs: 36 -> 50 of
+     51 (tuned on) and 30 -> 36 of 41. The second was 33 -> 34 by a looser count with the first
+     batch, before it was worked on too, so neither is an independent measure any more.
+   - **Flags**: what was in doubt about the reader's version of a bar (heads and accidentals
+     unread, notes untimed, a rhythm guessed) no longer flags it once it is read again, on
+     scores where less than a third of the bars are in doubt otherwise (`SETTLED`): "heads
+     unread" was right 5 times in 46 there, 54 in 114 on old prints, where it stays. A staff
+     with neither note nor rest no longer flags (`FLAG_EMPTY=1` brings it back). All sets: 671 of
+     963 wrong bars caught (70%, as before), false alarms 740 -> 672, half the flags right. 82
+     wrong bars were never read, so cannot be flagged: of those read, 76% are caught.
+   - Left: a hand that can be read beside one that cannot (pol010 bar 13, shen bar 7: read that
+     hand alone); "8vb" under one chord, with no dashed line (the detector has no such class).
+   - Tools: `flags.sh TAG` runs every set from a snapshot and prints the flag tables (`flags.py`:
+     bars by `xbars.py`, reasons recorded as the repairs run); `compare.py RUN_A RUN_B -v` the
+     bars won and lost between two such runs. About 25 minutes a run, two sets at a time.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

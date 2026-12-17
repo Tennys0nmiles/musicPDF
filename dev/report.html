@@ -21,21 +21,21 @@
 </head>
 <body>
 <h1>musicPDF: accuracy and remaining errors</h1>
-<p class="sub">Updated 2026-12-16 (night). Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
+<p class="sub">Updated 2026-12-17. Bars right = bars whose notes all match the answer key. Default mode: the detector re-reads unsure bars only.</p>
 
 <h2>Accuracy by kind of page</h2>
 <table>
 <tr><th>Set</th><th class="n">Morning 12-15</th><th class="n">12-15 night</th><th class="n">Now</th><th class="meter">Now</th></tr>
-<tr><td>Real scans (1920s songs, 7 pages)</td><td class="n">89</td><td class="n">100</td><td class="n"><b>107 / 121</b> (88%)</td><td class="meter"><div class="track"><div class="fill" style="width:88.4%"></div></div></td></tr>
+<tr><td>Real scans (1920s songs, 7 pages)</td><td class="n">89</td><td class="n">100</td><td class="n"><b>108 / 121</b> (89%)</td><td class="meter"><div class="track"><div class="fill" style="width:89.3%"></div></div></td></tr>
 <tr><td>Real phone photos (same pages)</td><td class="n">67</td><td class="n">80</td><td class="n"><b>99 / 121</b> (82%)</td><td class="meter"><div class="track"><div class="fill" style="width:81.8%"></div></div></td></tr>
 <tr><td>iPhone photos (81 photos of 10 printed pages)</td><td class="n"></td><td class="n">2121*</td><td class="n"><b>2503 / 2681</b> (93%)</td><td class="meter"><div class="track"><div class="fill" style="width:93.4%"></div></div></td></tr>
-<tr><td>Old printed piano pages (19th c., 20 pages)</td><td class="n"></td><td class="n">102</td><td class="n"><b>168 / 565</b> (30%)</td><td class="meter"><div class="track"><div class="fill" style="width:29.7%"></div></div></td></tr>
-<tr><td>Simulated scans, OpenScore</td><td class="n">377</td><td class="n">385</td><td class="n"><b>388 / 466</b> (83%)</td><td class="meter"><div class="track"><div class="fill" style="width:83.3%"></div></div></td></tr>
-<tr><td>Simulated scans, Mutopia</td><td class="n">338</td><td class="n">346</td><td class="n"><b>386 / 545</b> (71%)</td><td class="meter"><div class="track"><div class="fill" style="width:70.8%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">420</td><td class="n"><b>420 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.1%"></div></div></td></tr>
+<tr><td>Old printed piano pages (19th c., 20 pages)</td><td class="n"></td><td class="n">102</td><td class="n"><b>185 / 565</b> (33%)</td><td class="meter"><div class="track"><div class="fill" style="width:32.7%"></div></div></td></tr>
+<tr><td>Simulated scans, OpenScore</td><td class="n">377</td><td class="n">385</td><td class="n"><b>390 / 466</b> (84%)</td><td class="meter"><div class="track"><div class="fill" style="width:83.7%"></div></div></td></tr>
+<tr><td>Simulated scans, Mutopia</td><td class="n">338</td><td class="n">346</td><td class="n"><b>390 / 545</b> (72%)</td><td class="meter"><div class="track"><div class="fill" style="width:71.6%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, OpenScore</td><td class="n"></td><td class="n">420</td><td class="n"><b>421 / 466</b> (90%)</td><td class="meter"><div class="track"><div class="fill" style="width:90.3%"></div></div></td></tr>
 <tr><td>Born-digital PDFs, MuseScore set</td><td class="n"></td><td class="n">701</td><td class="n"><b>702 / 727</b> (97%)</td><td class="meter"><div class="track"><div class="fill" style="width:96.6%"></div></div></td></tr>
 <tr><td>Born-digital PDFs, set 3</td><td class="n"></td><td class="n">957</td><td class="n"><b>958 / 970</b> (99%)</td><td class="meter"><div class="track"><div class="fill" style="width:98.8%"></div></div></td></tr>
-<tr><td>Born-digital PDFs, Mutopia (LilyPond; checked against MIDI)</td><td class="n"></td><td class="n">376</td><td class="n"><b>398 / 521</b> (76%)</td><td class="meter"><div class="track"><div class="fill" style="width:76.4%"></div></div></td></tr>
+<tr><td>Born-digital PDFs, Mutopia (LilyPond; checked against MIDI)</td><td class="n"></td><td class="n">376</td><td class="n"><b>399 / 521</b> (77%)</td><td class="meter"><div class="track"><div class="fill" style="width:76.6%"></div></div></td></tr>
 </table>
 <p class="note">* iPhone photos were first scored on the morning of 12-16. Old prints are the PRAIG Polish scans with published transcriptions (pencil-marked pages left out; one page has no kept reading). Real scans and photos: 2 pieces, 7 pages, 121 bars, each scanned and photographed. The simulated scans are scored on kept readings; read fresh with reader mp10 they come to 404&ndash;415 and 387 (the reader gives a page different results from run to run, up to about ten bars, so only totals over many pages count). iPhone photos: read fresh with reader mp10. The simulated and born-digital sets (many pieces) guard against changes that only suit the real ones.</p>
 
@@ -51,25 +51,25 @@
 <tr><td>Grace notes (left for checking by hand)</td><td class="n">9</td><td class="meter"><div class="track"><div class="fill bad" style="width:21.4%"></div></div></td><td class="n">24</td><td class="meter"><div class="track"><div class="fill bad" style="width:15.7%"></div></div></td></tr>
 <tr><td>A step or octave off</td><td class="n">6</td><td class="meter"><div class="track"><div class="fill bad" style="width:14.3%"></div></div></td><td class="n">21</td><td class="meter"><div class="track"><div class="fill bad" style="width:13.7%"></div></div></td></tr>
 </table>
-<p class="note">From <code>xkinds2.py</code> on the latest rescored readings. Real scans (14 wrong): extra notes 5, missing 4, accidental 2, rhythm 2, not read 1. Real phone photos (22): extra notes 9, rhythm 6, missing 3, accidental 2, grace 1, not read 1. On the iPhone photos 36 of the 168 wrong bars hold grace notes (a turn's three small notes read as ordinary ones, most of the "extra notes"). On the old prints a bar with notes missing typically lacks 70% of them: whole voices lost, with keys misread on some lines.</p>
+<p class="note">From <code>xkinds2.py</code> on the readings of 12-16, before the 12-17 changes (old prints then 397 wrong, now 380; the photos unchanged). Real scans (14 wrong): extra notes 5, missing 4, accidental 2, rhythm 2, not read 1. Real phone photos (22): extra notes 9, rhythm 6, missing 3, accidental 2, grace 1, not read 1. On the iPhone photos 36 of the 168 wrong bars hold grace notes (a turn's three small notes read as ordinary ones, most of the "extra notes"). On the old prints a bar with notes missing typically lacks 70% of them: whole voices lost, with keys misread on some lines.</p>
 
 <h2>How well the red flags work</h2>
 <p class="note" style="margin-top:0">A bar is flagged (red in the PDF, orange in review) when the reading may be wrong. <b>Caught</b>: wrong bars that are flagged. <b>Missed</b>: wrong bars with no flag, which nothing tells a reader to check. <b>Flags right</b>: flagged bars that really are wrong. <b>Right bars flagged</b>: false alarms.</p>
 <table>
 <tr><th>Set</th><th class="n">Wrong bars</th><th class="n">Caught</th><th class="n">Missed (silent)</th><th class="meter">Caught</th><th class="n">Flagged bars</th><th class="n">Flags right</th><th class="n">Right bars flagged</th></tr>
-<tr><td>Real scans</td><td class="n">14</td><td class="n">7 (50%)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill" style="width:50.0%"></div></div></td><td class="n">40</td><td class="n">7 (18%)</td><td class="n">33 of 107 (31%)</td></tr>
-<tr><td>Real phone photos</td><td class="n">22</td><td class="n">13 (59%)</td><td class="n">9</td><td class="meter"><div class="track"><div class="fill" style="width:59.1%"></div></div></td><td class="n">48</td><td class="n">13 (27%)</td><td class="n">35 of 99 (35%)</td></tr>
-<tr><td>iPhone photos</td><td class="n">178</td><td class="n">99 (56%)</td><td class="n">79</td><td class="meter"><div class="track"><div class="fill" style="width:55.6%"></div></div></td><td class="n">430</td><td class="n">99 (23%)</td><td class="n">331 of 2503 (13%)</td></tr>
-<tr><td>Old prints</td><td class="n">388</td><td class="n">355 (91%)</td><td class="n">33</td><td class="meter"><div class="track"><div class="fill" style="width:91.5%"></div></div></td><td class="n">468</td><td class="n">355 (76%)</td><td class="n">113 of 168 (67%)</td></tr>
-<tr><td>Simulated scans, OpenScore</td><td class="n">22</td><td class="n">19 (86%)</td><td class="n">3</td><td class="meter"><div class="track"><div class="fill" style="width:86.4%"></div></div></td><td class="n">96</td><td class="n">19 (20%)</td><td class="n">77 of 388 (20%)</td></tr>
-<tr><td>Simulated scans, Mutopia</td><td class="n">159</td><td class="n">103 (65%)</td><td class="n">56</td><td class="meter"><div class="track"><div class="fill" style="width:64.8%"></div></div></td><td class="n">187</td><td class="n">103 (55%)</td><td class="n">84 of 386 (22%)</td></tr>
-<tr><td>Born-digital, OpenScore</td><td class="n">46</td><td class="n">39 (85%)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill" style="width:84.8%"></div></div></td><td class="n">109</td><td class="n">39 (36%)</td><td class="n">70 of 420 (17%)</td></tr>
+<tr><td>Real scans</td><td class="n">13</td><td class="n">6 (46%)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill" style="width:46.2%"></div></div></td><td class="n">18</td><td class="n">7 (39%)</td><td class="n">11 of 108 (10%)</td></tr>
+<tr><td>Real phone photos</td><td class="n">22</td><td class="n">11 (50%)</td><td class="n">11</td><td class="meter"><div class="track"><div class="fill" style="width:50.0%"></div></div></td><td class="n">29</td><td class="n">12 (41%)</td><td class="n">17 of 99 (17%)</td></tr>
+<tr><td>iPhone photos</td><td class="n">178</td><td class="n">72 (40%)</td><td class="n">106</td><td class="meter"><div class="track"><div class="fill" style="width:40.4%"></div></div></td><td class="n">317</td><td class="n">84 (26%)</td><td class="n">233 of 2503 (9%)</td></tr>
+<tr><td>Old prints</td><td class="n">371</td><td class="n">319 (86%)</td><td class="n">52</td><td class="meter"><div class="track"><div class="fill" style="width:86.0%"></div></div></td><td class="n">407</td><td class="n">319 (78%)</td><td class="n">88 of 185 (48%)</td></tr>
+<tr><td>Simulated scans, OpenScore</td><td class="n">20</td><td class="n">14 (70%)</td><td class="n">6</td><td class="meter"><div class="track"><div class="fill" style="width:70.0%"></div></div></td><td class="n">66</td><td class="n">14 (21%)</td><td class="n">52 of 390 (13%)</td></tr>
+<tr><td>Simulated scans, Mutopia</td><td class="n">155</td><td class="n">89 (57%)</td><td class="n">66</td><td class="meter"><div class="track"><div class="fill" style="width:57.4%"></div></div></td><td class="n">153</td><td class="n">89 (58%)</td><td class="n">64 of 390 (16%)</td></tr>
+<tr><td>Born-digital, OpenScore</td><td class="n">45</td><td class="n">38 (84%)</td><td class="n">7</td><td class="meter"><div class="track"><div class="fill" style="width:84.4%"></div></div></td><td class="n">104</td><td class="n">38 (37%)</td><td class="n">66 of 421 (16%)</td></tr>
 <tr><td>Born-digital, MuseScore set</td><td class="n">25</td><td class="n">17 (68%)</td><td class="n">8</td><td class="meter"><div class="track"><div class="fill" style="width:68.0%"></div></div></td><td class="n">51</td><td class="n">17 (33%)</td><td class="n">34 of 702 (5%)</td></tr>
 <tr><td>Born-digital, set 3</td><td class="n">12</td><td class="n">11 (92%)</td><td class="n">1</td><td class="meter"><div class="track"><div class="fill" style="width:91.7%"></div></div></td><td class="n">52</td><td class="n">11 (21%)</td><td class="n">41 of 958 (4%)</td></tr>
-<tr><td>Born-digital, Mutopia</td><td class="n">123</td><td class="n">95 (77%)</td><td class="n">28</td><td class="meter"><div class="track"><div class="fill" style="width:77.2%"></div></div></td><td class="n">166</td><td class="n">95 (57%)</td><td class="n">71 of 398 (18%)</td></tr>
-<tr><td><b>All sets</b></td><td class="n"><b>989</b></td><td class="n"><b>758 (77%)</b></td><td class="n"><b>231</b></td><td class="meter"><div class="track"><div class="fill" style="width:76.6%"></div></div></td><td class="n"><b>1647</b></td><td class="n"><b>758 (46%)</b></td><td class="n"><b>889 of 6129 (15%)</b></td></tr>
+<tr><td>Born-digital, Mutopia</td><td class="n">122</td><td class="n">94 (77%)</td><td class="n">28</td><td class="meter"><div class="track"><div class="fill" style="width:77.0%"></div></div></td><td class="n">160</td><td class="n">94 (59%)</td><td class="n">66 of 399 (17%)</td></tr>
+<tr><td><b>All sets</b></td><td class="n"><b>963</b></td><td class="n"><b>671 (70%)</b></td><td class="n"><b>292</b></td><td class="meter"><div class="track"><div class="fill" style="width:69.7%"></div></div></td><td class="n"><b>1357</b></td><td class="n"><b>685 (50%)</b></td><td class="n"><b>672 of 6155 (11%)</b></td></tr>
 </table>
-<p class="note">Same readings as the accuracy table. Two pages the reader read nothing of are left out (Strauss's <i>Cäcilie</i> in the simulated OpenScore scans, 56 bars; old print pol008, 9 bars): the app says so, there is no bar to flag. Every rhythm error on the photos is flagged; what goes silent is what the page cannot disprove. Of the iPhone photos' silent wrong bars (68 classed): 24 bars not read at all (at a curled line's end, or two bars run together), 17 wrong accidentals, 8 grace notes, 7 with notes missing. On the old prints nearly every wrong bar is flagged, but so are most bars there; on the MuseScore-printed sets one flag in three or four is a real error, on Mutopia over half.</p>
+<p class="note">Measured with <code>dev/eval/flags.sh</code> on the same readings as the accuracy table. Two pages the reader read nothing of are left out (Strauss's <i>C&auml;cilie</i> in the simulated OpenScore scans, 56 bars; old print pol008, 9 bars): the app says so, there is no bar to flag. Another 82 wrong bars were never read (67 on the iPhone photos, 13 on old prints: a curled line's end, or two bars run together), so nothing can be flagged there either; of the bars that were read, and read wrong, the iPhone photos' flags catch 72 of 111 (65%), all sets' 671 of 881 (76%). On 12-17 doubts about a bar the re-reader has since replaced stopped flagging it (on pages that read well otherwise), and a staff with nothing on it did too: false alarms 740 &rarr; 672, wrong bars caught 70% before and after. (Figures before 12-17, 77% caught and 46% right, counted two weak reasons that no longer flag, and missed some flags' reasons.) On the MuseScore-printed sets one flag in three to five is a real error, on Mutopia over half, on old prints nearly four in five.</p>
 
 <h2>Why the re-reader still gives up (old prints, 530 doubtful bars)</h2>
 <table>
@@ -79,7 +79,7 @@
 <tr><td>Grace (small) notes, by design</td><td class="n">41</td><td class="meter"><div class="track"><div class="fill bad" style="width:33.1%"></div></div></td></tr>
 <tr><td>Clef change inside the bar</td><td class="n">28</td><td class="meter"><div class="track"><div class="fill bad" style="width:22.6%"></div></div></td></tr>
 </table>
-<p class="note">It reads 146 of the 530 (72 before the 12-16 stem and beam changes). Where it gives up, the reader's version of the bar stays (flagged red if unsure).</p>
+<p class="note">Counted on 12-16, before the 12-17 changes. It read 146 of the 530 (72 before the 12-16 stem and beam changes). Where it gives up, the reader's version of the bar stays (flagged red if unsure).</p>
 
 <h2>Remaining issues, biggest first</h2>
 <ol>
@@ -88,6 +88,15 @@
 <li><b>Photos: bars not read</b> (42), now a few per piece, often the same bar on every photo of a piece (the reader's trouble with that print, not the photo); missed barlines run two bars together.</li>
 <li><b>Born-digital PDFs</b>: nearly all their wrong bars are rhythm (MuseScore set 23 of 25, OpenScore 22 of 46); Mutopia 123 wrong bars spread over many pieces.</li>
 </ol>
+
+<h2>Changes on 12-17</h2>
+<table>
+<tr><th>Change</th><th>Effect</th></tr>
+<tr><td>Re-reader on piano: two voices' stems end to end, chords pushed aside, hidden ledger lines, faint stems and heads, whole-bar rests, lines crossing between the hands, ink-filled half notes, accidentals held over the barline</td><td>old prints 168 &rarr; 185; simulated scans +2, +4; real scans +1; born-digital +1, +1; no set lower</td></tr>
+<tr><td>Missed rests put in by their place on the page; a corrected note no longer dropped; no dots on eighths in a row but in 6/8 and 9/8</td><td>in the row above; two songs photographed or scanned by the owner 36 &rarr; 50 of 51 bars (tuned on) and 30 &rarr; 36 of 41</td></tr>
+<tr><td>Flags: doubts settled by the re-reading, and empty staves, no longer flag</td><td>false alarms 740 &rarr; 672, 70% of wrong bars caught as before; the two songs 72 &rarr; 52 flagged bars</td></tr>
+<tr><td>A first bar read too short for a pickup is bar 1 once repaired; real pickups are not filled out</td><td>bar numbers match the print</td></tr>
+</table>
 
 <h2>Changes on 12-16, in order</h2>
 <table>

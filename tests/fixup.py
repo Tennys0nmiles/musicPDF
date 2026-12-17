@@ -332,6 +332,38 @@ got = ([p.get("id") for p in parts], [sp.get("id") for sp in sc.iter("score-part
 checks[f"a line split into parts of their own given back to the voice and the piano's two staves ({got})"] = got == (
     ["P1", "P2"], ["P1", "P2"], [[("A4", "1", "1", "4")], [("F4", "1", "1", "8"), ("D3", "2", "5", "8")]], "yes")
 
+# 4/4, a quarter and four beamed eighths: a beat short, but not by four lost dots
+def short(types):
+    return ET.fromstring("<measure>" + "".join(
+        f"<note><pitch><step>E</step><octave>4</octave></pitch><duration>{d}</duration><voice>1</voice><type>{t}</type></note>"
+        for t, d in types) + "</measure>")
+m = short([("quarter", 4)] + [("eighth", 2)] * 4)
+fixup._repair_rhythm(m, 16)
+m2 = short([("quarter", 4), ("eighth", 2)] * 2)
+fixup._repair_rhythm(m2, 16)
+m3 = short([("quarter", 6)] + [("eighth", 2)] * 4)
+m3.find("note").append(ET.Element("dot"))
+fixup._repair_rhythm(m3, 18, (9, 8))
+got = [len(list(x.iter("dot"))) for x in (m, m2, m3)]
+checks[f"a bar short of a beat: eighths in a row not dotted, but in 9/8; quarters each before an eighth are ({got})"] = got == [0, 2, 1 + 4]
+
+# a first bar taken for a pickup that fills its time is bar 1; a real pickup stays bar 0
+def numbered(first):
+    sc = ET.fromstring('<score-partwise><part id="P1"><measure number="0" implicit="yes"><attributes><divisions>4</divisions>'
+                       '<time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>C</step><octave>4</octave></pitch>'
+                       f'<duration>{first}</duration><voice>1</voice></note></measure><measure number="1"/></part></score-partwise>')
+    fixup._full_first_bar(sc)
+    return [(m.get("number"), m.get("implicit")) for m in sc.iter("measure")]
+def pickup(*lengths):
+    return fixup._agreed_pickup(ET.fromstring('<score-partwise>' + "".join(
+        '<part><measure number="0" implicit="yes"><attributes><divisions>4</divisions><time><beats>3</beats><beat-type>4</beat-type></time>'
+        f'</attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>{d}</duration><voice>1</voice></note></measure></part>'
+        for d in lengths) + "</score-partwise>"))
+got = pickup(8, 8), pickup(8, 4), pickup(12, 12)
+checks[f"a pickup of two beats in every voice known for one ({got})"] = got == (True, False, False)
+got = numbered(16), numbered(4)
+checks[f"a full first bar numbered 1, a pickup 0 ({got})"] = got == ([("1", None), ("2", None)], [("0", "yes"), ("1", None)])
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

@@ -729,7 +729,8 @@ AUGMENTATION_DOT = 0xE1E7
 
 def _missed_rests(book: Book, music: dict[int, list[tuple]]) -> list[tuple]:
     """Rests the PDF prints where the reader has no chord at all (in no staff):
-    (part, staff, measure, time of the next chord in the bar, value, dotted)."""
+    (part, staff, measure, time of the next chord in the bar, value, dotted, how far along
+    the bar it stands, 0 to 1)."""
     out = []
     for system in book.systems:
         il = system.interline
@@ -748,7 +749,7 @@ def _missed_rests(book: Book, music: dict[int, list[tuple]]) -> list[tuple]:
             if not later:
                 continue
             dotted = any(0 <= d[0] - g[2] <= il and g[1] - il / 2 <= (d[1] + d[3]) / 2 <= g[3] for d in dots)
-            out.append((*system.staff_parts[k], st.measure, later[0], RESTS[g[4]], dotted))
+            out.append((*system.staff_parts[k], st.measure, later[0], RESTS[g[4]], dotted, (xc - st.left) / (st.right - st.left)))
     return out
 
 
@@ -834,14 +835,18 @@ def _other_onsets(m: ET.Element, el: ET.Element | None, div: int, staff: str = "
             if ((n.findtext("staff") or "1"), (n.findtext("voice") or "1")) != (staff, voice)]
 
 
+REST_PLACE = os.environ.get("MUSICPDF_REST_PLACE", "1") != "0"
+MOVE_HEAD = os.environ.get("MUSICPDF_MOVE_HEAD", "1") != "0"
+
+
 def _fix_rests(score: ET.Element, missed: list[tuple]):
     """Put in the rests the reader missed (a 16th rest in a run of 16ths): each before the
     next note of its staff, in that note's voice, where the voices then fill their bar
     exactly."""
     parts = score.findall("part")
     groups: dict[tuple, list] = {}
-    for part, staff, m, t, value, dotted in missed:
-        groups.setdefault((part, m), []).append((staff, t, value * (Fraction(3, 2) if dotted else 1), value, dotted))
+    for part, staff, m, t, value, dotted, along in missed:
+        groups.setdefault((part, m), []).append((staff, t, value * (Fraction(3, 2) if dotted else 1), value, dotted, along))
     for (pi, mi), rests in groups.items():
         if pi >= len(parts):
             continue
@@ -863,13 +868,20 @@ def _fix_rests(score: ET.Element, missed: list[tuple]):
         kept = list(m)
         rewinds = []   # (backup element, its duration as read)
         inserted = []
-        for staff, t, length, value, dotted in rests:
+        for staff, t, length, value, dotted, along in rests:
             dur = length * 4 * div
             if dur.denominator != 1:
                 continue
             onsets = {id(el): tt for mm, tt, el in _walk_measure(m, div)}
-            nxt = [el for el in m if el.tag == "note" and el.find("chord") is None and el.find("grace") is None
-                   and int(el.findtext("staff") or 1) == staff and onsets.get(id(el)) == t]
+            ours = [el for el in m if el.tag == "note" and el.find("chord") is None and el.find("grace") is None
+                    and int(el.findtext("staff") or 1) == staff]
+            nxt = [el for el in ours if onsets.get(id(el)) == t]
+            x = along * float(m.get("width") or 0)
+            if REST_PLACE and x and any(float(el.get("default-x") or x) < x for el in nxt):
+                # (the bar's times are off for want of this very rest: the note at that time
+                # stands before it on the page; the next one is the first printed after it)
+                after = [el for el in ours if float(el.get("default-x") or 0) > x]
+                nxt = [el for el in after if float(el.get("default-x")) - min(float(a.get("default-x")) for a in after) < 5]
             if len({el.findtext("voice") for el in nxt}) != 1:
                 continue
             before = nxt[0]
@@ -1436,10 +1448,10 @@ def _fix_steps_by_detector(score: ET.Element, book: Book) -> set[tuple[int, int]
                 if lp is None or abs(lp - pos) > 1:
                     continue
                 pos = lp
-            moves.setdefault((hd.part, hd.staff, hd.measure, hd.pitch), []).append((xc, pos - hd.pitch, hd))
+            moves.setdefault((hd.part, hd.staff, hd.measure, hd.pitch), []).append((xc, pos - hd.pitch, hd, (g[1] + g[3]) / 2))
     changed = set()
     for (pi, staff, mi, pitch), hs in moves.items():
-        if pi >= len(parts) or not any(d for _, d, _ in hs):
+        if pi >= len(parts) or not any(d for _, d, *_ in hs):
             continue
         ms = parts[pi].findall("measure")
         if mi >= len(ms):
@@ -1455,13 +1467,15 @@ def _fix_steps_by_detector(score: ET.Element, book: Book) -> set[tuple[int, int]
                  and int(n.findtext("pitch/octave")) * 7 + STEPS.index(n.findtext("pitch/step")) == want]
         if len(notes) != len(hs):
             continue
-        for n, (_, d, hd) in zip(notes, sorted(hs, key=lambda h: h[0])):
+        for n, (_, d, hd, y) in zip(notes, sorted(hs, key=lambda h: h[0])):
             if abs(d) != 1:
                 continue
             new = want - d
             n.find("pitch/step").text, n.find("pitch/octave").text = STEPS[new % 7], str(new // 7)
             _set_alter(n, _key_alter(fifths or 0, STEPS[new % 7]), False)   # (its accidental: see _fix_accidentals)
             hd.pitch += d
+            if MOVE_HEAD:   # (left where it was, _drop_chord_notes found no head printed there)
+                hd.box = (hd.box[0], round(y - hd.box[3] / 2), *hd.box[2:])
             changed.add((pi, mi))
     return changed
 

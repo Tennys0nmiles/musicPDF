@@ -166,9 +166,62 @@ def main():
         print("      ", type(e).__name__, e)
         drawn = False
     checks["the bars written back into the score, which still engraves"] = drawn
+    timing(checks)
     for name, ok in checks.items():
         print(("ok    " if ok else "FAIL  ") + name)
     sys.exit(0 if all(checks.values()) else 1)
+
+
+def timing(checks: dict):
+    """When notes start, from where they stand: events made by hand, 10 to a staff space."""
+    Q, E, H, W = Fraction(1, 4), Fraction(1, 8), Fraction(1, 2), Fraction(1)
+
+    def ev(staff, x, base, y, up=True, beam=(), shape=None, dots=0):
+        shape = shape or {H: rebar.HALF, W: rebar.WHOLE}.get(base, rebar.BLACK)
+        return rebar.Event(staff, x + (6 if up else -6), [(x - 6, y - 5, x + 6, y + 5, shape, .9)], None, base, dots,
+                           up if shape != rebar.WHOLE else None, beams=frozenset(beam))
+
+    def bar_rest(staff, x):
+        return rebar.Event(staff, x, [], (x - 6, 0, x + 6, 5, rebar.WHOLE_REST, .9), W)
+
+    def onsets(events, read=rebar._timed, length=W):
+        return None if read(events, length, 10) is None else [str(e.onset) for e in events]
+
+    # three eighths under one beam, close and a step apart, in the time of two (their 3 not
+    # seen): not read by starting two of them together
+    got = onsets([ev(0, 20 * k, E, 40 - 5 * k, beam={1}) for k in range(3)], length=Q)
+    checks[f"notes under one beam never started together ({got})"] = got is None
+    # a whole rest in the middle of its bar, quarters on the other staff
+    got = onsets([bar_rest(0, 150)] + [ev(1, 80 * k, Q, 100) for k in range(4)])
+    checks[f"a bar's rest counted from its start, wherever it stands ({got})"] = got == ["0", "0", "1/4", "1/2", "3/4"]
+    # a line that starts on the lower staff and crosses to the upper at the half bar
+    low = [ev(1, 60 * k, E, 100, beam={1}) for k in range(4)] + [ev(1, 0, W, 130)]
+    high = [ev(0, 240 + 60 * k, E, 40, beam={2}) for k in range(4)]
+    got = onsets(low + high)
+    checks[f"a line crossing from one hand's staff to the other's ({got})"] = got == ["0", "1/8", "1/4", "3/8", "0", "1/2", "5/8", "3/4", "7/8"]
+    got = onsets(low[:4] + high)
+    checks[f"... but not with no voice filling the bar ({got})"] = got is None
+    # a half note's hole filled with ink: read as a quarter, the bar is a beat short
+    short = [ev(0, 0, Q, 40, shape=rebar.BLACK)] + [ev(0, 160 + 60 * k, E, 40, beam={1}) for k in range(4)]
+    got = onsets(short), onsets(short, rebar._fill_a_half)
+    checks[f"a half note filled with ink read as one ({got})"] = got == (None, ["0", "1/2", "5/8", "3/4", "7/8"])
+    two = [ev(0, 80 * k, Q, 40) for k in range(3)]
+    got = onsets(two, rebar._fill_a_half)
+    checks[f"... but not where any of three quarters might be the half ({got})"] = got is None
+    # a voice's chord pushed aside by the other's half note, both on the second beat of 3/4
+    push = [ev(0, 0, Q, 40), ev(0, 100, H, 50, up=False), ev(0, 117, H, 20)]
+    got = onsets(push, length=Fraction(3, 4))
+    checks[f"a chord pushed aside by another voice's note starts with it ({got})"] = got == ["0", "1/4", "1/4"]
+
+    # ledger lines below a staff (line 0-40, 10 a space): the second hidden by the head on it
+    mask = np.zeros((90, 60))
+    mask[50:52, 10:50] = 1.0
+    found = SimpleNamespace(masks={"ledgerLine": mask}, cell=1.0)
+    at = lambda y: rebar._ledger_pos(found, (20, y - 5, 32, y + 5), 0.0, 10.0, 10.0, True)   # noqa: E731
+    got = [at(51), at(56), at(58.5)]
+    mask[59:61, 20:22] = 1.0   # (a trace of the second line at the head's side)
+    got.append(at(59))
+    checks[f"ledger lines counted; one hidden by its own head told by its trace ({got})"] = got == [6, 7, 7, 8]
 
 
 if __name__ == "__main__":

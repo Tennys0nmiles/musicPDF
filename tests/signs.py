@@ -366,6 +366,17 @@ got12 = None if keys12 is None else [f for _, f in keys12[0]]
 checks[f"a photo's line-head flats moved off their lines: the key in force; a sharp: not known ({got12})"] = \
     got12 == [-2, -2, None]
 
+# a rest the reader missed, printed after the note that the reader's times (off for want of
+# it) put at its place: goes by where it stands on the page
+bar13 = ET.fromstring("""<score-partwise><part id="P1"><measure number="1" width="200">
+<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"""
+    + "".join(f'<note default-x="{x}"><pitch><step>{p}</step><octave>4</octave></pitch><duration>{d}</duration><voice>1</voice></note>'
+              for x, p, d in ((10, "A", 1), (40, "G", 3), (110, "G", 1), (160, "C", 1), (180, "B", 1)))
+    + "</measure></part></score-partwise>")
+signs._fix_rests(bar13, [(0, 1, 0, Fraction(1, 2), Fraction(1, 8), False, 0.7)])
+got13 = [n.findtext("pitch/step") or "r" for n in bar13.iter("note")]
+checks[f"a missed rest put in where it stands ({' '.join(got13)})"] = got13 == ["A", "G", "G", "r", "C", "B"]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)
