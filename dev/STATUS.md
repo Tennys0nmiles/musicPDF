@@ -169,6 +169,28 @@ Scripts in `dev/eval/` (outputs go under `$WORK`, default `/internal/sheets-test
 - Big effective changes over many narrow rules; check every wrong bar on a shown page,
   not only error tallies.
 
+## How to work (lessons so far)
+
+- Find the cause on the page first: put each original line above its reading and look.
+  Tallies hide causes, and a 200 dpi render can invent errors (look at 400 dpi).
+- Fix where the error is born (the image, the reader's input) when you can. When you
+  cannot, one general repair at the end beats a rule for each case.
+- Before shipping, count how many kept test pages the change touches. A handful means
+  look at each one; many means it is not the narrow fix you think it is.
+- Score with the report's own scorer (`xbars.py`), never `audit.check`: it is far stricter
+  (903 wrong bars against 296 on the same photos) and misleads any rate built on it.
+- Rescore kept readings (no Audiveris) on all ten sets, before against after, each from
+  a snapshot. Ship only if no set loses.
+- Put every behavior change behind an env switch (`MUSICPDF_X=0` turns it off), so
+  before and after is one variable.
+- Flags: judge precision and recall together. The owner reads a false flag as noise.
+  A flag reason must be right well over a third of the time to stay red.
+- The owner's own uploads are the best test cases. Their saved copy may come from an
+  older reader, so re-read it with current code before judging, and never compare bar
+  by bar when the bar counts differ. Their songs are copyrighted: never in the repo.
+- Famous pieces have answer keys you can find (Mutopia, OpenScore, IMSLP); a key turns
+  "looks wrong" into a number.
+
 ## 2026-12-15 night: the detector corrects Audiveris's notes (unsure-bars mode stays default)
 
 | | Audiveris alone | morning | after |
