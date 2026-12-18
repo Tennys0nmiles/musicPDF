@@ -434,7 +434,8 @@ Shipped path with all of these (`compare.py s12-all s14-all`): +7 bars (OpenScor
 +2), no set lower. Tried and kept off: a longer gap (3 spaces) for a stem through a head
 between the staves: Fauré 31 -> 41 of 48, but 15 bars lost over 12 other pieces (a treble
 stem down and a bass stem up joined), even with the gap required to lie between staves
-(`rebar.THROUGH_GAP`, 2.2).
+(`rebar.THROUGH_GAP`, 2.2). Also tried: tuplets other than 3 (2, 4, 5, 6, 7, the number
+read as n notes in the time of 3 or 4) in our own reader: +4, -2; not kept.
 
 ### Done (2026-12-18): steps 1 and 2
 
