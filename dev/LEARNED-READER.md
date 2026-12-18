@@ -532,9 +532,24 @@ the PDF route left out or doubled, and the measuring itself.
 - A repeat's dots are the font's dot: read as a repeat's beside a barline (`REPEAT_DOTS`).
 - Older LilyPond's time-signature digits (feta-alphabet, `pdftext.ALPHABET_DIGITS`).
 
-Now 2430 against the detector's 2438: MuseScore 697 (692), set 3 940 (932), OpenScore 421
-(428), Mutopia 372 (386). What ships unchanged by all of it. Left behind the detector:
-arioso (0 against 5; ships 13), Chopin 28-22, pilm, Debussy (4 each).
+Then (e079d20 and after):
+- **Repeats and endings** (`dev/own/repeats.py`): our reader wrote none, and 20 of the 86
+  pieces have them. Marks right / extra / missed against the keys' MusicXML: PDF's signs
+  46/0/0, detector's 44/2/2, Audiveris 45/3/1. Only the MIDI-judged set can show it in bars
+  (the others' keys are not unfolded): arioso 5 -> 14 from the detector, menuet +2.
+- A hairpin's thin slanted line was a level beam (`pdfshapes.HAIRPINS`); LilyPond's
+  Emmentaler digits (voltas, fingerings) kept as a time signature's only by height; a tempo
+  mark's note dropped (`pdftext.DIGIT_HEIGHT`, `TEMPO_NOTE`).
+- Every correction open to the re-reader on PDF pages in our reader (`OWN_EXACT_FIXES=1`
+  limits them to a printer's conventions, as the shipped path does): +19, Tchaikovsky +11,
+  Debussy +4. Found by a swap that, copying the page's signs, dropped `found.exact`. The
+  corrections stand in for what this reader does not read yet (cross-staff chords).
+
+**Now 2461 from the PDF's signs against the detector's 2449**: MuseScore 698 (692), set 3
+941 (932), OpenScore 429 (428), Mutopia 393 (397). Step 1 done: the PDF's signs read at
+least as well as the detector's, and ships unchanged. Still behind on Mutopia: Chopin 28-22
+(25 against 31), arioso (10 against 14), pilm, minuit, ries; neither the detector's signs
+nor its masks alone bring them level (a mix of small differences).
 
 ### Done (2026-12-18): steps 1 and 2
 

@@ -140,6 +140,12 @@ def read_page(d: Path):
         import pdfread, pdftext
         if os.environ.get("MUSICPDF_PDF_ONE_OF_TWINS", "1") != "0":
             pdfread.ONE_OF_TWINS = True   # (a head LilyPond sets twice read once: +54 bars here)
+        if os.environ.get("OWN_EXACT_FIXES", "0") != "1":
+            # (every correction open to the re-reader on these pages too, not only a printer's
+            # conventions as in the shipped path: the corrections stand in for what this reader
+            # does not yet read, cross-staff chords and the like. +19 bars on the born-digital
+            # sets, Tchaikovsky +11, Debussy +4; the shipped path is mixed, -2 +2, and keeps it)
+            pdfread.EXACT = False
         book.text = None
         for a in (d.parent.parent / 'args.txt').read_text().split():
             if Path(a.split('=')[0]).stem == d.name:
