@@ -98,7 +98,7 @@ REACH = float(os.environ.get("MUSICPDF_STEM_REACH", "1.0"))
 BEAM_PAST = float(os.environ.get("MUSICPDF_BEAM_PAST", "1.0"))
 
 
-def _joined(pieces: list, il: float, found=None) -> list:
+def _joined(pieces: list, il: float, found=None, through_heads: bool = False) -> list:
     """Pieces of one stroke in a column joined: a stem the mask breaks where a chord's heads or
     a faint print interrupt it (old prints: 135 of 228 refused bars had a stem in pieces).
     On a born-digital page, whose strokes are exact, a gap of more than half a space only where
@@ -116,10 +116,18 @@ def _joined(pieces: list, il: float, found=None) -> list:
         return y1 - y0 <= 0.5 * il or heads is None \
             or any(abs(hx - x) <= 1.2 * il and y0 + 0.25 * il < hy < y1 - 0.25 * il for hx, hy in heads)
 
+    boxes = [g for g in getattr(found, "signs", ()) if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= 0.5] \
+        if through_heads else []
+
+    def head_in(x, y0, y1):
+        # (a chord's head in the gap, as tall as it: a stem through another staff's chord)
+        return any(min(abs(g[0] - x), abs(g[2] - x)) <= 0.3 * il and g[1] < y1 and g[3] > y0 for g in boxes)
+
     for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
         for i, (ox, otop, obottom) in enumerate(out):
-            if abs(ox - x) <= 0.3 * il and top - obottom <= 1.2 * il and bottom > obottom \
-                    and bridged((ox + x) / 2, obottom, top):
+            if abs(ox - x) <= 0.3 * il and bottom > obottom and (
+                    top - obottom <= 1.2 * il and bridged((ox + x) / 2, obottom, top)
+                    or top - obottom <= 2.2 * il and head_in((ox + x) / 2, obottom, top)):
                 w0, w1 = obottom - otop, bottom - top
                 out[i] = ((ox * w0 + x * w1) / max(w0 + w1, 1e-9), otop, bottom)
                 break
@@ -133,6 +141,7 @@ FAINT_STEMS = os.environ.get("MUSICPDF_FAINT_STEMS", "1") != "0"
 HOLLOW = os.environ.get("MUSICPDF_HOLLOW", "1") != "0"
 FAINT = float(os.environ.get("MUSICPDF_FAINT_HEADS", "0.35"))   # (the surest a head may fail to be and still be tried; 1: off)
 TWO_WAY = os.environ.get("MUSICPDF_TWO_WAY", "1") != "0"
+CROSS_STEMS = os.environ.get("MUSICPDF_CROSS_STEMS", "1") != "0"
 OWN_SIDE = os.environ.get("MUSICPDF_OWN_SIDE", "1") != "0"
 PUSHED = os.environ.get("MUSICPDF_PUSHED", "1") != "0"
 BEAM_APART = os.environ.get("MUSICPDF_BEAM_APART", "1") != "0"
@@ -286,8 +295,17 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                      if g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first)
     if changes and (not CLEF_CHANGES or any(c[1] is None for _, c in changes)):
         return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
-    stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
-    stems = _joined(stems, il, found) if JOIN_STEMS else stems
+    if CROSS_STEMS:
+        # (the system's height: a stem from this staff's heads may run through the other
+        # staff's chord to a beam past it, the two staves' notes one chord; joined first, then
+        # those that reach this staff kept)
+        y0, y1 = min(t for t, _ in system.staves) - reach, max(b for _, b in system.staves) + reach
+        stems = _components(found.masks["stem"], found.cell, (st.left, y0, st.right, y1))
+        stems = _joined(stems, il, found, through_heads=True) if JOIN_STEMS else stems
+        stems = [s for s in stems if s[2] >= top - reach and s[1] <= bottom + reach]
+    else:
+        stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
+        stems = _joined(stems, il, found) if JOIN_STEMS else stems
     short = [s for s in stems if 0.7 * il < s[2] - s[1] <= 1.5 * il]
     stems = [s for s in stems if s[2] - s[1] > 1.5 * il]
     # each head on the stem nearest it that runs past it, at its left or right edge
@@ -361,6 +379,13 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         hs.sort(key=lambda h: h[1])
         mixed = len({h[4] for h in hs}) > 1   # (decided below by what the stem carries)
         up = abs(s_bot - (hs[-1][1] + hs[-1][3]) / 2) < abs(s_top - (hs[0][1] + hs[0][3]) / 2)
+        if CROSS_STEMS and (hs[0][1] + hs[0][3]) / 2 - s_top > 1.5 * il and s_bot - (hs[-1][1] + hs[-1][3]) / 2 > 1.5 * il:
+            # (a stem on through the heads both ways: the other staff's chord on it at one end,
+            # the beam at the other)
+            b_up = _beams_at(found, x, s_top - BEAM_PAST * il, s_top + 3.5 * il, il)[0]
+            b_down = _beams_at(found, x, s_bot + BEAM_PAST * il, s_bot - 3.5 * il, il)[0]
+            if b_up != b_down:
+                up = b_up > b_down
         free = s_top if up else s_bot          # the stem's end away from its heads
         inward = free + (3.5 * il if up else -3.5 * il)
         flag_glyphs = [g for g in glyphs if g[4] in FLAGS and g[0] - 0.6 * il <= x <= g[2] + 0.6 * il
@@ -662,6 +687,9 @@ def _fill_a_half(events: list[Event], length: Fraction, il: float):
 
 
 UNMARKED_THREES = os.environ.get("MUSICPDF_UNMARKED_THREES", "1") != "0"
+THREES_THEN_PLAIN = os.environ.get("MUSICPDF_THREES_THEN_PLAIN", "1") != "0"
+CROSS_THREES = os.environ.get("MUSICPDF_CROSS_THREES", "1") != "0"
+THREES_MARKED = os.environ.get("MUSICPDF_THREES_MARKED", "1") != "0"
 SHARED_HEAD = os.environ.get("MUSICPDF_SHARED_HEAD", "1") != "0"
 GUESSED = [False]   # (set by the last bar read when its triplets were guessed)
 
@@ -675,9 +703,9 @@ def _beamed_threes(events: list[Event], il: float, together: bool = False) -> li
     together as printed. With `together` (a born-digital page, its beams exact), each three's
     notes must also share a beam: a bar one note too long is no triplet. Returns the notes
     changed (none: nothing to try)."""
-    out, n = [], 0
-    for k in sorted({e.staff for e in events}):
-        row = sorted((e for e in events if e.staff == k), key=lambda e: e.x)
+    out, n = [], [0]
+
+    def cut(row, across=False):
         i = 0
         while i < len(row):
             base = row[i].base
@@ -687,12 +715,20 @@ def _beamed_threes(events: list[Event], il: float, together: bool = False) -> li
             run, j = [row[i]], i + 1
             while j < len(row):
                 f = row[j]
-                if f.base == base and f.tup == 1 and not f.dots:
+                if across and abs(f.x - run[-1].x) < 0.5 * il:
+                    pass   # (the other hand's note in the same column)
+                elif f.base == base and f.tup == 1 and not f.dots:
                     run.append(f)
                 elif abs(f.x - run[-1].x) >= 0.5 * il:
                     break   # (another voice's note on the same head is passed over)
                 j += 1
             i = j
+            if len(run) % 3 and THREES_THEN_PLAIN and len(run) > 3:
+                # (the threes and then a plain beat: an eighth and a rest after them, no beam
+                # joining it to the threes)
+                k = len(run) - len(run) % 3
+                if not frozenset().union(*(e.beams for e in run[k:])) & frozenset().union(*(e.beams for e in run[:k])):
+                    run = run[:k]
             if len(run) % 3:
                 continue
             threes = [run[a:a + 3] for a in range(0, len(run), 3)]
@@ -706,10 +742,23 @@ def _beamed_threes(events: list[Event], il: float, together: bool = False) -> li
             if together and any(e.beams & beams[a] for a, t in enumerate(threes) for e in row if all(e is not f for f in t)):
                 continue   # (and a beam of their own: three of six eighths under one beam are no triplet)
             for t in threes:
-                n += 1
+                n[0] += 1
                 for e in t:
-                    e.tup, e.group = Fraction(2, 3), 100 + n
-                out += t
+                    e.tup, e.group = Fraction(2, 3), 100 + n[0]
+                out.extend(t)
+
+    for k in sorted({e.staff for e in events}):
+        cut(sorted((e for e in events if e.staff == k), key=lambda e: e.x))
+    if CROSS_THREES:
+        # (threes running from one staff into the other, a beam joining the two: the eighths
+        # left over in both, as one run)
+        left = [e for e in events if e.tup == 1 and e.base in (Fraction(1, 8), Fraction(1, 16)) and not e.dots]
+        staves_of = {}
+        for e in left:
+            for b in e.beams:
+                staves_of.setdefault(b, set()).add(e.staff)
+        if any(len(v) > 1 for v in staves_of.values()):
+            cut(sorted((e for e in events if e.tup == 1), key=lambda e: e.x), across=True)
     return out
 
 
@@ -767,7 +816,10 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
         # (a beam or flag made up, the note longer: right in none of 11 bars on the old prints and
         # simulated scans it read, so not tried)
     if UNMARKED_THREES:
-        out.append((1.0, True, "threes", lambda: _beamed_threes(events, il, getattr(found, "exact", False)), "runs of triplets"))   # no 3 printed
+        # (cheaper on a page that marks triplets somewhere: the rest "simile", or a 3 the
+        # detector half saw)
+        marked = THREES_MARKED and any(g[4] == TRIPLET and g[5] >= 0.2 for g in getattr(found, "signs", ()))
+        out.append((0.8 if marked else 1.0, True, "threes", lambda: _beamed_threes(events, il, getattr(found, "exact", False)), "runs of triplets"))   # no 3 printed
         out.append((1.0, True, "bar3", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
                                                 if e.tup == 1 and not (e.rest is not None and e.staff in alone)],
                     "bar of triplets"))

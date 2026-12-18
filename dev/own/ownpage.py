@@ -21,6 +21,7 @@ exec(src)
 DIV = 24
 UNSURE = set()   # (bars, 0-based, a part of which was not read, written as it stands or guessed)
 TIES = os.environ.get('OWN_TIES', '1') != '0'
+OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 sys.path.insert(0, str(HERE))
 import ties
 WHYS = []
@@ -351,6 +352,16 @@ def read_page(d: Path):
                                 ET.SubElement(g, 'accidental').text = printed
                             ET.SubElement(g, 'staff').text = str(sn)
                             m.insert(list(m).index(to), g)
+    if OCTAVES:
+        # (an octave line, 8va or 15ma, found on the page as the shipped path finds it: the
+        # notes under it, on the staff below it, sound an octave or two above where they stand)
+        import octaves
+        book.text = None
+        for o in octaves.find(book):
+            sy = book.systems[o.system]
+            for key, h, n, _ in line_notes.get(id(sy), []):
+                if key == sy.staff_parts[o.staff] and o.x0 <= (h[0] + h[2]) / 2 <= o.x1 and n.find('pitch/octave') is not None:
+                    n.find('pitch/octave').text = str(int(n.findtext('pitch/octave')) + (2 if o.size == 15 else 1))
     if TIES:
         ties.tie([{'found': book._found[sy.sheet - 1], 'il': sy.interline, 'right': sy.stacks[-1].right if sy.stacks else 0,
                    'notes': line_notes.get(id(sy), [])} for sy in book.systems])

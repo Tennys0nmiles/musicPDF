@@ -402,6 +402,28 @@ Two of the shifted kinds, fixed (+64 bars, 2 lost: 6049 ours alone):
   the 64). Tried first: a line keeps the last key unless naturals are seen (+38 on the
   iPhone sets, but -40 on prints where the key does change to C with the naturals missed).
 
+Then the timing ones and the octave lines (6049 -> 6149 ours alone, 4 bars lost):
+- A stem from one staff's heads through the other staff's chord to the beam past it (Fauré:
+  the right hand's chord written across both staves, one stem): stems are taken over the
+  system's height, pieces joined across a gap a head fills (up to 2.2 spaces), and a stem
+  running on past its heads both ways has its free end where the beam is
+  (`rebar.CROSS_STEMS`). Fauré 11 -> 31 of 48 (both copies).
+- Triplets with their 3 not seen (a 3 at 0.47 where 0.5 is sure, the next not found):
+  unmarked threes may now be followed by a plain beat (an eighth and a rest:
+  `THREES_THEN_PLAIN`); threes running from one staff into the other, a beam joining the
+  two, are cut as one run (`CROSS_THREES`); and on a page that marks triplets somewhere,
+  "runs of triplets" costs 0.8, not 1.0, so it beats "a black head read hollow" (1.2) by
+  more than the 0.25 that leaves a bar undecided (`THREES_MARKED`). Strauss 21 -> 35 of 56.
+- Octave lines: the shipped path's `octaves.find` (dashed lines over a staff led by 8va,
+  (8), 15ma) run on our own frame, the notes under each moved up (`ownpage.OCTAVES`).
+  Feeling Good 78 -> 112 of 120, old prints +8; Debussy's Cloches -1 (both copies).
+
+What is left where Audiveris is right and ours is not (`whyworse.py own17 s11-all`, 361 bars,
+from 465): rhythm 32% (Fauré, Strauss, Mahler, the WTK prelude, Gymnopédie: voices), several
+things 21%, shifted 15% (the octave lines, now fixed), extra notes 9% (iPhone photos),
+a pitch a step off 9%, bars cut otherwise 8% (old prints). Tchaikovsky op. 37 (49 of 103) is
+dense polyphony, three voices in a staff, not cross-staff sextuplets as first thought.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
