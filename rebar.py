@@ -66,6 +66,7 @@ class Event:
     clef: tuple | None = None        # a clef changed earlier in the bar: (sign, line, octave)
     flag_right: float | None = None  # a stem up's flag: where it ends on the right (its dot clears it)
     hollow_beams: int = 0            # beams seen at a hollow head's stem, set aside (a hollow head has none)
+    shared_dots: tuple = ()          # dots by heads it shares with a longer note, given to that note: (dots, that note)
 
     @property
     def length(self) -> Fraction:
@@ -97,13 +98,27 @@ REACH = float(os.environ.get("MUSICPDF_STEM_REACH", "1.0"))
 BEAM_PAST = float(os.environ.get("MUSICPDF_BEAM_PAST", "1.0"))
 
 
-def _joined(pieces: list, il: float) -> list:
+def _joined(pieces: list, il: float, found=None) -> list:
     """Pieces of one stroke in a column joined: a stem the mask breaks where a chord's heads or
-    a faint print interrupt it (old prints: 135 of 228 refused bars had a stem in pieces)."""
+    a faint print interrupt it (old prints: 135 of 228 refused bars had a stem in pieces).
+    On a born-digital page, whose strokes are exact, a gap of more than half a space only where
+    a head breaks it: an empty one is two notes' stems in line (one voice's beamed chord over
+    another's note). Not on a scan, whose pale stems lose pieces (it cost 2 bars on old
+    prints there). (Refusing a join where a beam ends at either facing end too cost 4 bars
+    on old prints and found nothing more.)"""
     out = []
+    heads = [((g[0] + g[2]) / 2, (g[1] + g[3]) / 2) for g in getattr(found, "signs", ())
+             if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= FAINT] \
+        if STEM_GAPS and getattr(found, "exact", False) else None
+
+    def bridged(x, y0, y1):
+        return y1 - y0 <= 0.5 * il or heads is None \
+            or any(abs(hx - x) <= 1.2 * il and y0 - 0.5 * il <= hy <= y1 + 0.5 * il for hx, hy in heads)
+
     for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
         for i, (ox, otop, obottom) in enumerate(out):
-            if abs(ox - x) <= 0.3 * il and top - obottom <= 1.2 * il and bottom > obottom:
+            if abs(ox - x) <= 0.3 * il and top - obottom <= 1.2 * il and bottom > obottom \
+                    and bridged((ox + x) / 2, obottom, top):
                 w0, w1 = obottom - otop, bottom - top
                 out[i] = ((ox * w0 + x * w1) / max(w0 + w1, 1e-9), otop, bottom)
                 break
@@ -126,6 +141,13 @@ EMPTY_STAFF = os.environ.get("MUSICPDF_EMPTY_STAFF", "1") != "0"
 BAR_REST = os.environ.get("MUSICPDF_BAR_REST", "1") != "0"
 TIED_OVER = os.environ.get("MUSICPDF_TIED_OVER", "1") != "0"
 DOT_PAST_FLAG = os.environ.get("MUSICPDF_DOT_PAST_FLAG", "1") != "0"
+FAR_DOTS = os.environ.get("MUSICPDF_FAR_DOTS", "1") != "0"
+STEM_GAPS = os.environ.get("MUSICPDF_STEM_GAPS", "1") != "0"
+BETWEEN_RESTS = os.environ.get("MUSICPDF_BETWEEN_RESTS", "1") != "0"
+SHORTER_DOT = os.environ.get("MUSICPDF_SHORTER_DOT", "1") != "0"
+DOT_PAST_CHORD = os.environ.get("MUSICPDF_DOT_PAST_CHORD", "1") != "0"
+KNOWN_NEAREST = os.environ.get("MUSICPDF_KNOWN_NEAREST", "1") != "0"   # (the reader's staff for a head checked against nearer systems too)
+EXACT_FIXES = ("runs of triplets", "bar of triplets", "dot on the shorter note", "dot past a chord")
 
 
 NEAREST_LINE = os.environ.get("MUSICPDF_NEAREST_LINE", "1") != "0"
@@ -215,12 +237,13 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         xc, yc = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
         if not st.left <= xc < st.right:
             return False
-        if staff_at is not None and signs.HEADS[0] <= g[4] <= signs.HEADS[1]:
-            known = staff_at(xc, yc)
-            if known is not None:
-                return known == k
-        if signs._staff_of(system, yc, r) != k:
+        known = staff_at(xc, yc) if staff_at is not None and signs.HEADS[0] <= g[4] <= signs.HEADS[1] else None
+        if known is not None and known != k:
             return False
+        if known is None and signs._staff_of(system, yc, r) != k:
+            return False
+        if known is not None and not KNOWN_NEAREST:
+            return True
         # (a sign nearer a staff of the line above or below is that line's: a low note of the
         # line above stands a few spaces over this one's top staff. Unless ledger lines lead
         # from it to this staff: lines sit close, and a note four ledger lines below one can
@@ -230,18 +253,26 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
             return True
         return signs.HEADS[0] <= g[4] <= signs.HEADS[1] and _ledgers_to(found, g, top_, bottom_, il)
 
+    def rest_mine(g):
+        # (a rest between two of the line's staves is the nearer one's, up to 4 spaces out: a
+        # second voice's rest stands well below its staff)
+        if mine(g, 2):
+            return True
+        yc = (g[1] + g[3]) / 2
+        return BETWEEN_RESTS and any(b < yc for _, b in system.staves) and any(t > yc for t, _ in system.staves) and mine(g, 4)
+
     heads = [g for g in glyphs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and mine(g)]
     if any(g[4] not in HEAD_LENGTH for g in heads) or any(g[4] in UNKNOWN and mine(g) for g in glyphs):
         return _no("unknown head or sign")
     if heads and min(g[2] - g[0] for g in heads) < 0.75 * float(np.median([g[2] - g[0] for g in heads])):
         return _no("small head")   # (a small head: a grace or cue note)
-    first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and mine(g, 2)], default=st.right)
+    first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and rest_mine(g)], default=st.right)
     changes = sorted(((g[0] + g[2]) / 2, signs.CLEFS[g[4]]) for g in glyphs
                      if g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first)
     if changes and (not CLEF_CHANGES or any(c[1] is None for _, c in changes)):
         return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
     stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
-    stems = _joined(stems, il) if JOIN_STEMS else stems
+    stems = _joined(stems, il, found) if JOIN_STEMS else stems
     short = [s for s in stems if 0.7 * il < s[2] - s[1] <= 1.5 * il]
     stems = [s for s in stems if s[2] - s[1] > 1.5 * il]
     # each head on the stem nearest it that runs past it, at its left or right edge
@@ -347,17 +378,26 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         else:
             events.append(Event(k, (h[0] + h[2]) / 2, [h], None, Fraction(1), 0, None))
     for g in glyphs:
-        if g[4] in RESTS and mine(g, 2):
+        if g[4] in RESTS and rest_mine(g):
             events.append(Event(k, (g[0] + g[2]) / 2, [], g, RESTS[g[4]]))
     # dots: in a row just right of a chord's heads (a dot on a rest: right of it)
-    dots = [g for g in glyphs if g[4] == signs.AUGMENTATION_DOT and mine(g, 2)]
+    # (and by a head of this staff's however far out: a dotted note on four ledger lines)
+    dots = [g for g in glyphs if g[4] == signs.AUGMENTATION_DOT and (mine(g, 2) or FAR_DOTS and any(
+        -0.2 * il <= g[0] - h[2] <= 1.2 * il and abs((g[1] + g[3]) / 2 - (h[1] + h[3]) / 2) <= 0.75 * il for h in heads))]
     for e in events:
         # (a head two voices share: its dot is the longer note's)
         longer = {id(g) for f in events if f is not e and f.base > e.base for g in f.heads}
         own = [g for g in e.heads if id(g) not in longer]
-        if e.heads and not own:
-            continue
         right = max(g[2] for g in (e.heads or [e.rest]))
+        if e.heads and not own:
+            # (unless the bar's sum says the shorter note's: a dotted eighth over a quarter)
+            ys = [(g[1] + g[3]) / 2 for g in e.heads]
+            if any(-0.2 * il <= d[0] - right <= 1.2 * il and any(abs(y - (d[1] + d[3]) / 2) <= 0.75 * il for y in ys) for d in dots):
+                f = max((f for f in events if f is not e and f.base > e.base and any(id(g) in longer for g in f.heads)
+                         and set(map(id, f.heads)) & set(map(id, e.heads))), key=lambda f: f.base, default=None)
+                if f is not None:
+                    e.shared_dots = (1, f)
+            continue
         ys = [(g[1] + g[3]) / 2 for g in (own or [e.rest])]
         row = sorted(d[0] for d in dots if -0.2 * il <= d[0] - right <= 2.2 * il
                      and any(abs(y - (d[1] + d[3]) / 2) <= 0.75 * il for y in ys))   # (a head on a line: its dot in a space)
@@ -539,13 +579,15 @@ SHARED_HEAD = os.environ.get("MUSICPDF_SHARED_HEAD", "1") != "0"
 GUESSED = [False]   # (set by the last bar read when its triplets were guessed)
 
 
-def _beamed_threes(events: list[Event], il: float) -> list[Event]:
+def _beamed_threes(events: list[Event], il: float, together: bool = False) -> list[Event]:
     """Triplets printed without their 3 (the first marked and the rest "simile", or none
     marked where the whole piece runs in them): each run of eighths (or sixteenths), rests
     among them, whose count is a multiple of three, cut into threes from its start, made
     triplets, where no beam joins two of the threes (a beam the mask breaks within a three
     is no matter) and each three has two notes. Only tried where the bar does not hold
-    together as printed. Returns the notes changed (none: nothing to try)."""
+    together as printed. With `together` (a born-digital page, its beams exact), each three's
+    notes must also share a beam: a bar one note too long is no triplet. Returns the notes
+    changed (none: nothing to try)."""
     out, n = [], 0
     for k in sorted({e.staff for e in events}):
         row = sorted((e for e in events if e.staff == k), key=lambda e: e.x)
@@ -571,6 +613,9 @@ def _beamed_threes(events: list[Event], il: float) -> list[Event]:
             if any(beams[a] & beams[a + 1] for a in range(len(beams) - 1)) or any(
                     sum(1 for e in t if e.heads) < 2 for t in threes):
                 continue
+            if together and not all(all(a.beams & b.beams for a, b in zip(h, h[1:]))
+                                    for h in ([e for e in t if e.heads] for t in threes)):
+                continue
             for t in threes:
                 n += 1
                 for e in t:
@@ -593,6 +638,8 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
     detector half saw makes its correction cheap and no guess."""
     out = []
     faint = [g for g in getattr(found, "signs", ()) if g[4] == signs.AUGMENTATION_DOT and g[5] < SURE]
+    sure = [g for g in getattr(found, "signs", ()) if g[4] == signs.AUGMENTATION_DOT and g[5] >= SURE]
+    exact = getattr(found, "exact", False)   # (a born-digital page: where its dots stand is exact)
     alone = {e.staff for e in events if e.rest is not None and e.rest[4] == WHOLE_REST
              and sum(f.staff == e.staff for f in events) == 1}
 
@@ -612,6 +659,15 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
                        for d in faint)
             if seen:   # (a dot the detector half saw; with none seen, right in 7 of 13 bars, the reader in 5)
                 out.append((0.6, False, id(e), set_(e, dots=1), "dot added"))
+            # (its dot set past the chord touching it on the right, in one column with that chord's)
+            past = [f for f in events if f is not e and f.heads and right - 0.3 * il <= min(h[0] for h in f.heads) < right + 1.5 * il]
+            if DOT_PAST_CHORD and exact and e.heads and past and any(1.2 * il < d[0] - right <= 3 * il and d[0] > max(h[2] for f in past for h in f.heads)
+                                        and any(abs(y - (d[1] + d[3]) / 2) <= il for y in ys) for d in sure):
+                out.append((0.4, False, id(e), set_(e, dots=1), "dot past a chord"))
+        if SHORTER_DOT and e.shared_dots and not e.dots and e.shared_dots[1].dots:
+            other = e.shared_dots[1]
+            out.append((0.3, False, id(e), lambda e=e, other=other: (setattr(e, "dots", 1), setattr(other, "dots", other.dots - 1)),
+                        "dot on the shorter note"))
         if e.dots == 2:
             out.append((0.5, False, id(e), set_(e, dots=1), "second dot dropped"))
         elif e.dots == 1:
@@ -629,10 +685,14 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
         # (a beam or flag made up, the note longer: right in none of 11 bars on the old prints and
         # simulated scans it read, so not tried)
     if UNMARKED_THREES:
-        out.append((1.0, True, "threes", lambda: _beamed_threes(events, il), "runs of triplets"))   # no 3 printed
+        out.append((1.0, True, "threes", lambda: _beamed_threes(events, il, getattr(found, "exact", False)), "runs of triplets"))   # no 3 printed
         out.append((1.0, True, "bar3", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
                                                 if e.tup == 1 and not (e.rest is not None and e.staff in alone)],
                     "bar of triplets"))
+    if getattr(found, "exact", False):
+        # (a born-digital page's signs are what was printed: no dot, beam or head misread;
+        # only what a printer leaves out, triplets unmarked, or which voice a dot is)
+        out = [f for f in out if f[4] in EXACT_FIXES]
     return out
 
 
@@ -753,7 +813,9 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
             row = sorted((a for a in accs if a[4] == kind and a[0] >= clef_end - 0.3 * il and st.left <= a[0] < st.right
                           and signs._staff_of(system, signs._pitch_y(a, il), 6) == k), key=lambda a: a[0])
             run = row[:1] if row and row[0][0] - clef_end < 3 * il else []
-            for a in row[1:abs(key)] if run else ():
+            if not run and row[1:abs(key)]:
+                return None   # (the key's accidentals not where the clef ends: they could be read as the notes')
+            for a in row[1:abs(key)]:
                 if a[0] - run[-1][2] < 1.5 * il:
                     run.append(a)
             drop |= {id(a) for a in run}
@@ -806,10 +868,10 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
 
 
 def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool = True,
-             only: int | None = None):
+             only: int | None = None, fixes: bool = True):
     """The part's bar under stack st read from the detector: [(staff number, voices)], or
     None where it cannot be read so that it holds together. `only`: that one of the
-    system's staves alone."""
+    system's staves alone. Without `fixes`, only as printed: no misreading supposed."""
     found = _found(book, system.sheet - 1)
     if found is None or not found.masks:
         return None
@@ -821,9 +883,11 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     GUESSED[0] = False
     # (what the page shows first, then a faint head it half shows, and only then a guess: a
     # guess that makes the bar add up would otherwise hide the faint head that does)
-    read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il, guesses=False)
+    read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il, guesses=False if fixes else None)
+    if not fixes:
+        return read
     faint = []
-    if read is None and FAINT < 1:
+    if read is None and FAINT < 1 and not getattr(found, "exact", False):
         # a head the detector was not sure of may be the one missing (a black head half under
         # another voice's whole note)
         faint = [g for g in found.signs if FAINT <= g[5] < SURE and g[4] in HEAD_LENGTH and st.left <= (g[0] + g[2]) / 2 < st.right
@@ -857,7 +921,7 @@ def _on_staff(found, system: System, g, il: float) -> bool:
 
 
 def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool, found, glyphs: list,
-                ks: list[int], il: float, guesses: bool = True):
+                ks: list[int], il: float, guesses: bool | None = True):
     staff_no = {k: system.staff_parts[k][1] for k in ks}
     seen, staff_at = _reader_heads(book, system, st)
     allev, empty = [], []
@@ -876,7 +940,7 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
     if len(empty) == len(ks):
         return _no("every staff empty")
     timed = _timed(allev, length, il)
-    if timed is None and SEARCH:
+    if timed is None and SEARCH and guesses is not None:
         timed = _explain(allev, length, il, found, guesses)
     if timed is None and not SEARCH and _drop_a_dot(allev):
         timed = _timed(allev, length, il)
@@ -1319,17 +1383,21 @@ def _kept_runs(m: ET.Element, div: int, staves: set | None) -> list[tuple]:
 
 
 def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
-          distrust: set[tuple[int, int]] = frozenset()) -> tuple[set, set]:
+          distrust: set[tuple[int, int]] = frozenset(), plain: set[tuple[int, int]] = frozenset()) -> tuple[set, set]:
     """Read again from the detector the bars in doubt ((part, measure), as the reader
     numbered them) where the reading holds together and differs from the reader's.
     Returns the bars put in place, and the bars it read the same as the reader (two
     readings agreeing: about nine in ten right). In bars in `distrust` (the reader made up
-    a sign there, from the ink of one it misread) the reader's note positions are not used."""
+    a sign there, from the ink of one it misread) the reader's note positions are not used.
+    Bars in `plain` (read only because every bar is: nothing in them was in doubt) are read
+    only as printed: there a misreading supposed was right in none of 5 bars, against 38
+    of 55 read as printed. Nor is one hand read alone there."""
     if not doubt or not book.pages:
         return set(), set()
     parts = score.findall("part")
     done, same = set(), set()
     book.partly = set()
+    book.exact_read = set()   # (bars read from a born-digital page's own signs, no guess in them)
     global EXPLAINED
     if LOG:
         import json
@@ -1350,7 +1418,8 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                 if LOG:
                     EXPLAINED.clear()
                 try:
-                    read = read_bar(book, system, st, pi, part, meter, (pi, st.measure) not in distrust)
+                    read = read_bar(book, system, st, pi, part, meter, (pi, st.measure) not in distrust,
+                                    fixes=(pi, st.measure) not in plain)
                 except Exception:
                     read = None
                 if LOG and read is not None:
@@ -1364,7 +1433,9 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                         _tied_over(read, ms, st.measure, div)
                 if read is not None and _ours(read) == _as_read(m, div):
                     same.add((pi, st.measure))
-                if read is None and HAND_ALONE and _hands_alone(
+                if read is not None and not GUESSED[0] and getattr(_found(book, system.sheet - 1), "exact", False):
+                    book.exact_read.add((pi, st.measure))
+                if read is None and HAND_ALONE and (pi, st.measure) not in plain and _hands_alone(
                         score, book, system, st, pi, part, meter, (pi, st.measure) not in distrust):
                     book.partly.add((pi, st.measure))   # (one hand read again: the other still the reader's, flagged)
                 if read is None or _ours(read) == _as_read(m, div):

@@ -5,7 +5,7 @@
 W=${WORK:-/internal/sheets-test/work}; R=$W/flags/$1; K=/internal/sheets-test/kept; D=$K/sets
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE/../.."; mkdir -p $R
 one() { # one SET
-  REPO=$W/snap/$T PYTHONPATH=$K/ort OMP_NUM_THREADS=2 FONTS=1 TEXT=1 MUSICPDF_REBAR=doubt systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
+  REPO=$W/snap/$T PYTHONPATH=$K/ort OMP_NUM_THREADS=2 FONTS=1 TEXT=1 MUSICPDF_REBAR=${MUSICPDF_REBAR:-all} systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
     nice .venv/bin/python $HERE/flags.py run $D/$1/keep $R/$1 $(cat $D/$1/args.txt) > $R/$1.log 2>&1
   echo "$1: $(grep -c ': flagged' $R/$1.log) read, $(grep -c ERROR $R/$1.log) failed"
 }

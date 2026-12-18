@@ -1,0 +1,231 @@
+"""ownpage.py SET PIECE...: a page read with no Audiveris in it. Our frame from the detector's
+masks (tools/maskframe.py), a score skeleton (parts from the page's line pattern; clef, key
+and time from the detector's signs at each line's start), every bar read by rebar.read_bar,
+judged against the answer as flags.py judges a run; beside it, the scoring run's own result."""
+import os, sys, json
+from fractions import Fraction
+from pathlib import Path
+import xml.etree.ElementTree as ET
+import numpy as np
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+REPO = str(HERE.parents[1])
+sys.path.insert(0, REPO)
+sys.path.insert(0, REPO + '/dev/eval')
+import omr, detector, rebar, signs, xbars, flags
+
+src = (HERE / 'maskframe.py').read_text().split("SETS = Path")[0]
+exec(src)
+
+DIV = 24
+WHYS = []
+TIME_DIGITS = {0xE080 + d: d for d in range(10)}
+
+
+def line_start(found, top, bottom, x0, il, kinds):
+    """Signs of the given codes on a staff from its start, before the first head (page px)."""
+    heads = [g for g in found.signs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= 0.5
+             and top - 3 * il <= (g[1] + g[3]) / 2 <= bottom + 3 * il and g[0] > x0]
+    first = min((g[0] for g in heads), default=x0 + 30 * il)
+    return [g for g in found.signs if g[4] in kinds and g[5] >= 0.5 and x0 - 2 * il <= g[0] < first
+            and top - 1.5 * il <= (g[1] + g[3]) / 2 <= bottom + 1.5 * il]
+
+
+def clef_of(found, top, bottom, x0, il):
+    cs = sorted(line_start(found, top, bottom, x0, il, signs.CLEFS), key=lambda g: g[0])
+    if not cs:
+        return None
+    g = cs[0]
+    sign, line, octave = signs.CLEFS[g[4]]
+    if line is None:   # (a C clef: its middle on the line it names)
+        line = 5 - round(((g[1] + g[3]) / 2 - top) / il)
+    return (sign, line, octave), g[2]
+
+
+def key_of(found, top, bottom, after, il):
+    accs = [g for g in line_start(found, top, bottom, after, il, (signs.SHARP, signs.FLAT)) if g[0] >= after - 0.3 * il]
+    accs.sort(key=lambda g: g[0])
+    run = []
+    for g in accs:
+        if run and (g[4] != run[-1][4] or g[0] - run[-1][2] > 1.5 * il):
+            break
+        if not run and g[0] - after > 3 * il:
+            break
+        run.append(g)
+    if not run:
+        return 0, after
+    return (len(run) if run[0][4] == signs.SHARP else -len(run)), run[-1][2]
+
+
+def time_of(found, top, bottom, after, il):
+    gs = line_start(found, top, bottom, after, il, set(TIME_DIGITS) | {0xE08A, 0xE08B})
+    gs = [g for g in gs if g[0] - after < 4 * il]
+    if any(g[4] == 0xE08A for g in gs):
+        return Fraction(4, 4), (4, 4)
+    if any(g[4] == 0xE08B for g in gs):
+        return Fraction(2, 2), (2, 2)
+    mid = (top + bottom) / 2
+    # (two numbers stacked, each in its half of the staff: not a fingering by a note)
+    up = sorted((g for g in gs if g[4] in TIME_DIGITS and top - 0.3 * il <= (g[1] + g[3]) / 2 < mid), key=lambda g: g[0])
+    down = sorted((g for g in gs if g[4] in TIME_DIGITS and mid <= (g[1] + g[3]) / 2 <= bottom + 0.3 * il), key=lambda g: g[0])
+    if not up or not down or abs((up[0][0] + up[-1][2]) / 2 - (down[0][0] + down[-1][2]) / 2) > il:
+        return None
+    b = int(''.join(str(TIME_DIGITS[g[4]]) for g in up))
+    t = int(''.join(str(TIME_DIGITS[g[4]]) for g in down))
+    if b == 0 or t not in (2, 4, 8, 16):
+        return None
+    return Fraction(b, t), (b, t)
+
+
+def read_page(d: Path):
+    pages = [np.array(Image.open(p)) for p in sorted(d.glob('page-*.png'))]
+    pages = [p if p.ndim == 2 else np.array(Image.fromarray(p).convert('L')) for p in pages]
+    book = omr.Book.__new__(omr.Book)
+    book.pages, book.heads, book.systems, book._found, book.partly = pages, [], [], {}, set()
+    bars = []   # (system, stack)
+    sizes = []
+    for i, g in enumerate(pages):
+        found = detector.page(g, None)
+        book._found[i] = found
+        FULL.clear()
+        frame(found)
+        c = found.cell
+        for sts, cols, left in FULL:
+            staves = []
+            for s_ in sts:
+                xm = (s_[2] + s_[3]) / 2
+                staves.append((y_at(s_[0], xm) / c, y_at(s_[1], xm) / c))
+            sizes.append(len(staves))
+            x0 = left / c
+            stacks = []
+            for x in cols:
+                stacks.append(omr.Stack(measure=0, left=int(x0), right=int(x / c), slots=[]))
+                x0 = x / c
+            book.systems.append(omr.System(sheet=i + 1, staves=staves, stacks=stacks))
+    # parts: lines of n staves, n the usual: a keyboard's two staves one part; else a part a staff
+    n = max(set(sizes), key=sizes.count)
+    nparts = 1 if n == 2 else n
+    for sy in book.systems:
+        if len(sy.staves) == n:
+            sy.staff_parts = [(0, k + 1) for k in range(n)] if nparts == 1 else [(k, 1) for k in range(n)]
+        else:
+            sy.staff_parts = [(min(k, nparts - 1), 1 if nparts > 1 else min(k + 1, 2)) for k in range(len(sy.staves))]
+    # the skeleton
+    root = ET.Element('score-partwise', version='3.1')
+    pl = ET.SubElement(root, 'part-list')
+    parts = []
+    for p in range(nparts):
+        sp = ET.SubElement(pl, 'score-part', id=f'P{p + 1}')
+        ET.SubElement(sp, 'part-name').text = f'P{p + 1}'
+        parts.append(ET.SubElement(root, 'part', id=f'P{p + 1}'))
+    meter, number = None, 0
+    clefs_now = {}
+    guess = None
+    attrs = []
+    for sy in book.systems:
+        found = book._found[sy.sheet - 1]
+        il = sy.interline
+        x0 = sy.stacks[0].left if sy.stacks else 0
+        first_attrs = {}
+        attrs.append(first_attrs)
+        for k, (top, bottom) in enumerate(sy.staves):
+            pi, sn = sy.staff_parts[k]
+            got = clef_of(found, top, bottom, x0, il)
+            after = got[1] if got else x0
+            key, after = key_of(found, top, bottom, after, il)
+            tm = time_of(found, top, bottom, after, il)
+            a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
+            if got:
+                a['clefs'][sn] = got[0]
+            if a['key'] is None or abs(key) > abs(a['key']):
+                a['key'] = key
+            if tm and a['time'] is None:
+                a['time'] = tm
+    if not any(a['time'] for fa in attrs for a in fa.values()):
+        # (no time signature printed: the bar length the most bars the detector reads fit)
+        for sy in book.systems:
+            for st in sy.stacks:
+                st.measure = 0
+        fits, _ = rebar.bar_fits(book, nparts)
+        if fits:
+            best = max(fits, key=fits.get)
+            k = 1
+            while (best * k).denominator not in (2, 4, 8, 16) or (best * k).denominator < 4:
+                k *= 2
+                if k > 16:
+                    break
+            guess = (best.numerator * (4 // best.denominator if best.denominator < 4 else 1), max(best.denominator, 4))
+            print('   no time signature; bar lengths that fit:', {str(f): n for f, n in sorted(fits.items(), key=lambda x: -x[1])[:4]})
+    for sy, first_attrs in zip(book.systems, attrs):
+        for j, st in enumerate(sy.stacks):
+            st.measure = number
+            for pi, part in enumerate(parts):
+                m = ET.SubElement(part, 'measure', number=str(number + 1))
+                if j == 0:
+                    a = first_attrs.get(pi, {'clefs': {}, 'key': 0, 'time': None})
+                    at = ET.SubElement(m, 'attributes')
+                    ET.SubElement(at, 'divisions').text = str(DIV)
+                    ET.SubElement(ET.SubElement(at, 'key'), 'fifths').text = str(a['key'] or 0)
+                    if a['time']:
+                        meter = a['time'][1]
+                    if meter is None:
+                        meter = guess or (4, 4)
+                    t = ET.SubElement(at, 'time')
+                    ET.SubElement(t, 'beats').text = str(meter[0])
+                    ET.SubElement(t, 'beat-type').text = str(meter[1])
+                    nst = sum(1 for p_, _ in sy.staff_parts if p_ == pi)
+                    if nst > 1:
+                        ET.SubElement(at, 'staves').text = str(nst)
+                    for sn in range(1, nst + 1):
+                        cl = a['clefs'].get(sn) or clefs_now.get((pi, sn)) or (('G', 2, 0) if sn == 1 else ('F', 4, 0))
+                        clefs_now[(pi, sn)] = cl
+                        ce = ET.SubElement(at, 'clef', number=str(sn))
+                        ET.SubElement(ce, 'sign').text = cl[0]
+                        ET.SubElement(ce, 'line').text = str(cl[1])
+                        if cl[2]:
+                            ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
+            number += 1
+    read = 0
+    for sy in book.systems:
+        for st in sy.stacks:
+            for pi, part in enumerate(parts):
+                if not any(p_ == pi for p_, _ in sy.staff_parts):
+                    continue
+                m = part.findall('measure')[st.measure]
+                length = rebar._meter(part, st.measure)
+                rebar.WHY = []
+                try:
+                    r = rebar.read_bar(book, sy, st, pi, part, length, False)
+                except Exception as e:
+                    r = None
+                    rebar.WHY.append(f'{type(e).__name__}: {e}'[:60])
+                if r is None:
+                    WHYS.append(rebar.WHY[0] if rebar.WHY else '?')
+                    continue
+                _, _, div = rebar._clefs_keys(part, st.measure)
+                rebar._write(m, r, div, st, length)
+                read += 1
+    return ET.tostring(root), number, read
+
+
+if __name__ == '__main__':
+    SETS = Path('/internal/sheets-test/kept/sets')
+    s = sys.argv[1]
+    args = dict(a.split('=') for a in (SETS / s / 'args.txt').read_text().split())
+    before = {r['stem']: r for r in flags.judge([Path(f'/internal/sheets-test/work/flags/{os.environ.get("BEFORE", "s4z-doubt")}/{s}')], {})}
+    for piece in sys.argv[2:]:
+        d = SETS / s / 'keep' / piece
+        truth = next(v for k, v in args.items() if Path(k).stem == piece)
+        xml, n, nread = read_page(d)
+        out = Path(os.environ.get('OUT', '/tmp/ownpage')); out.mkdir(exist_ok=True)
+        (out / f'{piece}.musicxml').write_bytes(xml)
+        t = xbars.pooled(Path(truth).read_bytes())
+        r = xbars.pooled(xml)
+        right = flags.matched(t, r)
+        b = before.get(piece)
+        print(f'{piece}: ours {len(right)} of {len(t)} right ({n} bars found, {nread} part-bars read); '
+              f'Audiveris + repairs {b["bars"] - len(b["bad"]) - b["lost"] if b else "?"}', flush=True)
+        import collections
+        print('   gave up:', dict(collections.Counter(WHYS).most_common(6)))
+        WHYS.clear()

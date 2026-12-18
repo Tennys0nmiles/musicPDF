@@ -27,7 +27,9 @@ detector is in `LEARNED-READER.md`.
    beams, flags, dots, rests, triplet 3s): columns timed across the part's staves, voices
    chained per staff, pitches from each staff's own spacing. Where it reads a bar in doubt
    and differs from Audiveris, its reading replaces Audiveris's. `MUSICPDF_REBAR`:
-   `doubt` (default since c972316), `all` (every bar it can read), `0` (off).
+   `all` (default since 2026-12-18, the owner's call: every bar it can read; bars not in
+   doubt only as printed, no misreading supposed), `doubt` (only bars in doubt; the default
+   from c972316 to then), `0` (off).
    It still takes the layout from Audiveris (staves, parts, clefs, key, time, lyrics) and
    gives up (`_no(reason)`, every give-up now names one) on: grace notes, a head whose stem
    it cannot see, bars that do not add up, heads of two shapes on a stem, some odd layouts.
@@ -534,6 +536,37 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
      iPhone photos 1252 -> 1254 and 1251 -> 1254. OpenScore and both of the owner's songs
      unchanged; born-digital sets unchanged (the re-reader does not run there yet). Cost: about
      0.15 s a page more in every-bar mode, nothing measurable in the default.
+19. **Every bar re-read by default; ready for born-digital pages** (2026-12-18, later).
+   - **`MUSICPDF_REBAR=all` is the default now** (the owner's call). Bars Audiveris had no
+     doubt about are read only as printed (`rebar.solve(plain=...)`): no misreading
+     supposed, no faint heads, no hand read alone. There, a supposed misreading had been
+     right in none of 5 bars, and plain readings won 38 and lost 17. Cost: 0.05-0.09 s of
+     CPU a page (pol013, an iPhone page, a real scan), out of 21-27 s of repairs.
+     `dev/eval/flags.sh` measures the default now.
+   - For the born-digital session's PDF reader (`pdfread.found`, which sets `found.exact`):
+     on an exact page, only what a printer leaves out is supposed (unmarked triplets, and
+     only where each three share a beam; which voice a dot belongs to), and no faint
+     heads. Bars read from such a page settle the reasons built on Audiveris's heads
+     (`book.exact_read`). Two stem pieces in line with an empty gap of over half a space
+     between them stay apart there (one voice's chord over another's note). Not on scans:
+     pale stems lose pieces of mask, and it cost 2 bars.
+   - A head two voices share gives its dot to the longer note, unless the bar adds up only
+     with it on the shorter one (`SHORTER_DOT`). On an exact page, a dot column set past a
+     neighbouring chord can be the note's own (`DOT_PAST_CHORD`).
+   - Audiveris's staff for a head is checked against nearer systems too (`KNOWN_NEAREST`:
+     +18 bars read on 3 iPhone pages, which Audiveris had right already). A dot beside a
+     head far out on ledger lines is the head's (`FAR_DOTS`). A rest between two staves of
+     a line goes to the nearer, up to 4 spaces out (`BETWEEN_RESTS`).
+   - A key signature whose accidentals do not start at the clef's end leaves the bar unread
+     (it used to crash there; read anyway, the key's accidentals became the notes').
+   - **Bars right**, against item 18 in its default mode (`compare.py s4z-doubt s9-all`):
+     old prints 245 -> 253, iPhone photos 1254 -> 1270 and 1254 -> 1269, simulated OpenScore
+     394 -> 396, simulated Mutopia 400 -> 401, real photos 104 -> 105; real scans and both of
+     the owner's songs unchanged. No set lower, in either mode.
+   - Our own reader, step 4 (`dev/LEARNED-READER.md`, Stage 3): a frame from the detector's
+     masks alone (`dev/own/maskframe.py`) matches Audiveris's on all 14 real scan and photo
+     pages, and on old prints is right where Audiveris's frame breaks. A page read with no
+     Audiveris at all (`dev/own/ownpage.py`) gets pol015 16 of 28 bars right, against 6.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

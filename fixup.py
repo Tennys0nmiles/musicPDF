@@ -102,7 +102,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     if os.environ.get("MUSICPDF_KEY_VOTE", "1") != "0":
         _vote_keys(score)
     import rebar     # ... or read again from what the trained detector sees
-    mode = os.environ.get("MUSICPDF_REBAR", "doubt")   # (0: off; all: every bar it can read)
+    mode = os.environ.get("MUSICPDF_REBAR", "all")   # (0: off; doubt: only bars in doubt; all: every bar it can read)
     marks = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
     unread = signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
     unread |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
@@ -111,10 +111,12 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     reread, agreed = set(), set()
     if mode != "0":
         doubt = guessed_rhythm | retimed | doubtful | _unfilled(score) | made_up
-        if mode == "all":   # (every bar it can read)
-            doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
+        plain = set()
+        if mode == "all":   # (every bar it can read; those not in doubt only as printed)
+            every = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
+            doubt, plain = every, every - doubt
         try:
-            reread, agreed = rebar.solve(score, book, doubt, made_up)
+            reread, agreed = rebar.solve(score, book, doubt, made_up, plain)
             guessed |= getattr(book, "partly", set())   # (one hand read again, the other not: flagged)
         except Exception as e:   # (a fault in re-reading costs the re-reading, not the score)
             if os.environ.get("MUSICPDF_STRICT") == "1":
@@ -143,6 +145,9 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         bars = max((len(p.findall("measure")) for p in score.findall("part")), default=0)
         if len({i for _, i in (stale | unsure) - reread}) < bars / 3:
             stale -= reread
+        # (read from a born-digital page's own signs, every head printed is in it: the reader's
+        # heads left out or untimed say nothing of it. 11 bars flagged so, none wrong)
+        stale -= getattr(book, "exact_read", set())
     unsure |= stale
     # A bar read again differently, or with a sign the print lacks (the reader took the ink
     # of what it misread for a dot), is checked by eye. (Two readings agreeing do not clear

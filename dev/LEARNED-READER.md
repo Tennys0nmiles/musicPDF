@@ -149,7 +149,9 @@ every bar we can read (`REBAR=all`):
 3. **Ours first.** Re-read every bar (`REBAR=all`), keeping Audiveris's reading only where
    ours gives up. This changes the default from "doubt", so it goes to the owner with
    the numbers. At this point Audiveris supplies the frame, lyrics, ties, slurs and
-   text, plus notes where we give up.
+   text, plus notes where we give up. **Done 2026-12-18, the owner approved:** bars not
+   in doubt are read only as printed (no misreading supposed there); +42 bars over
+   "doubt" on commit 1's code, no set lower, 0.05-0.09 s a page (STATUS item 19).
 4. **Our own frame.** Barlines from the detector's barline mask within Audiveris's staves,
    checked against its stacks: fixes bars merged where a tie meets a barline on photos
    (+18 on 12 pages measured with the tie cut), and the old prints' bar-count misses.
@@ -161,6 +163,70 @@ every bar we can read (`REBAR=all`):
    same reader serves them.
 6. **Audiveris out**, when our coverage and the frame match it on every set: one engine,
    no Java in the installers, a faster run.
+
+### Step 4, first measurements (2026-12-18)
+
+A frame from the masks alone (`dev/own/maskframe.py SET`): staves are five staffLine-mask
+runs a space apart; barlines are barline-mask strokes, plus stem-mask strokes that start
+on a staff's top line and end on a bottom line with no head at either end (the detector
+drew one Gallagher barline as a stem); a column with no note or rest since the last one
+ends no bar (a repeat sign after the clef); systems are the staves a stroke joins.
+Staves, systems and bars per system against Audiveris's:
+
+- **Real scans and real photos: 14 of 14 pages the same as Audiveris** (121 bars each).
+- **Old prints: 8 of 19 pages the same.** Ours has the right bar count on pol004 and
+  pol018, where Audiveris merges bars (pol018: 25 against its 20). It fails where a
+  piano's two staves are joined by nothing but the brace: old prints stop each barline
+  at its staff, and the detector finds no brace on them (pol007: none at all). Faint
+  barlines are missed too (pol006: 42 of 48). Broken staff lines give staves that
+  seem to start mid-page.
+- The detector's output on a borderline stroke changes with the staff space it is
+  given (19.9 against 20.2 px lost one barline): pass the page's median space.
+
+On old prints the frame is the largest blocker left. The re-reader gives up on whole
+parts on 7 pages (about 200 part-bars) because Audiveris cut a two-staff system into
+one-staff systems or made a phantom part: pol002, 004, 005, 007, 010, 015 and 018 score
+1 to 9 bars. Next are grace notes ("small head", pol017 and pol019, about 33 bars; left for
+review by hand, the owner's call) and bars that do not add up (about 110). What the
+frame needs next: systems from the left edge (the line's opening stroke or brace),
+staves the same in number on every line of a page, and barlines found where the masks
+miss them by looking at the image (a stroke exactly a staff high, thin, no head at
+either end).
+
+Second pass, the same day: a staff spans the union of its lines (old prints break them),
+and loose staves are joined into the page's usual system size where their spacing is that
+of the whole systems. **Old prints: right bar count on 13 of 19 pages** (Audiveris 14), and
+right on every page where Audiveris's frame is broken: pol007 (4 systems of 2 staves, 3
+bars each; Audiveris cut two systems in one-staff halves), pol015 (28 bars, Audiveris 24),
+pol018 (25, Audiveris 20), pol004 (35, Audiveris 34). Ours still misses faint barlines
+(pol006 45 of 48, pol016 39 of 41) and joined two systems on pol010.
+
+**Next: a page read wholly by us where Audiveris's frame is broken.** Audiveris's broken
+pages show it: one-staff systems on a page of two-staff systems (pol007, pol015, pol018).
+On those three pages it gets 8 of 65 bars right. Needed: from our frame, a score skeleton
+(parts from braces, clef, key and time from the detector's signs at each line's start,
+measures from the bar columns), then `rebar.read_bar` on it with no reader heads (it takes
+`system.staves`, `stacks` with left/right, `staff_parts`, and reads clef, key and meter
+from the skeleton's attributes). This is the first page with no Audiveris in it, and the
+same path later serves every page.
+
+**First prototype, the same night (`dev/own/ownpage.py SET PIECE...`):** our frame, a
+skeleton (a page of two-staff lines is one keyboard part; clef, key and a stacked time
+signature read from the signs before each line's first head; with none printed, the bar
+length most bars fit, `rebar.bar_fits`), every bar read by `rebar.read_bar` with no reader
+heads, judged as `flags.py` judges a run. Bars right, against Audiveris plus every repair:
+
+| page | ours, no Audiveris | Audiveris + repairs |
+|---|---|---|
+| pol015 | **16 of 28** | 6 |
+| pol018 | 5 of 25 | 1 |
+| pol007 | 2 of 12 | 1 |
+
+What keeps it low: "stem not seen" (13 bars on pol018, 5 on pol007), and head positions in
+tight chords. pol007's bars 1-3 are right but for one bass chord note a step off. The
+Audiveris path places such heads from Audiveris's own heads (`seen`), and this path has only
+the detector's boxes. Fixing those two, then running it on every page whose Audiveris frame
+is broken, is the next step.
 
 ### Done (2026-12-18): steps 1 and 2
 

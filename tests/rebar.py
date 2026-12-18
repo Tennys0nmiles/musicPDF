@@ -207,6 +207,17 @@ def threes(checks: dict):
            f"{'timed' if timed else 'not timed'})"] = len(changed) == 6 and timed is not None
     one_beam = [ev(10 + 20 * i, {1}) for i in range(6)]
     checks["... six eighths under one beam left alone"] = rebar._beamed_threes(one_beam, 20.0) == []
+    # (a born-digital page: its beams are exact, so a three not under one beam is no triplet,
+    # and the search tries only what a printer leaves out)
+    split = [ev(10 + 20 * i, {1 + i // 2}) for i in range(6)]
+    checks["... on an exact page, threes not under one beam left alone"] = (
+        rebar._beamed_threes(split, 20.0, together=True) == []
+        and len(rebar._beamed_threes([ev(10 + 20 * i, {1 + i // 3}) for i in range(6)], 20.0, together=True)) == 6)
+
+    class Exact:
+        exact, signs, masks = True, (), {}
+    names = {f[4] for f in rebar._corrections([ev(10, ()), ev(30, ()), ev(50, ())], 20.0, Exact())}
+    checks[f"... on an exact page only print conventions are tried ({sorted(names)})"] = names <= set(rebar.EXACT_FIXES)
 
 
 def timing(checks: dict):
