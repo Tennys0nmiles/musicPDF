@@ -46,6 +46,10 @@ TYPES = {Fraction(1): "whole", Fraction(1, 2): "half", Fraction(1, 4): "quarter"
 SPLIT = None   # (to measure: a list, given (measure, onset, detector's, reader's diatonic, key, ledger) where a step apart)
 TRIPLET = 0xE883
 UNKNOWN = {0xE0A5, 0xE0A0, 0xE4EE, 0xE220, *(set(range(0xE880, 0xE88A)) - {TRIPLET})}
+# (a score of our own: the other tuplet numbers, n notes in the time of so many: 2 in 3, 4 in
+# 3, 5, 6 and 7 in 4)
+TUPLET_NORMAL = {0xE882: 3, 0xE884: 3, 0xE885: 4, 0xE886: 4, 0xE887: 4}
+TUPLETS_ALL = os.environ.get("MUSICPDF_TUPLETS_ALL", "1") != "0"
 SURE = signs.SURE
 
 
@@ -125,10 +129,16 @@ def _joined(pieces: list, il: float, found=None, between: list = ()) -> list:
         return any(y1 > b and y0 < t for b, t in between) and \
             any(min(abs(g[0] - x), abs(g[2] - x)) <= 0.3 * il and g[1] < y1 and g[3] > y0 for g in boxes)
 
+    def tip_to_tip(x, y0, y1):
+        # (between two staves and no head in the gap: two notes' stems that point at each
+        # other, one down from the staff above, one up from the staff below)
+        return TIPS and any(y1 > b and y0 < t for b, t in between) and not \
+            any(min(abs(g[0] - x), abs(g[2] - x)) <= 0.3 * il and g[1] < y1 + 0.3 * il and g[3] > y0 - 0.3 * il for g in boxes)
+
     for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
         for i, (ox, otop, obottom) in enumerate(out):
             if abs(ox - x) <= 0.3 * il and bottom > obottom and (
-                    top - obottom <= 1.2 * il and bridged((ox + x) / 2, obottom, top)
+                    top - obottom <= 1.2 * il and bridged((ox + x) / 2, obottom, top) and not tip_to_tip((ox + x) / 2, obottom, top)
                     or top - obottom <= THROUGH_GAP * il and head_in((ox + x) / 2, obottom, top)):
                 w0, w1 = obottom - otop, bottom - top
                 out[i] = ((ox * w0 + x * w1) / max(w0 + w1, 1e-9), otop, bottom)
@@ -144,6 +154,9 @@ HOLLOW = os.environ.get("MUSICPDF_HOLLOW", "1") != "0"
 FAINT = float(os.environ.get("MUSICPDF_FAINT_HEADS", "0.35"))   # (the surest a head may fail to be and still be tried; 1: off)
 TWO_WAY = os.environ.get("MUSICPDF_TWO_WAY", "1") != "0"
 CROSS_STEMS = os.environ.get("MUSICPDF_CROSS_STEMS", "1") != "0"
+TIPS = os.environ.get("MUSICPDF_TIPS", "1") != "0"
+FAR_HEADS = os.environ.get("MUSICPDF_FAR_HEADS", "1") != "0"
+CROSS_TUPLETS = os.environ.get("MUSICPDF_CROSS_TUPLETS", "1") != "0"
 THROUGH_GAP = float(os.environ.get("MUSICPDF_THROUGH_GAP", "2.2"))   # (spaces of stem a head between two staves may hide)
 OWN_SIDE = os.environ.get("MUSICPDF_OWN_SIDE", "1") != "0"
 PUSHED = os.environ.get("MUSICPDF_PUSHED", "1") != "0"
@@ -281,7 +294,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         yc = (g[1] + g[3]) / 2
         return BETWEEN_RESTS and any(b < yc for _, b in system.staves) and any(t > yc for t, _ in system.staves) and mine(g, 4)
 
-    heads = [g for g in glyphs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and mine(g)]
+    heads = [g for g in glyphs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and (
+        mine(g) or OWN and FAR_HEADS and mine(g, 9) and _ledgers_to(found, g, top, bottom, il))]   # (a low octave on five ledger lines)
     if OWN:   # (a score of our own: a head of a shape we do not time, or a sign we do not know, passed over)
         heads = [g for g in heads if g[4] in HEAD_LENGTH]
     elif any(g[4] not in HEAD_LENGTH for g in heads) or any(g[4] in UNKNOWN and mine(g) for g in glyphs):
@@ -471,16 +485,22 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         e.clef = next((c for x, c in reversed(changes) if x < e.x), None)
     # triplets: the run of notes under (or over) a 3 that makes three of one plain length (the 3
     # as far from the staff as a head: over a beam of high notes, stems up, it stands well above)
-    for n, g in enumerate(g for g in glyphs if g[4] == TRIPLET and mine(g, 6)):
+    marks = [g for g in glyphs if (g[4] == TRIPLET or OWN and TUPLETS_ALL and g[4] in TUPLET_NORMAL) and mine(g, 6)]
+    for n, g in enumerate(marks):
         gx, gy = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+        if g[4] != TRIPLET and any(h[4] == TRIPLET and h[5] >= 0.2 and abs(h[0] + h[2] - g[0] - g[2]) < 1.2 * il
+                                   and abs(h[1] + h[3] - g[1] - g[3]) < 1.2 * il for h in found.signs):
+            g = (*g[:4], TRIPLET, g[5])   # (a 3 seen there too: triplets are by far the commonest)
+        count = 3 if g[4] == TRIPLET else g[4] - 0xE880
+        ratio = Fraction(2, 3) if g[4] == TRIPLET else Fraction(TUPLET_NORMAL[g[4]], count)
         side = events      # (the 3 is printed on either side: by the beam or by the heads)
         best = None
         for a in range(len(side)):
-            for b in range(a + 1, min(a + 6, len(side))):
+            for b in range(a + 1, min(a + max(6, count + 1), len(side))):
                 run = side[a:b + 1]
                 total = sum(e.length for e in run)
                 mid = (run[0].x + run[-1].x) / 2
-                if any(e.tup != 1 for e in run) or total / 3 not in TYPES or abs(mid - gx) > 1.5 * il:
+                if any(e.tup != 1 for e in run) or total / count not in TYPES or abs(mid - gx) > 1.5 * il:
                     continue
                 beamed = all(run[i].beams & run[i + 1].beams for i in range(len(run) - 1))
                 key_ = (not beamed, abs(mid - gx), len(run))
@@ -491,7 +511,7 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         if best is None:
             return _no("a triplet's notes not found")
         for e in best[1]:
-            e.tup, e.group = Fraction(2, 3), n + 1
+            e.tup, e.group = ratio, n + 1
     return events
 
 
@@ -1086,6 +1106,13 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
         allev += events
     if len(empty) == len(ks):
         return _no("every staff empty")
+    if CROSS_TUPLETS:
+        # (a tuplet's 3 printed over one staff is for every note its beam joins: the other
+        # hand's notes under the beam, the two hands taking turns)
+        for e in [e for e in allev if e.tup != 1 and e.beams]:
+            for f in allev:
+                if f.tup == 1 and f.staff != e.staff and f.beams & e.beams:
+                    f.tup, f.group = e.tup, e.group
     timed = _timed(allev, length, il)
     if timed is None and SEARCH and guesses is not None:
         timed = _explain(allev, length, il, found, guesses)
@@ -1390,8 +1417,8 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction, keep: set = froz
                         ET.SubElement(n, "accidental").text = note[3]
                     if e.tup != 1:
                         tm = ET.SubElement(n, "time-modification")
-                        ET.SubElement(tm, "actual-notes").text = "3"
-                        ET.SubElement(tm, "normal-notes").text = "2"
+                        ET.SubElement(tm, "actual-notes").text = str(e.tup.denominator)
+                        ET.SubElement(tm, "normal-notes").text = str(e.tup.numerator)
                     if e.up is not None and note is not None:
                         ET.SubElement(n, "stem").text = "up" if e.up else "down"
                     ET.SubElement(n, "staff").text = str(staff_no)

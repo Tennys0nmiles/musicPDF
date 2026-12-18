@@ -452,6 +452,24 @@ beam across. Now the staves a brace joins at the line's start are one part (`own
 Tried: every staff of a line one part (Audiveris's slots run over the whole line): +6, -14,
 a bar then fails when any one staff does.
 
+Then, bar by bar on the pieces left (6259 -> 6302 ours alone, 2 lost):
+- Two stems meeting tip to tip between the staves (Bach's prelude: the right hand's stem
+  down, the middle voice's up) were joined into one, the upper note taking the lower one's
+  flag. Between two staves a join needs a head in the gap (`rebar.TIPS`): +6, none lost.
+- Tuplets other than 3 (2 in 3, 4 in 3, 5, 6, 7 in 4) in our own reader, a 3 seen at the same
+  place winning (`TUPLETS_ALL`): Chaminade's duplets; +4, -2 (a stray 2 in Fauré).
+- A low octave five ledger lines down (Chaminade's Bb0) was past the 6 spaces a head may
+  stand from its staff: in our own reader, out to 9 where ledger lines lead to it
+  (`FAR_HEADS`): +11, none lost.
+- A 3 printed over one hand's notes is for every note its beam joins (Minuit, chrétiens:
+  the two hands take turns under one beam): `CROSS_TUPLETS`, Minuit 1 -> 13 of 32 (both).
+
+Outside the two Mutopia sets, ours alone now has more bars right than what ships (5640
+against 5607). The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
+small, at 0.7 of the piano's spacing, and the detector, run at one scale a page, half sees
+its lines: the staff is not found), Tchaikovsky op. 37 (49 of 103), Rimsky-Korsakov (59 of
+94: unmarked triplets throughout, 2/4 with six eighths a bar).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
