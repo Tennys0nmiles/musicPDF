@@ -497,9 +497,14 @@ Tchaikovsky 59 -> 68 of 103, pol002 8 -> 14, Mahler 68 -> 71 (both sets).
   (Satie: the melody's quarter on the stem of a half-note chord), sure of both: two notes,
   each its own length (`SHAPES_APART`, our reader only; before, all took the surer shape).
   Gymnopédie 43 -> 45, gym-plain 45 -> 47 of 47 (6425 -> 6429).
+- A voice's staff over its piano, the words between breaking the barlines: the frame made
+  it a line of its own (four bars more, the piece's bars shifted). A group of staves over
+  another whose barlines stand where its own do, together the page's usual size, is one
+  line (`maskframe.ALIGNED`). The owner's songs: Shenandoah 34 -> 38 of 41 (ships 37), the
+  first 48 -> 50 of 51 (ships 50). 6429 -> 6435.
 
 Ours alone is now above Audiveris alone on every set it is measured against (Mutopia
-scans 387 against 378), and 4 bars behind what ships over all 7234 (6429 against 6433).
+scans 387 against 378), and over all 7234 bars now ahead of what ships (6435 against 6433).
 Ahead of ships on the iPhone photos (+52, +20) and old prints (+54); behind on the
 born-digital sets, where ships reads the PDF's own symbols (set 3 -37, Mutopia -39,
 MuseScore -18, OpenScore -10), and the simulated scans (Mutopia -14, OpenScore -7).

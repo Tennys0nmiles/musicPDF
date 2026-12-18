@@ -12,6 +12,7 @@ import omr, detector
 
 
 INK_LINES = os.environ.get("OWN_INK_LINES", "1") != "0"
+ALIGNED = os.environ.get("OWN_ALIGNED", "1") != "0"
 
 
 def _follow(gray, y, xa, xb, thin, gap):
@@ -238,6 +239,26 @@ def frame(found, gray=None):
                 if g is not None:
                     out_g.append(g)
             systems = {i: g for i, g in enumerate(out_g)}
+    if ALIGNED:
+        # (a group of staves over another whose barlines stand where its own do, together the
+        # page's usual size: one line, its barlines broken between them, a voice's over its
+        # piano's with the words between)
+        groups = sorted(systems.values())
+        sizes = [len(g) for g in groups]
+        n = max(set(sizes), key=sizes.count) if sizes else 1
+        xs_of = lambda g: sorted(b[0] for b, o in zip(bars, on) if set(o) & set(g))
+        merged = []
+        for g in groups:
+            if merged and len(merged[-1]) + len(g) == n and len(merged[-1]) < n and len(g) < n:
+                a, b = xs_of(merged[-1]), xs_of(g)
+                top_b = y_at(staves[g[0]][0], (staves[g[0]][2] + staves[g[0]][3]) / 2)
+                bot_a = y_at(staves[merged[-1][-1]][1], (staves[merged[-1][-1]][2] + staves[merged[-1][-1]][3]) / 2)
+                hits = sum(1 for x in a if any(abs(x - y) <= 0.6 * sp for y in b))
+                if top_b - bot_a <= 10 * sp and len(a) >= 2 and hits >= max(2, 0.8 * len(a)):
+                    merged[-1] = merged[-1] + g
+                    continue
+            merged.append(list(g))
+        systems = {i: g for i, g in enumerate(merged)}
     out = []
     for ks in sorted(systems.values()):
         xs = sorted(b[0] for b, o in zip(bars, on) if set(o) & set(ks))
