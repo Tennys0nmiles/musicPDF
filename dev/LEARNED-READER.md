@@ -511,6 +511,31 @@ MuseScore -18, OpenScore -10), and the simulated scans (Mutopia -14, OpenScore -
 What is left is spread thin: a flag the detector
 misses where it touches the next stem, dense Strauss and Mahler bars.
 
+### The PDF's own signs for our reader (2026-12-19, the born-digital session)
+
+On a born-digital page our reader should read the PDF's signs, exact where the detector
+guesses. Measured on the four born-digital sets (`dev/own/ownc.py`, `OWN_EXACT=1` against 0),
+the PDF's signs had read worse: 2317 bars against the detector's 2438. Not the rules: signs
+the PDF route left out or doubled, and the measuring itself.
+- **Measuring:** `dev/eval/xbars.py` put `~/projects/transposer` first on the path, and the
+  harness's `midibars.py` does the same unless `REPO` is set: modules imported after them
+  (`pdfread`, `pdftext`, imported late by ownpage) came from the working copy, not the
+  snapshot under test. xbars now takes the code it came with; run ownpage with `REPO` set
+  to the snapshot as well as `OWN_REPO`. (Earlier OWN_EXACT numbers above were read so.)
+- A triplet's 3, set in text, reached only the shipped path's hook: our reader saw every
+  triplet unmarked (+45; `pdfread.THREES`).
+- LilyPond sets a head two voices share twice, one on the other: read as a chord's head,
+  the voices were not parted (Rimsky-Korsakov 32 -> 82; +54; `pdfread.ONE_OF_TWINS`, on in
+  ownpage only: the shipped path lost 2 bars with it).
+- Braces: LilyPond's glyphs `brace<n>` (Emmentaler-Brace, older Aybabtu) and braces drawn as
+  paths (`pdftext.LILY_BRACES`, `pdfread.DRAWN_BRACES`): `BRACED` parts (Minuit 2 -> 12).
+- A repeat's dots are the font's dot: read as a repeat's beside a barline (`REPEAT_DOTS`).
+- Older LilyPond's time-signature digits (feta-alphabet, `pdftext.ALPHABET_DIGITS`).
+
+Now 2430 against the detector's 2438: MuseScore 697 (692), set 3 940 (932), OpenScore 421
+(428), Mutopia 372 (386). What ships unchanged by all of it. Left behind the detector:
+arioso (0 against 5; ships 13), Chopin 28-22, pilm, Debussy (4 each).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
