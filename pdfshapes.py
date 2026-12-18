@@ -13,8 +13,13 @@ Programs draw these differently: LilyPond fills a box and strokes it again with 
 MuseScore strokes a single line. Both are reduced here to one shape each.
 """
 import ctypes
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+FLAT_BEAMS = os.environ.get("MUSICPDF_FLAT_BEAMS", "1") != "0"   # (a level beam, drawn as a box, is a beam)
+STEM_HEADS = os.environ.get("MUSICPDF_STEM_HEADS", "1") != "0"   # (a stem as long as a staff is high is no barline)
+WHOLE_BEAMS = os.environ.get("MUSICPDF_PDF_WHOLE_BEAMS", "1") != "0"   # (fix_beams changes a beam group whole or not at all)
 
 
 @dataclass
@@ -33,9 +38,10 @@ class Shapes:
     other: list[tuple] = field(default_factory=list)     # (x0, y0, x1, y1) of what is none of these
 
 
-def read(pdf: Path, dpi: int) -> dict[int, Shapes]:
+def read(pdf: Path, dpi: int, music: dict | None = None) -> dict[int, Shapes]:
     """The drawn shapes of each page with music on it (a page that is a picture, a scan, has
-    none of its own: left out, as pdftext leaves its text)."""
+    none of its own: left out, as pdftext leaves its text). music: pdftext's signs of each page
+    (PdfText.music), where known: a notehead at one end tells a stem from a barline."""
     import pypdfium2
     import pypdfium2.raw as raw
     k = dpi / 72
@@ -59,7 +65,7 @@ def read(pdf: Path, dpi: int) -> dict[int, Shapes]:
             # (PDF space runs up from the page's foot: flip it, and scale points to pixels)
             paths = [(kind, [(x * k, -y * k) for x, y in pts], width * k, closed, filled, stroked)
                      for kind, pts, width, closed, filled, stroked in paths]
-            shapes = _classify(paths)
+            shapes = _classify(paths, [g for g in (music or {}).get(i, []) if 0xE0A0 <= g[4] <= 0xE0A4])
             if shapes.staves:
                 out[i] = shapes
     finally:
@@ -136,7 +142,7 @@ def _bezier(p0, c1, c2, p3, u: float) -> tuple[float, float]:
     return tuple(v ** 3 * p0[j] + 3 * v * v * u * c1[j] + 3 * v * u * u * c2[j] + u ** 3 * p3[j] for j in (0, 1))
 
 
-def _classify(paths: list) -> Shapes:
+def _classify(paths: list, heads: list | None = None) -> Shapes:
     out = Shapes()
     lines, quads, curves = [], [], []
     for kind, pts, w, closed, filled, stroked in paths:
@@ -179,6 +185,10 @@ def _classify(paths: list) -> Shapes:
     horiz = [ln for ln in lines if ln[3] - ln[1] < 0.25 * (ln[2] - ln[0])]
     vert = [ln for ln in lines if ln[2] - ln[0] < 0.25 * (ln[3] - ln[1])]
     out.staves = _staves(horiz)
+    if FLAT_BEAMS:
+        # (a level beam's short stub, a sixteenth's beside an eighth, is a box less than four
+        # times as long as it is thick: a filled box, wider than tall)
+        horiz += [ln for ln in lines if ln[4] is None and 0.25 * (ln[2] - ln[0]) <= ln[3] - ln[1] < ln[2] - ln[0]]
     if not out.staves:
         return out
     sp = out.space = sorted(ys[k + 1] - ys[k] for _, _, ys in out.staves for k in range(4))[2 * len(out.staves)]
@@ -186,7 +196,12 @@ def _classify(paths: list) -> Shapes:
     for ln in horiz:
         x0, y0, x1, y1 = ln[:4]
         y, th = (y0 + y1) / 2, y1 - y0
-        if th > 0.4 * sp:
+        if FLAT_BEAMS and 0.35 * sp <= th <= 0.62 * sp and x1 - x0 >= 0.5 * sp:
+            # a level beam: a box, as a slanted one is a parallelogram (MuseScore draws the
+            # beams of repeated chords level; half a space thick, as against a line's tenth, and one
+            # may lie along a staff line)
+            out.beams.append((x0, y, x1, y, th))
+        elif th > 0.4 * sp:
             out.other.append(ln[:4])
         elif any(abs(y - s) < 0.6 for s in on_staff) and x1 - x0 > 3 * sp:
             out.staff_lines.append((x0, x1, y, th))
@@ -202,7 +217,7 @@ def _classify(paths: list) -> Shapes:
         x, th = (x0 + x1) / 2, x1 - x0
         top_line = any(sx0 - sp <= x <= sx1 + sp and abs(y0 - t) < 0.35 * sp for sx0, sx1, t in outer)
         foot_line = any(sx0 - sp <= x <= sx1 + sp and abs(y1 - b) < 0.35 * sp for sx0, sx1, b in outer)
-        if top_line and foot_line and y1 - y0 > 2 * sp and th < 0.9 * sp:
+        if top_line and foot_line and y1 - y0 > 2 * sp and th < 0.9 * sp and not (STEM_HEADS and _headed(x, y0, y1, heads, sp)):
             out.barlines.append((x, y0, y1, th))
         elif th <= 0.3 * sp and y1 - y0 >= 1.5 * sp:
             out.stems.append((x, y0, y1, th))
@@ -225,6 +240,15 @@ def _classify(paths: list) -> Shapes:
     out.barlines.sort()
     out.curves.sort()
     return out
+
+
+def _headed(x: float, y0: float, y1: float, heads: list | None, sp: float) -> bool:
+    """A notehead at one end of an upright line, a side of it on the line: the line is that
+    note's stem, however exactly it spans a staff (a stem down from a head over the top line
+    ends on the bottom one; LilyPond's barlines overrun the outer lines as much). No engraver
+    sets a head against a barline."""
+    return any(min(abs(h[0] - x), abs(h[2] - x)) < 0.15 * sp
+               and min(abs((h[1] + h[3]) / 2 - y0), abs((h[1] + h[3]) / 2 - y1)) < 0.6 * sp for h in heads or ())
 
 
 def _corners(pts: list) -> list[tuple]:
@@ -383,7 +407,7 @@ def fix_ties(score, book) -> set[tuple[int, int]]:
         # few ties to 45 against the scores' own MusicXML)
         return set()
     import signs
-    pages = read(pdf, text.dpi)
+    pages = read(pdf, text.dpi, text.music)
     _, _, shape = signs._printed_notes(book, signs._music(book))
     where = {(sheet, round(h[0]), round(h[1])): key for key, hs in shape.items() for h, sheet, il in hs}
     notes: dict[tuple, list] = {}
@@ -506,6 +530,36 @@ def stem_beams(shapes: Shapes, heads: list[tuple]) -> list[tuple[tuple, list[tup
     return out
 
 
+def beam_groups(shapes: Shapes, stems: list[tuple]) -> list[list[int]]:
+    """The stems (indices into `stems`, stem_beams' list) one beam joins, left to right: the
+    stems any one beam stroke crosses belong together, and so do two groups a stroke links."""
+    sp = shapes.space
+    up = list(range(len(stems)))
+
+    def root(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for bx0, by0, bx1, by1, bth in shapes.beams:
+        if bx1 - bx0 <= 0.5 * sp:
+            continue
+        on = []
+        for i, (st, _, _, _) in enumerate(stems):
+            x, top, bot, th = st
+            tol = max(th, 0.15 * sp)
+            if bx0 - tol <= x <= bx1 + tol:
+                y = by0 + (by1 - by0) * (min(max(x, bx0), bx1) - bx0) / max(bx1 - bx0, 1e-6)
+                if top - 0.6 * bth <= y <= bot + 0.6 * bth:
+                    on.append(i)
+        for i in on[1:]:
+            up[root(i)] = root(on[0])
+    groups: dict[int, list[int]] = {}
+    for i in range(len(stems)):
+        groups.setdefault(root(i), []).append(i)
+    return [sorted(g, key=lambda i: stems[i][0][0]) for g in groups.values() if len(g) > 1]
+
+
 def fix_beams(score, book) -> set[tuple[int, int]]:
     """Note lengths as a born-digital PDF's beams give them: the reader misses a beam (a
     sixteenth's short stub most of all: Mutopia's Prelude bar 4, a whole cello line in the
@@ -513,6 +567,11 @@ def fix_beams(score, book) -> set[tuple[int, int]]:
     of its voice late or early. A black head on a stem that n beams cross is an eighth (n = 1),
     a sixteenth (2), a 32nd (3): a note read otherwise takes that length, its dots and tuplet
     kept, the rest of its voice moving with it and the other voices staying where they are.
+    A staff's bar where a head under a beam has no note to match (the reader's notes run past
+    the bar's end: Strauss's Cäcilie bar 30, ten unmarked triplet eighths read as quarters)
+    keeps its lengths (MUSICPDF_PDF_WHOLE_BEAMS): changing some of a beam group's notes and not
+    the others leaves the bar neither the reader's nor the print's, past the repairs after
+    this one (which make the ten quarters triplet eighths together).
     Returns the (part, measure) changed."""
     text = getattr(book, "text", None)
     pdf = getattr(text, "pdf", None)
@@ -520,7 +579,7 @@ def fix_beams(score, book) -> set[tuple[int, int]]:
         return set()
     import edit
     import signs
-    pages = read(pdf, text.dpi)
+    pages = read(pdf, text.dpi, text.music)
     _, _, shape = signs._printed_notes(book, signs._music(book))
     where = {(sheet, round(h[0]), round(h[1])): key for key, hs in shape.items() for h, sheet, il in hs}
     notes: dict[tuple, list] = {}
@@ -530,10 +589,17 @@ def fix_beams(score, book) -> set[tuple[int, int]]:
             if el.tag == "note" and el.find("pitch") is not None and el.find("grace") is None:
                 d = int(el.findtext("pitch/octave")) * 7 + signs.STEPS.index(el.findtext("pitch/step"))
                 notes.setdefault((pi, int(el.findtext("staff") or 1), m, t, d), []).append(el)
-    want: dict[int, tuple] = {}    # id(note) -> (note, part, measure, type)
+    want: dict[int, tuple] = {}    # id(note) -> (note, part, measure, type, staff)
+    held: set[tuple] = set()       # (part, staff, measure) a beam group of which is not all found
     for page, s in pages.items():
         heads = [g for g in text.music.get(page, []) if 0xE0A0 <= g[4] <= 0xE0A4]
-        for st, mine, n, way in stem_beams(s, heads):
+        stems = stem_beams(s, heads)
+        if WHOLE_BEAMS:
+            for g in beam_groups(s, stems):
+                keys = [where.get((page + 1, round(h[0]), round(h[1]))) for i in g for h in stems[i][1]]
+                if any(k is None or not notes.get(k) for k in keys):
+                    held |= {k[:3] for k in keys if k is not None}
+        for st, mine, n, way in stems:
             if n not in TYPE_OF_BEAMS:
                 continue
             for h in mine:
@@ -546,10 +612,12 @@ def fix_beams(score, book) -> set[tuple[int, int]]:
                         continue
                     els = [e for e in els if e.findtext("stem") == way]
                 for el in els:
-                    want[id(el)] = (el, key[0], key[2], TYPE_OF_BEAMS[n])
+                    want[id(el)] = (el, key[0], key[2], TYPE_OF_BEAMS[n], key[1])
     # (each head once: a chord's notes share their head's length)
     changed, done = set(), set()
-    for el, pi, mi, typ in want.values():
+    for el, pi, mi, typ, staff in want.values():
+        if (pi, staff, mi) in held:
+            continue
         if el.findtext("type") == typ or el.findtext("type") not in edit.BEAMS and el.findtext("type") != "quarter":
             continue   # (right already; or read as a half or longer: a head the stem is no part of)
         part = score.findall("part")[pi]

@@ -35,6 +35,9 @@ jobs:
       - name: Drawn shapes
         shell: cmd
         run: .venv\Scripts\python.exe tests\pdfshapes.py
+      - name: Born-digital pages for the re-reader
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\pdfread.py
       - name: Symbol detector
         shell: cmd
         run: .venv\Scripts\python.exe tests\detector.py
@@ -83,6 +86,7 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/pdfshapes.py
+      - run: .venv/bin/python tests/pdfread.py
       - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py
@@ -102,6 +106,7 @@ jobs:
       - run: .venv/bin/python tests/photo.py
       - run: .venv/bin/python tests/signs.py
       - run: .venv/bin/python tests/pdfshapes.py
+      - run: .venv/bin/python tests/pdfread.py
       - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py

@@ -49,8 +49,12 @@ def draw(pdf: Path):
     path([(150, 680), (150.6, 680), (150.6, 698), (150, 698)], close=True, fill=True)   # a stem: a box,
     path([(150, 680), (150.6, 680), (150.6, 698), (150, 698)], close=True, stroke=0.3)  # and its outline
     path([(150, 698), (200, 702), (200, 704.5), (150, 700.5)], close=True, fill=True)   # a beam
+    path([(300, 698.75), (350, 698.75), (350, 701.25), (300, 701.25)], close=True, fill=True)  # a level beam, on the top line
+    path([(330, 694.75), (334, 694.75), (334, 697.25), (330, 697.25)], close=True, fill=True)  # a level stub under it
+    path([(420, 688), (470, 688), (470, 692), (420, 692)], close=True, fill=True)       # a bar's rest bar: too thick
     path([(296, 665), (306, 665)], stroke=0.6)                                          # a ledger line
     path([(400, 680), (400, 700)], stroke=0.8)                                          # a barline
+    path([(250, 701.2), (250, 680)], stroke=0.6)        # a stem down from a head over the staff, to its bottom line
     path([(230, 676)], fill=True, curve=[((240, 672), (260, 672), (270, 676)),          # a tie: two curves
                                          ((260, 673.5), (240, 673.5), (230, 676))])
     raw.FPDFPage_GenerateContent(page.raw)
@@ -61,15 +65,28 @@ def draw(pdf: Path):
 with tempfile.TemporaryDirectory() as tmp:
     pdf = Path(tmp) / "shapes.pdf"
     draw(pdf)
-    pages = pdfshapes.read(pdf, 300)   # (the reader's resolution: points times 300/72, y down from 842)
     k = 300 / 72
+    over = (250 * k, (842 - 704) * k, 255.5 * k, (842 - 701) * k, 0xE0A4)   # (the head that stem is down from)
+    pages = pdfshapes.read(pdf, 300, {0: [over]})   # (the reader's resolution: points times 300/72, y down from 842)
     s = pages.get(0)
     check("a staff of five lines found", s is not None and len(s.staves) == 1 and abs(s.space - 5 * k) < 0.5)
     if s is not None:
         check("staff lines", len(s.staff_lines) == 5)
-        check("the stem drawn twice is one stem", len(s.stems) == 1 and abs(s.stems[0][0] - 150.3 * k) < 2)
+        check("the stem drawn twice is one stem", len(s.stems) == 2 and abs(s.stems[0][0] - 150.3 * k) < 2)
+        check("a stem as long as the staff is high, a head at its end, is a stem (MUSICPDF_STEM_HEADS)",
+              len(s.stems) == 2 and abs(s.stems[1][0] - 250 * k) < 2 and not any(abs(b[0] - 250 * k) < 2 for b in s.barlines))
+        bare = pdfshapes.read(pdf, 300).get(0)
+        check("without the heads it passes for a barline", bare is not None and any(abs(b[0] - 250 * k) < 2 for b in bare.barlines))
+        slanted = [b for b in s.beams if b[1] != b[3]]
+        level = sorted(b for b in s.beams if b[1] == b[3])
         check("the beam, slanting up to the right",
-              len(s.beams) == 1 and s.beams[0][0] < 151 * k and s.beams[0][2] > 199 * k and s.beams[0][3] < s.beams[0][1])
+              len(slanted) == 1 and slanted[0][0] < 151 * k and slanted[0][2] > 199 * k and slanted[0][3] < slanted[0][1])
+        check("a level beam lying on a staff line, and its short stub, are beams (MUSICPDF_FLAT_BEAMS)",
+              len(level) == 2 and abs(level[0][0] - 300 * k) < 2 and abs(level[0][1] - (842 - 700) * k) < 2
+              and abs(level[1][0] - 330 * k) < 2 and level[1][2] - level[1][0] < 5 * k)
+        check("a bar's thick rest bar is no beam", not any(abs(b[0] - 420 * k) < 2 for b in s.beams))
+        check("the staff lines are still five, the beam on one of them not counted",
+              len(s.staff_lines) == 5)
         check("the ledger line under the staff", len(s.ledgers) == 1 and abs(s.ledgers[0][2] - (842 - 665) * k) < 2)
         check("the barline through the staff", len(s.barlines) == 1 and abs(s.barlines[0][0] - 400 * k) < 2)
         check("the tie: its tips, bulging down", len(s.curves) == 1 and abs(s.curves[0][0] - 230 * k) < 2
@@ -98,6 +115,18 @@ got = pdfshapes.stem_beams(st, [head(100, 150), head(325, 150), (100, 100, 115, 
 check("two beam levels on the stem (one beam drawn twice counted once), its head at the foot",
       len(got) == 2 and got[0][2] == 2 and got[0][1] == [head(100, 150)] and got[0][3] == "up")
 check("a stem pointing down, one beam", got[1][2] == 1 and got[1][3] == "down")
+
+# beam groups: three stems one beam joins, a stem it passes over (its free end far from the
+# beam) and a stem on a beam of its own: one group of three, the others in none
+grp = pdfshapes.Shapes(space=20.0, staves=st.staves,
+                       stems=[(100, 80, 150, 2), (160, 80, 150, 2), (220, 80, 150, 2), (190, 130, 200, 2),
+                              (400, 80, 150, 2)],
+                       beams=[(100, 82, 220, 82, 10), (395, 82, 420, 82, 10)])
+hs = [head(100, 150), head(160, 150), head(220, 150), head(190, 205), head(400, 150)]
+got = pdfshapes.stem_beams(grp, hs)
+groups = pdfshapes.beam_groups(grp, got)
+check("one beam's stems a group, left to right; a stem under it but not on it, and a lone beamed stem, in none",
+      [[got[i][0][0] for i in g] for g in groups] == [[100, 160, 220]])
 
 note = ET.fromstring("<note><pitch><step>E</step><octave>3</octave></pitch><duration>2</duration>"
                      "<voice>1</voice><type>half</type></note>")

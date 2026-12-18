@@ -82,6 +82,16 @@ def _music(book: Book) -> dict[int, list[tuple]]:
                 # surer than which head it is, and on old prints the network often splits a
                 # head between black and half, each under SURE)
                 seen[i] = [g[:5] for g in found.signs if HEADS[0] <= g[4] <= HEADS[1]]
+    # A born-digital page: its signs and the strokes it draws (stems, beams, ledger and staff
+    # lines, barlines, ties and slurs) are the PDF's own, exact (pdfread.py), so the re-reader
+    # (rebar.py) reads a bar in doubt from them as from the detector's on a scan, with no
+    # detector run. MUSICPDF_PDF_FOUND=0: not given (pdfread.found then gives None).
+    import pdfread
+    for i in sorted(set(music) - set(book._found)):
+        got = pdfread.found(book, i)
+        if got is not None:
+            got.signs += _tuplet_threes(book, i)
+            book._found[i] = got
     if book.pages and os.environ.get("MUSICPDF_BD_DETECT", "0") == "1":
         # A born-digital page: its signs are the PDF's own, exact; what the PDF draws as lines
         # (stems, beams, ledger lines, ties and slurs) the detector's strokes give, so that a

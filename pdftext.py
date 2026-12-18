@@ -11,6 +11,7 @@ LilyPond's own font (Emmentaler, older "feta") has no Unicode for its signs: the
 font encoding names each one ("accidentals.sharp", "clefs.G"), and those named here are
 kept as the SMuFL signs they are.
 """
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -53,6 +54,19 @@ LILY = {"clefs.G": 0xE050, "clefs.G_change": 0xE07A, "clefs.F": 0xE062, "clefs.F
         "rests.0": 0xE4E3, "rests.0o": 0xE4E3, "rests.1": 0xE4E4, "rests.1o": 0xE4E4, "rests.2": 0xE4E5,
         "rests.3": 0xE4E6, "rests.4": 0xE4E7, "rests.5": 0xE4E8, "rests.6": 0xE4E9,
         "dots.dot": 0xE1E7, "timesig.C44": 0xE08A, "timesig.C22": 0xE08B}
+if os.environ.get("MUSICPDF_LILY_FLAGS", "1") != "0":
+    # (a flag: 3 is an eighth's, 4 a sixteenth's...; u on a stem up, d down. Without them a
+    # LilyPond PDF's flagged eighth was a stem and a head, a quarter to the re-reader)
+    LILY.update({f"flags.{w}{n}": 0xE240 + 2 * (n - 3) + (w == "d") for n in range(3, 8) for w in "ud"})
+if os.environ.get("MUSICPDF_LILY_SCRIPTS", "1") != "0":
+    # (articulations and fermatas: staccato, tenuto, accent, staccatissimo and marcato as
+    # SMuFL's above and below forms; LilyPond's staccato, tenuto and accent are one glyph
+    # either side, given as above. Without them a LilyPond page showed none: every staccato
+    # Audiveris read there was one "the page does not show")
+    LILY.update({"scripts.staccato": 0xE4A2, "scripts.tenuto": 0xE4A4, "scripts.sforzato": 0xE4A0,
+                 "scripts.ustaccatissimo": 0xE4A6, "scripts.dstaccatissimo": 0xE4A7,
+                 "scripts.umarcato": 0xE4AC, "scripts.dmarcato": 0xE4AD,
+                 "scripts.ufermata": 0xE4C0, "scripts.dfermata": 0xE4C1})
 # a treble or bass clef with a small 8 under (over) it: the SMuFL clef an octave down (up)
 OCTAVE_CLEFS = {0xE050: (0xE052, 0xE053), 0xE07A: (0xE052, 0xE053), 0xE062: (0xE064, 0xE065),
                 0xE07C: (0xE064, 0xE065)}
