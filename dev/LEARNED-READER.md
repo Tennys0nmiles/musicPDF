@@ -304,9 +304,72 @@ that line, ~384 Audiveris numbering one instrument differently line to line (rea
 other number, joined at the end), ~285 a broken Audiveris frame (arioso, lcme, pol002-018).
 
 Bars Audiveris had right and ours (re-reading every bar) wrong: 12 of 4526 (`ownvs.py` with
-LIST=lost, `lostbars.py`): 5 accidentals, 3 notes far out on ledger lines missed, 2 dotted
-rhythms a sixteenth late (pol019), 1 a third off (pol009). 40 more differ but are both right
+LIST=lost, `lostbars.py`): 4 heads a step off on curved photos and 1 sharp not seen (first
+counted as "5 accidentals": the accidental rules are Audiveris's own, the key and each sign
+carried through the bar), 3 notes far out on ledger lines missed, 2 dotted rhythms a
+sixteenth late (pol019), 1 a third off (pol009). 40 more differ but are both right
 (lengths, voices or ties, which the judge does not score).
+
+### At least what Audiveris does, then more (2026-12-19)
+
+The owner's steer: where ours is worse at something, do it the way Audiveris does at least,
+then build on that. So wherever ours gave up, a score of our own (`rebar.OWN`, set by
+`ownpage.py`; the shipped path keeps Audiveris's bar there) now writes its best reading, and
+what Audiveris reads that ours did not read at all is read:
+
+- **every bar written**: a bar that holds together no way it is read is written as it
+  stands (`rebar._loose`: each column when the first note sounding ends, voices as they
+  chain), as Audiveris writes one; a small head is a grace note (written before its note);
+  a head with no stem seen gets the usual one (up from a low head); a stem's two head
+  shapes take the surer one; a 3 with no notes it fits, or a sign we do not know, is
+  passed over; the key's signs ahead of the first head where they do not follow the clef;
+- **ties** (`dev/own/ties.py`), from the detector's tie-and-slur mask: an arc from a head
+  (or past its dot) to the next head of that pitch on the staff, its ends up to a space and
+  a half off the heads' middles; one left at a line's end goes on to that pitch at the next
+  line's start; the note tied on takes the first's alteration. An arc to a note with an
+  accidental of its own is a slur (D to D sharp). Chopin 28-22: 35 ties, Audiveris 34;
+- **clefs and time signatures inside a line**: a clef holds from where it stands until the
+  next (at the next bar when it stands past the bar's notes); a stacked time signature at a
+  bar's start changes the meter there. A C clef inside a bar is tenor or alto by height
+  (`rebar.clef_at`; the shipped path gave up on it);
+- **one voice a beam** (`rebar._voices`, `MUSICPDF_BEAM_VOICES`, shipped path too): at each
+  time, a note that goes on under the beam of a voice's last note is placed first, so a
+  quarter of another voice cannot take its place. This is what kept Rimsky-Korsakov's
+  unmarked triplets from reading: the "bar of triplets" guess timed them right and the
+  voices then fell apart;
+- **parts by the line**: staves over the usual count are a part that joins on that line (a
+  voice over the piano), each its own, so the piano's right hand no longer takes the left
+  hand's clef (Taint p1); a line short of staves keeps the lowest parts; the line's key is
+  the one most of its staves show (a tie: the one with signs).
+
+Measured with the detector cached (`dev/own/foundcache.py`, `dev/own/ownc.py`: a pass over
+all 226 pieces in about four minutes, six at a time), against the same code before:
+
+| set | before | now | Audiveris alone | what ships |
+|---|---|---|---|---|
+| iPhone 1 | 1220 | **1268** | 1240 | 1270 |
+| iPhone 2 | 1218 | **1258** | 1232 | 1269 |
+| real phone photos | 84 | **105** | 88 | 105 |
+| real scans | 83 | **105** | 94 | 109 |
+| old prints | 197 | **285** | 109 | 253 |
+| the owner's songs | 45, 32 | 45, 35 | 9, 15 | 50, 37 |
+| OpenScore scans / PDF image | 266, 288 | 331, 356 | 382, - | 397, 438 |
+| Mutopia scans / PDF image | 252, 248 | 326, 328 | 378, - | 401, 425 |
+| MuseScore set, set 3 | 603, 823 | 639, 906 | - | 710, 969 |
+| all (7234 bars) | 5359 (74%) | **5987 (83%)** | | 6433 (89%) |
+
+Ties alone are worth 92 bars, one voice a beam 102. Ours alone now beats Audiveris alone on
+74 of 140 scan and photo pieces, ties 32 and trails 34 (before: 57, 17, 66). The shipped path, with the voice rule
+(`compare.py s11-all s12-all`): +7 bars (old prints +2, Mutopia +5), no set lower.
+
+What is left, by piece: Fauré (11 of 48: one stem through both staves, the beam between),
+Tchaikovsky op. 37 (46 of 103: sextuplets across the staves, a 6 we do not time), Minuit,
+chrétiens (2 of 32: each triplet's first is a rest we do not see, so all its notes come a
+third early), arioso (our frame cuts its lines), Mahler (56 of 74). On born-digital pages
+ours reads the image here; the shipped path reads the PDF's own drawing.
+
+Tried and dropped: a bar's notes past its end placed by where they stand (+1 bar on Taint
+p4, and it squashed the long bars of scale exercises, lcme, that print a time signature).
 
 ### Done (2026-12-18): steps 1 and 2
 

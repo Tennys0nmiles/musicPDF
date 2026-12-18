@@ -226,6 +226,14 @@ def _no(reason: str):
     return None
 
 
+def clef_at(g, top: float, il: float) -> tuple:
+    """A clef sign as (sign, line, octave): a C clef tenor where it stands high, else alto (the two in use)."""
+    sign, line, octave = signs.CLEFS[g[4]]
+    if line is None and sign == "C":
+        line = 4 if ((g[1] + g[3]) / 2 - top) / il < 1.6 else 3
+    return sign, line, octave
+
+
 def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at=None,
             elsewhere: list = ()) -> list[Event] | None:
     """The chords and rests of one staff in one bar; None when the bar shows something this
@@ -262,12 +270,19 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         return BETWEEN_RESTS and any(b < yc for _, b in system.staves) and any(t > yc for t, _ in system.staves) and mine(g, 4)
 
     heads = [g for g in glyphs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and mine(g)]
-    if any(g[4] not in HEAD_LENGTH for g in heads) or any(g[4] in UNKNOWN and mine(g) for g in glyphs):
+    if OWN:   # (a score of our own: a head of a shape we do not time, or a sign we do not know, passed over)
+        heads = [g for g in heads if g[4] in HEAD_LENGTH]
+    elif any(g[4] not in HEAD_LENGTH for g in heads) or any(g[4] in UNKNOWN and mine(g) for g in glyphs):
         return _no("unknown head or sign")
     if heads and min(g[2] - g[0] for g in heads) < 0.75 * float(np.median([g[2] - g[0] for g in heads])):
-        return _no("small head")   # (a small head: a grace or cue note)
+        if not OWN:
+            return _no("small head")   # (a small head: a grace or cue note)
+        # (a score of our own: a small head is a grace note, timed with none)
+        wide = 0.75 * float(np.median([g[2] - g[0] for g in heads]))
+        SMALL.extend(Event(k, (g[0] + g[2]) / 2, [g]) for g in heads if g[2] - g[0] < wide)
+        heads = [g for g in heads if g[2] - g[0] >= wide]
     first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and rest_mine(g)], default=st.right)
-    changes = sorted(((g[0] + g[2]) / 2, signs.CLEFS[g[4]]) for g in glyphs
+    changes = sorted(((g[0] + g[2]) / 2, clef_at(g, top, il)) for g in glyphs
                      if g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first)
     if changes and (not CLEF_CHANGES or any(c[1] is None for _, c in changes)):
         return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
@@ -319,6 +334,12 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                 else:
                     stems.append(new)
                     near = [(d, len(stems) - 1)]
+        if not near and OWN:
+            # (a score of our own: the stem the head must have, the usual way: up from a head
+            # low on the staff, down from a high one)
+            up = yc > (top + bottom) / 2
+            stems.append((h[2], yc - 3.5 * il, yc) if up else (h[0], yc, yc + 3.5 * il))
+            near = [(0.0, len(stems) - 1)]
         if not near:
             return _no("stem not seen")   # a stemmed head whose stem was not seen
         if SHARED_HEAD and len(near) > 1:
@@ -349,6 +370,11 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         # first beam in the mask, so the beams beyond it were missed: 16ths read as 8ths)
         beams, ids = _beams_at(found, x, free - BEAM_PAST * il if up else free + BEAM_PAST * il, inward, il)
         levels = max(max(flags, default=0), beams)
+        if mixed and not levels and OWN:
+            # (a score of our own: the shape the detector is surer of, for all)
+            shape = max({h[4] for h in hs}, key=lambda c: sum(h[5] for h in hs if h[4] == c))
+            hs = [(*h[:4], shape, *h[5:]) for h in hs]
+            mixed = False
         if mixed:
             if not levels:
                 return _no("heads of two shapes on a stem")
@@ -358,6 +384,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         if hs[0][4] != BLACK and HOLLOW and not flags:
             hollow_beams = levels          # (kept: the head may be a black one read hollow)
             levels, ids = 0, frozenset()   # (a hollow head has no beam: a hairpin or slur by its stem's end)
+        if hs[0][4] != BLACK and levels and OWN:
+            hs = [(*h[:4], BLACK, *h[5:]) for h in hs]   # (a flag or beam on a hollow head: a black one read hollow)
         base = HEAD_LENGTH[hs[0][4]] / 2 ** levels
         if hs[0][4] != BLACK and levels:
             return _no("flagged half or whole")
@@ -429,6 +457,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                 key_ = (not beamed, abs(mid - gx), len(run))
                 if best is None or key_ < best[0]:
                     best = (key_, run)
+        if best is None and OWN:
+            continue   # (a score of our own: a 3 by no notes it fits is passed over)
         if best is None:
             return _no("a triplet's notes not found")
         for e in best[1]:
@@ -490,6 +520,44 @@ def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
     return None
 
 
+OWN = False   # (a score read with no Audiveris: a bar that will not hold together is still written, as seen;
+              # a clef seen changing in a bar is the score's, which is written as it is read)
+LOOSELY = [False]   # (set by the last bar read when it was written loose)
+SMALL: list = []    # (small heads seen as a bar is read, with OWN: grace notes)
+GRACES: list = []   # (the last bar read's grace notes, with OWN: (staff number, x, notes))
+
+
+def _loose(events: list[Event], length: Fraction, il: float) -> dict[int, list[list[Event]]]:
+    """A bar that holds together however it is read, written as it stands (as Audiveris
+    writes one): each column starts when the first note still sounding ends (or, none
+    ending later, when the last does), each staff's events chained into voices, however
+    many and however long. Never None."""
+    for e in events:
+        if e.rest is not None and e.rest[4] == WHOLE_REST and sum(f.staff == e.staff for f in events) == 1:
+            e.base, e.dots = length, 0
+            e.x = min(f.x for f in events)
+    cols: list[list[Event]] = []
+    for e in sorted(events, key=lambda e: e.x):
+        if cols and e.x - cols[-1][0].x < il:
+            cols[-1].append(e)
+        else:
+            cols.append([e])
+    t, ends = Fraction(0), []
+    for col in cols:
+        if ends:
+            later = [x for x in ends if x > t]
+            t = min(later) if later else max(ends)
+        for e in col:
+            e.onset = t
+        ends += [t + e.length for e in col]
+    out: dict[int, list[list[Event]]] = {}
+    for staff in sorted({e.staff for e in events}):
+        voices = _voices([e for e in events if e.staff == staff])
+        voices.sort(key=lambda v: (v[0].onset, -len(v)))
+        out[staff] = voices
+    return out
+
+
 def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list[list[Event]]] | None:
     merged: list[list[Event]] = []
     for j, col in enumerate(cols):
@@ -511,14 +579,7 @@ def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list
     out: dict[int, list[list[Event]]] = {}
     partial = []
     for staff in sorted({e.staff for e in events}):
-        voices: list[list[Event]] = []
-        for e in sorted((e for e in events if e.staff == staff), key=lambda e: (e.onset, e.x)):
-            open_ = [v for v in voices if v[-1].onset + v[-1].length == e.onset]
-            if open_:
-                min(open_, key=lambda v: _apart(v[-1], e)).append(e)
-            else:
-                voices.append([e])   # (from the bar's start; or later: printed as a second
-                                     # voice once the first has room for it)
+        voices = _voices([e for e in events if e.staff == staff])
         # one voice fills the bar; any other lies within it, two at most
         if len(voices) > 3:
             return None
@@ -540,12 +601,38 @@ def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list
     return out
 
 
+BEAM_VOICES = os.environ.get("MUSICPDF_BEAM_VOICES", "1") != "0"
+
+
+def _voices(events: list[Event]) -> list[list[Event]]:
+    """One staff's timed events chained into voices, each starting where one before it ends
+    (from the bar's start; or later: printed as a second voice once the first has room for
+    it). Notes a beam joins are one voice's: at each time a note that goes on under the
+    beam of a voice's last note is placed first, so another voice's note there cannot take
+    its place (a quarter, stem up, over beamed eighths)."""
+    voices: list[list[Event]] = []
+    for t in sorted({e.onset for e in events}):
+        now = sorted((e for e in events if e.onset == t), key=lambda e: e.x)
+        if BEAM_VOICES:
+            ends = [v[-1] for v in voices if v[-1].onset + v[-1].length == t]
+            now.sort(key=lambda e: not any(e.beams & f.beams for f in ends))
+        for e in now:
+            open_ = [v for v in voices if v[-1].onset + v[-1].length == e.onset]
+            if open_:
+                min(open_, key=lambda v: _apart(v[-1], e)).append(e)
+            else:
+                voices.append([e])
+    return voices
+
+
 def _apart(a: Event, b: Event) -> float:
     """How unlike two events are as neighbours in one voice: steps apart, more if their
     stems point different ways."""
     ya = (a.heads[0][1] + a.heads[0][3]) / 2 if a.heads else (a.rest[1] + a.rest[3]) / 2
     yb = (b.heads[0][1] + b.heads[0][3]) / 2 if b.heads else (b.rest[1] + b.rest[3]) / 2
     il = max((a.heads or [a.rest])[0][3] - (a.heads or [a.rest])[0][1], 1)   # (a head's height: about a space)
+    if BEAM_VOICES and a.beams & b.beams:
+        return -1.0   # (under one beam: one voice)
     return abs(ya - yb) / (il / 2) + (3 if a.up != b.up and None not in (a.up, b.up) else 0)
 
 
@@ -808,7 +895,12 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
             row = sorted((a for a in accs if a[4] == kind and a[0] >= clef_end - 0.3 * il and st.left <= a[0] < st.right
                           and signs._staff_of(system, signs._pitch_y(a, il), 6) == k), key=lambda a: a[0])
             run = row[:1] if row and row[0][0] - clef_end < 3 * il else []
+            if not run and row[1:abs(key)] and OWN:
+                # (a score of our own: the key's signs before the staff's first head, wherever they stand)
+                first = min((h[0] for e in events if e.staff == k for h in e.heads), default=st.right)
+                run = [a for a in row if a[2] <= first][:1]
             if not run and row[1:abs(key)]:
+                _no("key signature not where the clef ends")
                 return None   # (the key's accidentals not where the clef ends: they could be read as the notes')
             for a in row[1:abs(key)]:
                 if a[0] - run[-1][2] < 1.5 * il:
@@ -875,7 +967,8 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi and (only is None or k == only)]
     if not ks:
         return None
-    GUESSED[0] = False
+    GUESSED[0] = LOOSELY[0] = False
+    GRACES.clear()
     # (what the page shows first, then a faint head it half shows, and only then a guess: a
     # guess that makes the bar add up would otherwise hide the faint head that does)
     read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il, guesses=False if fixes else None)
@@ -897,6 +990,8 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
         read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il)
     if read is None and SEARCH and faint:
         read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs + faint, ks, il)
+    if read is None and OWN:
+        read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il, guesses=None, loose=True)
     return read
 
 
@@ -916,8 +1011,9 @@ def _on_staff(found, system: System, g, il: float) -> bool:
 
 
 def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool, found, glyphs: list,
-                ks: list[int], il: float, guesses: bool | None = True):
+                ks: list[int], il: float, guesses: bool | None = True, loose: bool = False):
     staff_no = {k: system.staff_parts[k][1] for k in ks}
+    SMALL.clear()
     seen, staff_at = _reader_heads(book, system, st)
     allev, empty = [], []
     for k in ks:
@@ -948,15 +1044,19 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
             _undo_threes(threes)
         else:
             GUESSED[0] = True   # (triplets no 3 marks: a guess, which leaves the bar's doubts standing)
+    if timed is None and loose:
+        timed, LOOSELY[0] = _loose(allev, length, il), True
     if timed is None:
         return _no("does not add up")
     out = [(staff_no[k], timed[k]) for k in ks]
     clefs, key, _ = _clefs_keys(part, st.measure)
     changed = {(staff_no[e.staff], e.clef[0]) for e in allev if e.clef}
-    if changed and not changed <= _clef_changes(part.findall("measure")[st.measure]):
+    if changed and not OWN and not changed <= _clef_changes(part.findall("measure")[st.measure]):
         return _no("a clef change the score lacks")   # (the bars after would read in the old clef)
-    if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
+    graces = [e for e in SMALL if e.staff in ks]
+    if not _pitches(allev + graces, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
         return _no("no clef")
+    GRACES[:] = [(staff_no[e.staff], e.x, e.notes) for e in graces]
     return out
 
 

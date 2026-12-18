@@ -620,6 +620,14 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
      born-digital sets.
    - Bars right otherwise unchanged; no set lower (OpenScore scans 396 -> 397, born-digital
      OpenScore 436 -> 438).
+22. **Our own reader at least as Audiveris, and one voice a beam** (2026-12-19). In what
+   ships: at each time a note going on under a voice's beam joins that voice first
+   (`rebar._voices`), and a C clef inside a bar is read by its height: +7 bars (old prints
+   +2, Mutopia +5), no set lower, flags unchanged. In the reader with no Audiveris
+   (`dev/own`, not in the app): every bar written however it reads, ties, grace notes,
+   clefs and time signatures inside a line, parts by the line: 74% -> 83% of bars right,
+   above Audiveris alone on the iPhone sets, real photos and old prints, level with what
+   ships on real photos. Details in `dev/LEARNED-READER.md` ("At least what Audiveris does").
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

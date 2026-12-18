@@ -1,0 +1,117 @@
+"""Ties, read from the detector's tie-and-slur mask (a score read with no Audiveris has none
+otherwise, and a tied note played twice is a wrong bar to the ear and to the MIDI judge).
+
+An arc whose left end stands by a note's head and whose right end by the head of a later
+note of the same pitch, on the same staff, is a tie between them (a slur joins different
+pitches, or reaches past the next note). An arc that leaves a note at a line's end and
+finds no head is tied on to that pitch at the next line's start. The note tied on keeps the
+first's alteration (across a barline the key or an accidental may say otherwise) and shows
+no accidental."""
+import numpy as np
+from scipy import ndimage
+
+STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+
+
+def arcs(found, il: float) -> list[tuple]:
+    """The mask's arcs: (x0, y at the left end, x1, y at the right end, height), page px."""
+    m = found.masks.get('slurTie') if found is not None and found.masks else None
+    if m is None:
+        return []
+    c = found.cell
+    lab, _ = ndimage.label(m)
+    out = []
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        ys, xs = np.nonzero(lab[sl] == i)
+        xs, ys = xs + sl[1].start, ys + sl[0].start
+        a, b = xs.min(), xs.max()
+        if (b - a + 1) / c < 0.7 * il:
+            continue
+        end = max(1, 0.12 * (b - a))
+        out.append((a / c, ys[xs <= a + end].mean() / c, (b + 1) / c, ys[xs >= b - end].mean() / c, (ys.max() - ys.min() + 1) / c))
+    return out
+
+
+def _pitch(n):
+    return n.findtext('pitch/step'), n.findtext('pitch/octave')
+
+
+def _same(a, b) -> bool:
+    """Two notes a tie may join: one step and octave, and no accidental printed on the second
+    that alters it otherwise (a tied note is not marked again: an arc to D sharp from D is a slur)."""
+    if _pitch(a) != _pitch(b):
+        return False
+    return b.find('accidental') is None or (a.findtext('pitch/alter') or '0') == (b.findtext('pitch/alter') or '0')
+
+
+def _mark(n, way: str):
+    if any(t.get('type') == way for t in n.findall('tie')):
+        return
+    import signs
+    t = n.makeelement('tie', {'type': way})
+    n.append(t)
+    nt = n.find('notations')
+    if nt is None:
+        nt = n.makeelement('notations', {})
+        n.append(nt)
+    nt.append(nt.makeelement('tied', {'type': way}))
+    n[:] = sorted(n, key=lambda el: signs.NOTE_ORDER.index(el.tag) if el.tag in signs.NOTE_ORDER else len(signs.NOTE_ORDER))
+
+
+def _tie(a, b):
+    _mark(a, 'start')
+    _mark(b, 'stop')
+    alter = a.findtext('pitch/alter')
+    p = b.find('pitch')
+    el = p.find('alter')
+    if alter and alter != '0':
+        if el is None:
+            el = p.makeelement('alter', {})
+            p.insert(1, el)
+        el.text = alter
+    elif el is not None:
+        p.remove(el)
+    acc = b.find('accidental')
+    if acc is not None:
+        b.remove(acc)
+
+
+def tie(lines: list[dict]) -> int:
+    """lines: a dict a line: 'found', 'il', 'right' (where its staves end), and 'notes':
+    [(staff key, head box, note element, onset order)] in reading order. Lines in order; a
+    staff key (part, staff number) is the same staff from line to line. Returns the ties made."""
+    made, hanging = 0, {}
+    for ln in lines:
+        il, notes = ln['il'], ln['notes']
+        # a tie left hanging at the last line's end: to the same pitch at this line's start
+        for (key, _), a in hanging.items():
+            firsts = [x for x in notes if x[0] == key]
+            if not firsts:
+                continue
+            x0 = min(x[1][0] for x in firsts)
+            b = next((x for x in firsts if x[1][0] - x0 < 1.5 * il and _same(a, x[2])), None)
+            if b is not None:
+                _tie(a, b[2])
+                made += 1
+        hanging = {}
+        for ax0, ay0, ax1, ay1, h in arcs(ln['found'], il):
+            # (an arc starts by its head, or past the note's dot; its ends curve off the head's
+            # middle by up to a space and a half, over or under it)
+            left = [x for x in notes if -0.8 * il <= ax0 - x[1][2] <= 2.8 * il and abs((x[1][1] + x[1][3]) / 2 - ay0) < 1.6 * il]
+            if not left:
+                continue
+            right = [x for x in notes if -0.8 * il <= x[1][0] - ax1 <= 1.5 * il and abs((x[1][1] + x[1][3]) / 2 - ay1) < 1.6 * il]
+            pairs = [(abs((a[1][1] + a[1][3]) / 2 - ay0) + abs((b[1][1] + b[1][3]) / 2 - ay1), a, b) for a in left for b in right
+                     if a[0] == b[0] and b[1][0] > a[1][2] and _same(a[2], b[2]) and b[3] > a[3]]
+            if pairs:
+                _, a, b = min(pairs, key=lambda p: p[0])
+                # (the next note of that pitch on the staff: an arc past it is a slur)
+                if not any(x[0] == a[0] and _pitch(x[2]) == _pitch(a[2]) and a[3] < x[3] < b[3] for x in notes):
+                    _tie(a[2], b[2])
+                    made += 1
+                continue
+            if not right and ax1 > ln['right'] - 1.5 * il:
+                a = min(left, key=lambda x: abs((x[1][1] + x[1][3]) / 2 - ay0))
+                if not any(x[0] == a[0] and x[1][0] > a[1][2] for x in notes):   # (its staff's last note)
+                    hanging[(a[0], _pitch(a[2]))] = a[2]
+    return made

@@ -19,6 +19,9 @@ src = (HERE / 'maskframe.py').read_text().split("SETS = Path")[0]
 exec(src)
 
 DIV = 24
+TIES = os.environ.get('OWN_TIES', '1') != '0'
+sys.path.insert(0, str(HERE))
+import ties
 WHYS = []
 TIME_DIGITS = {0xE080 + d: d for d in range(10)}
 
@@ -122,11 +125,19 @@ def read_page(d: Path):
     # parts: lines of n staves, n the usual: a keyboard's two staves one part; else a part a staff
     n = max(set(sizes), key=sizes.count)
     nparts = 1 if n == 2 else n
+    usual = [(0, k + 1) for k in range(n)] if nparts == 1 else [(k, 1) for k in range(n)]
+    extra = max(max(sizes, default=n) - n, 0)
     for sy in book.systems:
-        if len(sy.staves) == n:
-            sy.staff_parts = [(0, k + 1) for k in range(n)] if nparts == 1 else [(k, 1) for k in range(n)]
+        L = len(sy.staves)
+        if L >= n:
+            # (staves over the usual ones: a part that joins on this line, a voice over the
+            # piano, each a part of its own, so no staff takes another's clef)
+            sy.staff_parts = [(nparts + k, 1) for k in range(L - n)] + usual
+        elif nparts > 1:
+            sy.staff_parts = [(nparts - L + k, 1) for k in range(L)]   # (a part resting off the line: the lowest ones stay)
         else:
-            sy.staff_parts = [(min(k, nparts - 1), 1 if nparts > 1 else min(k + 1, 2)) for k in range(len(sy.staves))]
+            sy.staff_parts = [(0, k + 1) for k in range(L)]
+    nparts += extra
     # the skeleton
     root = ET.Element('score-partwise', version='3.1')
     pl = ET.SubElement(root, 'part-list')
@@ -136,23 +147,44 @@ def read_page(d: Path):
         ET.SubElement(sp, 'part-name').text = f'P{p + 1}'
         parts.append(ET.SubElement(root, 'part', id=f'P{p + 1}'))
     meter, number = None, 0
-    clefs_now, keys_now = {}, {}
+    clefs_now, keys_now, later_clefs, later_times = {}, {}, {}, {}
     guess = None
     attrs = []
     for sy in book.systems:
         found = book._found[sy.sheet - 1]
         il = sy.interline
         x0 = sy.stacks[0].left if sy.stacks else 0
-        first_attrs = {}
+        first_attrs, keys = {}, []
         attrs.append(first_attrs)
         for k, (top, bottom) in enumerate(sy.staves):
             pi, sn = sy.staff_parts[k]
             got = clef_of(found, top, bottom, x0, il)
             after = got[1] if got else x0
+            # a clef later in the line holds from where it stands until the next (at the bar
+            # after it when it stands past the bar's notes, a courtesy clef; in the bar, its
+            # notes after it are read in it)
+            for g in found.signs:
+                xc = (g[0] + g[2]) / 2
+                if g[4] not in signs.CLEFS or g[5] < rebar.SURE or g[0] < after + il \
+                        or not top - 1.5 * il <= (g[1] + g[3]) / 2 <= bottom + 1.5 * il:
+                    continue
+                j = next((j for j, st in enumerate(sy.stacks) if st.left <= xc < st.right), None)
+                if j is None:
+                    continue   # (past the line's end: the next line opens with it)
+                st = sy.stacks[j]
+                xs = [(h[0] + h[2]) / 2 for h in found.signs if (signs.HEADS[0] <= h[4] <= signs.HEADS[1] or h[4] in rebar.RESTS)
+                      and h[5] >= 0.5 and st.left <= (h[0] + h[2]) / 2 < st.right and top - 3 * il <= (h[1] + h[3]) / 2 <= bottom + 3 * il]
+                at = j if not any(x < xc for x in xs) else j + 1
+                if at < len(sy.stacks):
+                    later_clefs[(id(sy.stacks[at]), pi, sn)] = rebar.clef_at(g, top, il)
             key, after = key_of(found, top, bottom, after, il)
             weak = line_start(found, top, bottom, after - 0.3 * il, il, (signs.SHARP, signs.FLAT), 0.15)
             weak = [g for g in weak if g[0] - after < 3 * il]
             tm = time_of(found, top, bottom, after, il)
+            for st in sy.stacks[1:]:   # (a time signature changing later in the line)
+                t2 = time_of(found, top, bottom, st.left, il)
+                if t2:
+                    later_times[id(st)] = t2
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
                 a['clefs'][sn] = got[0]
@@ -161,6 +193,14 @@ def read_page(d: Path):
             a.setdefault('weak', set()).update(g[4] for g in weak)
             if tm and a['time'] is None:
                 a['time'] = tm
+            keys.append(key)
+        # (one key for the line: the one most of its staves show; on a tie, the one with signs,
+        # a key missed on a staff being likelier than one made up; a sharp seen on one staff
+        # of three is a misreading)
+        if len(keys) > 1 and len(set(keys)) > 1:
+            best = max(set(keys), key=lambda k_: (keys.count(k_), abs(k_)))
+            for a in first_attrs.values():
+                a['key'] = best
     if not any(a['time'] for fa in attrs for a in fa.values()):
         # (no time signature printed: the bar length the most bars the detector reads fit)
         for sy in book.systems:
@@ -210,12 +250,31 @@ def read_page(d: Path):
                         ET.SubElement(ce, 'line').text = str(cl[1])
                         if cl[2]:
                             ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
+                else:
+                    new = {sn: cl for (sid, p_, sn), cl in later_clefs.items() if sid == id(st) and p_ == pi}
+                    if id(st) in later_times:
+                        meter = later_times[id(st)][1]
+                        at = ET.SubElement(m, 'attributes')
+                        t = ET.SubElement(at, 'time')
+                        ET.SubElement(t, 'beats').text = str(meter[0])
+                        ET.SubElement(t, 'beat-type').text = str(meter[1])
+                    if new:
+                        at = m.find('attributes')
+                        at = ET.SubElement(m, 'attributes') if at is None else at
+                        for sn, cl in sorted(new.items()):
+                            clefs_now[(pi, sn)] = cl
+                            ce = ET.SubElement(at, 'clef', number=str(sn))
+                            ET.SubElement(ce, 'sign').text = cl[0]
+                            ET.SubElement(ce, 'line').text = str(cl[1])
+                            if cl[2]:
+                                ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
             number += 1
             for _ in range(multi.get(id(st), 1) - 1):   # (the rest's further bars, empty)
                 for part in parts:
                     ET.SubElement(part, 'measure', number=str(number + 1))
                 number += 1
-    read = 0
+    read, line_notes = 0, {}
+    rebar.OWN = True
     for sy in book.systems:
         for st in sy.stacks:
             for pi, part in enumerate(parts):
@@ -233,8 +292,48 @@ def read_page(d: Path):
                     WHYS.append(rebar.WHY[0] if rebar.WHY else '?')
                     continue
                 _, _, div = rebar._clefs_keys(part, st.measure)
-                rebar._write(m, r, div, st, length)
+                saved = list(m)
+                try:
+                    rebar._write(m, r, div, st, length)
+                except ValueError:   # (a length the divisions cannot hold: the bar left empty)
+                    m[:] = saved
+                    WHYS.append('length not in divisions')
+                    continue
                 read += 1
+                # (each note written beside its head, for the ties)
+                written = [n for n in m if n.tag == 'note']
+                heads = [(sn, h, (st.measure, e.onset)) for sn, voices in r for v in voices for e in v
+                         for h in (e.heads or [None])]
+                if len(written) == len(heads):
+                    line_notes.setdefault(id(sy), []).extend(
+                        ((pi, sn), h, n, at) for (sn, h, at), n in zip(heads, written) if h is not None)
+                    for sn, gx, notes in rebar.GRACES:   # (each before the note it leads to)
+                        nxt = [(h[0], k) for k, ((s_, h, _), n) in enumerate(zip(heads, written)) if s_ == sn and h is not None and h[0] >= gx]
+                        if not nxt:
+                            continue
+                        k = min(nxt)[1]
+                        while k and written[k].find('chord') is not None:
+                            k -= 1
+                        to = written[k]
+                        for i, (step, alter, octave, printed) in enumerate(notes):
+                            g = ET.Element('note')
+                            ET.SubElement(g, 'grace', slash='yes')
+                            if i:
+                                ET.SubElement(g, 'chord')
+                            pe = ET.SubElement(g, 'pitch')
+                            ET.SubElement(pe, 'step').text = step
+                            if alter:
+                                ET.SubElement(pe, 'alter').text = str(alter)
+                            ET.SubElement(pe, 'octave').text = str(octave)
+                            ET.SubElement(g, 'voice').text = to.findtext('voice') or '1'
+                            ET.SubElement(g, 'type').text = 'eighth'
+                            if printed:
+                                ET.SubElement(g, 'accidental').text = printed
+                            ET.SubElement(g, 'staff').text = str(sn)
+                            m.insert(list(m).index(to), g)
+    if TIES:
+        ties.tie([{'found': book._found[sy.sheet - 1], 'il': sy.interline, 'right': sy.stacks[-1].right if sy.stacks else 0,
+                   'notes': line_notes.get(id(sy), [])} for sy in book.systems])
     return ET.tostring(root), number, read
 
 
