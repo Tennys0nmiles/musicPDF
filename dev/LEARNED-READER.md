@@ -368,6 +368,19 @@ chrétiens (2 of 32: each triplet's first is a rest we do not see, so all its no
 third early), arioso (our frame cuts its lines), Mahler (56 of 74). On born-digital pages
 ours reads the image here; the shipped path reads the PDF's own drawing.
 
+**Does our reader know when it is wrong, and should Audiveris back it up?** (`dev/own/hybrid.py
+OWNRUN`: ownpage.py now lists each piece's unsure bars, those a part of which was written as
+it stands, guessed or not read.) Bars it reads cleanly are right 91% of the time (95-97% on
+iPhone and OpenScore), unsure ones 34%; 1074 of 7234 bars are unsure. Ours where clean and
+the shipped bar where unsure: 6326, against 6433 for what ships and 5987 ours alone. That
+wins on iPhone 1 (+16), iPhone 2 (+4) and old prints (+31) and loses elsewhere: what ships is
+already the other way round (Audiveris's frame, our reading of each bar, Audiveris's bar
+where ours gives up), and on clean prints Audiveris's frame (bars, parts, clefs, keys, ties)
+is the better one. Choosing per piece the better of the two would reach 6559 (+126): the
+target is to tell, page by page, whose frame to trust. On the 87 pieces ours reads with no
+unsure bar, ours alone has 2160 right against 2173 shipped: Audiveris could be skipped there
+for 13 bars.
+
 Tried and dropped: a bar's notes past its end placed by where they stand (+1 bar on Taint
 p4, and it squashed the long bars of scale exercises, lcme, that print a time signature).
 

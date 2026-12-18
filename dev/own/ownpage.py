@@ -19,6 +19,7 @@ src = (HERE / 'maskframe.py').read_text().split("SETS = Path")[0]
 exec(src)
 
 DIV = 24
+UNSURE = set()   # (bars, 0-based, a part of which was not read, written as it stands or guessed)
 TIES = os.environ.get('OWN_TIES', '1') != '0'
 sys.path.insert(0, str(HERE))
 import ties
@@ -290,7 +291,10 @@ def read_page(d: Path):
                     rebar.WHY.append(f'{type(e).__name__}: {e}'[:60])
                 if r is None:
                     WHYS.append(rebar.WHY[0] if rebar.WHY else '?')
+                    UNSURE.add(st.measure)
                     continue
+                if rebar.LOOSELY[0] or rebar.GUESSED[0]:
+                    UNSURE.add(st.measure)   # (written as it stands, or with a guess: a bar to check)
                 _, _, div = rebar._clefs_keys(part, st.measure)
                 saved = list(m)
                 try:
@@ -370,7 +374,7 @@ if __name__ == '__main__':
             else:
                 t = xbars.pooled(Path(truth).read_bytes())
                 total, ours = len(t), len(flags.matched(t, xbars.pooled(xml)))
-            row.update(bars=total, ours=ours, found=n, read=nread, gave=dict(collections.Counter(WHYS)))
+            row.update(bars=total, ours=ours, found=n, read=nread, gave=dict(collections.Counter(WHYS)), unsure=sorted(UNSURE))
         except Exception as e:
             row.update(error=f'{type(e).__name__}: {e}'[:120])
             traceback.print_exc()
@@ -378,6 +382,7 @@ if __name__ == '__main__':
             r = b.get(piece)
             row[run] = r['bars'] - len(r['bad']) - r['lost'] if r else None
         WHYS.clear()
+        UNSURE.clear()
         print(json.dumps(row), flush=True)
         with open(out / 'summary.jsonl', 'a') as f:
             f.write(json.dumps(row) + '\n')
