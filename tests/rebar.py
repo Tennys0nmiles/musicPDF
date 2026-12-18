@@ -247,8 +247,14 @@ def timing(checks: dict):
     high = [ev(0, 240 + 60 * k, E, 40, beam={2}) for k in range(4)]
     got = onsets(low + high)
     checks[f"a line crossing from one hand's staff to the other's ({got})"] = got == ["0", "1/8", "1/4", "3/8", "0", "1/2", "5/8", "3/4", "7/8"]
+    # (with no voice filling the bar: read as one line passing from staff to staff, the
+    # staves' voices end to start (MUSICPDF_CROSSING); without that rule, not read)
     got = onsets(low[:4] + high)
-    checks[f"... but not with no voice filling the bar ({got})"] = got is None
+    checks[f"... and with no voice filling the bar, as one line ({got})"] = got == ["0", "1/8", "1/4", "3/8", "1/2", "5/8", "3/4", "7/8"]
+    rebar.CROSSING = False
+    got = onsets(low[:4] + high)
+    rebar.CROSSING = True
+    checks[f"... but not so without the crossing rule ({got})"] = got is None
     # a half note's hole filled with ink: read as a quarter, the bar is a beat short
     short = [ev(0, 0, Q, 40, shape=rebar.BLACK)] + [ev(0, 160 + 60 * k, E, 40, beam={1}) for k in range(4)]
     got = onsets(short), onsets(short, rebar._fill_a_half)
