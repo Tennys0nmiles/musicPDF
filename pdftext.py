@@ -72,6 +72,11 @@ OCTAVE_CLEFS = {0xE050: (0xE052, 0xE053), 0xE07A: (0xE052, 0xE053), 0xE062: (0xE
                 0xE07C: (0xE064, 0xE065)}
 
 
+# Older LilyPond sets its digits (a time signature's, a fingering's) in a font of their own,
+# feta-alphabet, as plain text: without them a time signature on such a page went unread.
+ALPHABET_DIGITS = os.environ.get("MUSICPDF_LILY_DIGITS", "1") != "0"
+
+
 def lily_encodings(pdf: Path) -> dict[str, dict[int, str]]:
     """{font name as the PDF gives it (subset prefix and all): {code: glyph name}} for the
     LilyPond music fonts whose encoding the PDF spells out (objects not packed into
@@ -178,9 +183,16 @@ class PdfText:
                 out, music = [], []
                 gap = True   # a space (or line break) since the last character kept
                 last = -1    # index of the last character kept
+                digits = []   # (older LilyPond's digits, in its feta-alphabet font)
                 for j in range(tp.count_chars()):
                     if lily and not raw.FPDFText_IsGenerated(tp.raw, j):
                         raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
+                        u = raw.FPDFText_GetUnicode(tp.raw, j)
+                        if ALPHABET_DIGITS and 0x30 <= u <= 0x39 and re.search(r"feta-alphabet", name.value.decode("latin-1")):
+                            l, b, r, t = tp.get_charbox(j)
+                            digits.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, 0xE080 + u - 0x30))
+                            gap = True
+                            continue
                         if re.search(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
                             u = raw.FPDFText_GetUnicode(tp.raw, j)
                             sign = LILY.get(lily_names(tp, j).get(u, ""))
@@ -223,6 +235,13 @@ class PdfText:
                     italic = bool(flags.value & 64) or bool(re.search(r"Ital|Obli|Slant|Kursiv", font))
                     out.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, ch, j, gap, last, italic))
                     gap, last = False, j
+                if digits:
+                    # a time signature's digit stands two spaces high, twice a black head; a
+                    # fingering's, in the same font, about one
+                    heads = sorted(g[3] - g[1] for g in music if g[4] == 0xE0A4)
+                    if heads:
+                        h = heads[len(heads) // 2]
+                        music += [g for g in digits if g[3] - g[1] > 1.5 * h]
                 if music:
                     music += _dropped_twins(page, music, left, top, k, raw, ctypes, lily)
                 if lily:
