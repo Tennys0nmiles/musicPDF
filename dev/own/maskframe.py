@@ -72,6 +72,7 @@ DETAIL = []
 FULL = []   # per system: (its staves, its bar ends' x, its left edge), mask cells
 STEMS = os.environ.get('STEMS', '1') == '1'
 CONTENT = os.environ.get('CONTENT', '1') == '1'
+END = os.environ.get('END', '1') == '1'
 BRACES = os.environ.get('BRACES', '1') == '1'
 UNION = os.environ.get('UNION', '1') == '1'
 UNIFORM = os.environ.get('UNIFORM', '1') == '1'
@@ -95,6 +96,8 @@ def frame(found):
     # a staff's bottom line, no head at either end)
     heads = [((g[0] + g[2]) / 2 * c, (g[1] + g[3]) / 2 * c) for g in found.signs if 0xE0A0 <= g[4] <= 0xE0FF and g[5] >= 0.5]
     rests = [((g[0] + g[2]) / 2 * c, (g[1] + g[3]) / 2 * c) for g in found.signs if 0xE4E0 <= g[4] <= 0xE4FF and g[5] >= 0.5]
+    # (a number over a bar: the bar count of a multi-bar rest, whose bar the detector may not see)
+    numbers = [((g[0] + g[2]) / 2 * c, (g[1] + g[3]) / 2 * c) for g in found.signs if 0xE080 <= g[4] <= 0xE089 and g[5] >= 0.5]
     slab, _ = ndimage.label(ndimage.binary_closing(found.masks['stem'], structure=np.ones((max(3, int(0.6 * sp)), 1))))
     if STEMS:
         for sl in ndimage.find_objects(slab):
@@ -172,12 +175,22 @@ def frame(found):
                 cols.append([x])
         left = min(staves[k][2] for k in ks)
         cols = [col for col in cols if np.mean(col) - left > 2 * sp]   # (the line's opening stroke)
+        y0 = min(y_at(staves[k][0], left) for k in ks) - 2 * sp
+        y1 = max(y_at(staves[k][1], left) for k in ks) + 2 * sp
+        marks = sorted(x for x, y in heads + rests if y0 <= y <= y1)
+        counts = sorted(x for x, y in numbers if y0 <= y <= y1)   # (a multi-bar rest's count, a time signature)
+        if END:
+            # (notes past the last barline found: the staff's end closes their bar, its barline
+            # unseen, as the final one of a piece often is)
+            right = max(staves[k][3] for k in ks)
+            last = np.mean(cols[-1]) if cols else left
+            over = [x for x, y in numbers if y0 <= y < y0 + 2 * sp]   # (a multi-bar rest's count; not a courtesy time signature)
+            if right - last > 2 * sp and any(last < m < right for m in marks + over):
+                cols.append([right])
         if CONTENT:
             # (a column with no note or rest since the one before ends no bar: a repeat sign
             # after the line's clef and key)
-            y0 = min(y_at(staves[k][0], left) for k in ks) - 2 * sp
-            y1 = max(y_at(staves[k][1], left) for k in ks) + 2 * sp
-            marks = sorted(x for x, y in heads + rests if y0 <= y <= y1)
+            marks = sorted(marks + counts)
             kept, prev = [], left
             for col in cols:
                 x = np.mean(col)

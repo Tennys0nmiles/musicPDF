@@ -23,23 +23,24 @@ WHYS = []
 TIME_DIGITS = {0xE080 + d: d for d in range(10)}
 
 
-def line_start(found, top, bottom, x0, il, kinds):
+def line_start(found, top, bottom, x0, il, kinds, least=0.5):
     """Signs of the given codes on a staff from its start, before the first head (page px)."""
     heads = [g for g in found.signs if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= 0.5
              and top - 3 * il <= (g[1] + g[3]) / 2 <= bottom + 3 * il and g[0] > x0]
     first = min((g[0] for g in heads), default=x0 + 30 * il)
-    return [g for g in found.signs if g[4] in kinds and g[5] >= 0.5 and x0 - 2 * il <= g[0] < first
+    return [g for g in found.signs if g[4] in kinds and g[5] >= least and x0 - 2 * il <= g[0] < first
             and top - 1.5 * il <= (g[1] + g[3]) / 2 <= bottom + 1.5 * il]
 
 
 def clef_of(found, top, bottom, x0, il):
-    cs = sorted(line_start(found, top, bottom, x0, il, signs.CLEFS), key=lambda g: g[0])
+    # (every line opens with a clef: the likeliest at its start, however faint the detector's score)
+    cs = [g for g in line_start(found, top, bottom, x0, il, signs.CLEFS, 0.15) if g[0] < x0 + 4 * il]
     if not cs:
         return None
-    g = cs[0]
+    g = max(cs, key=lambda g: g[5])
     sign, line, octave = signs.CLEFS[g[4]]
-    if line is None:   # (a C clef: its middle on the line it names)
-        line = 5 - round(((g[1] + g[3]) / 2 - top) / il)
+    if line is None:   # (a C clef: tenor where it stands high, else alto, the two in use)
+        line = 4 if ((g[1] + g[3]) / 2 - top) / il < 1.6 else 3
     return (sign, line, octave), g[2]
 
 
@@ -103,6 +104,21 @@ def read_page(d: Path):
                 stacks.append(omr.Stack(measure=0, left=int(x0), right=int(x / c), slots=[]))
                 x0 = x / c
             book.systems.append(omr.System(sheet=i + 1, staves=staves, stacks=stacks))
+    # multi-bar rests: a number over a bar with no head in it (its rest bar the detector may miss)
+    multi = {}
+    for sy in book.systems:
+        found = book._found[sy.sheet - 1]
+        il = sy.interline
+        top, bottom = sy.staves[0][0], sy.staves[-1][1]
+        for st in sy.stacks:
+            inside = lambda g: st.left < (g[0] + g[2]) / 2 < st.right
+            if any(signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= 0.5 and inside(g)
+                   and top - 3 * il <= (g[1] + g[3]) / 2 <= bottom + 3 * il for g in found.signs):
+                continue
+            ds = sorted((g for g in found.signs if g[4] in TIME_DIGITS and g[5] >= 0.5 and inside(g)
+                         and top - 4 * il <= (g[1] + g[3]) / 2 < top), key=lambda g: g[0])
+            if ds and ds[0][0] > sy.stacks[0].left + 3 * il:   # (not at the line's start: a bar number)
+                multi[id(st)] = int(''.join(str(TIME_DIGITS[g[4]]) for g in ds))
     # parts: lines of n staves, n the usual: a keyboard's two staves one part; else a part a staff
     n = max(set(sizes), key=sizes.count)
     nparts = 1 if n == 2 else n
@@ -120,7 +136,7 @@ def read_page(d: Path):
         ET.SubElement(sp, 'part-name').text = f'P{p + 1}'
         parts.append(ET.SubElement(root, 'part', id=f'P{p + 1}'))
     meter, number = None, 0
-    clefs_now = {}
+    clefs_now, keys_now = {}, {}
     guess = None
     attrs = []
     for sy in book.systems:
@@ -134,12 +150,15 @@ def read_page(d: Path):
             got = clef_of(found, top, bottom, x0, il)
             after = got[1] if got else x0
             key, after = key_of(found, top, bottom, after, il)
+            weak = line_start(found, top, bottom, after - 0.3 * il, il, (signs.SHARP, signs.FLAT), 0.15)
+            weak = [g for g in weak if g[0] - after < 3 * il]
             tm = time_of(found, top, bottom, after, il)
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
                 a['clefs'][sn] = got[0]
             if a['key'] is None or abs(key) > abs(a['key']):
                 a['key'] = key
+            a.setdefault('weak', set()).update(g[4] for g in weak)
             if tm and a['time'] is None:
                 a['time'] = tm
     if not any(a['time'] for fa in attrs for a in fa.values()):
@@ -166,7 +185,13 @@ def read_page(d: Path):
                     a = first_attrs.get(pi, {'clefs': {}, 'key': 0, 'time': None})
                     at = ET.SubElement(m, 'attributes')
                     ET.SubElement(at, 'divisions').text = str(DIV)
-                    ET.SubElement(ET.SubElement(at, 'key'), 'fifths').text = str(a['key'] or 0)
+                    # (a line where no key is read keeps the last: a key signature missed is likelier than C major)
+                    # (only where the detector half sees the key's accidentals: a key change to C
+                    # shows none, and its naturals the detector may miss as well)
+                    last = keys_now.get(pi, 0)
+                    kind = signs.SHARP if last > 0 else signs.FLAT
+                    keys_now[pi] = a['key'] or (last if last and kind in a.get('weak', ()) else 0)
+                    ET.SubElement(ET.SubElement(at, 'key'), 'fifths').text = str(keys_now[pi])
                     if a['time']:
                         meter = a['time'][1]
                     if meter is None:
@@ -186,11 +211,15 @@ def read_page(d: Path):
                         if cl[2]:
                             ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
             number += 1
+            for _ in range(multi.get(id(st), 1) - 1):   # (the rest's further bars, empty)
+                for part in parts:
+                    ET.SubElement(part, 'measure', number=str(number + 1))
+                number += 1
     read = 0
     for sy in book.systems:
         for st in sy.stacks:
             for pi, part in enumerate(parts):
-                if not any(p_ == pi for p_, _ in sy.staff_parts):
+                if not any(p_ == pi for p_, _ in sy.staff_parts) or id(st) in multi:
                     continue
                 m = part.findall('measure')[st.measure]
                 length = rebar._meter(part, st.measure)
@@ -210,22 +239,46 @@ def read_page(d: Path):
 
 
 if __name__ == '__main__':
+    # ownpage.py SET [PIECE...]: every piece of the set when none is named. BEFORE: runs to set
+    # beside ours (default s11-all,ha7z-0: what ships, and Audiveris with no re-reader); OUT:
+    # where the readings go, with summary.jsonl, a line a piece.
+    import collections, traceback
     SETS = Path('/internal/sheets-test/kept/sets')
     s = sys.argv[1]
     args = dict(a.split('=') for a in (SETS / s / 'args.txt').read_text().split())
-    before = {r['stem']: r for r in flags.judge([Path(f'/internal/sheets-test/work/flags/{os.environ.get("BEFORE", "s4z-doubt")}/{s}')], {})}
-    for piece in sys.argv[2:]:
+    midi = dict(x.split('=') for x in (SETS / 'mid-mut.txt').read_text().split()) if s in ('devmu', 'mut5') else {}
+    runs = os.environ.get('BEFORE', 's11-all,ha7z-0').split(',')
+    before = {}
+    for run in runs:
+        d = Path(f'/internal/sheets-test/work/flags/{run}/{s}')
+        if (d / 'reasons.json').exists():
+            before[run] = {r['stem']: r for r in flags.judge([d], midi)}
+    out = Path(os.environ.get('OUT', '/tmp/ownpage')) / s
+    out.mkdir(parents=True, exist_ok=True)
+    pieces = sys.argv[2:] or sorted(Path(k).stem for k in args if (SETS / s / 'keep' / Path(k).stem).is_dir())
+    for piece in pieces:
         d = SETS / s / 'keep' / piece
         truth = next(v for k, v in args.items() if Path(k).stem == piece)
-        xml, n, nread = read_page(d)
-        out = Path(os.environ.get('OUT', '/tmp/ownpage')); out.mkdir(exist_ok=True)
-        (out / f'{piece}.musicxml').write_bytes(xml)
-        t = xbars.pooled(Path(truth).read_bytes())
-        r = xbars.pooled(xml)
-        right = flags.matched(t, r)
-        b = before.get(piece)
-        print(f'{piece}: ours {len(right)} of {len(t)} right ({n} bars found, {nread} part-bars read); '
-              f'Audiveris + repairs {b["bars"] - len(b["bad"]) - b["lost"] if b else "?"}', flush=True)
-        import collections
-        print('   gave up:', dict(collections.Counter(WHYS).most_common(6)))
+        row = {'set': s, 'piece': piece}
+        try:
+            xml, n, nread = read_page(d)
+            (out / f'{piece}.musicxml').write_bytes(xml)
+            if midi:
+                sys.path.insert(0, '/internal/sheets-test/harness')
+                import midibars
+                total, wrong = midibars.judge(xml, midi[piece])
+                ours = total - len(wrong)
+            else:
+                t = xbars.pooled(Path(truth).read_bytes())
+                total, ours = len(t), len(flags.matched(t, xbars.pooled(xml)))
+            row.update(bars=total, ours=ours, found=n, read=nread, gave=dict(collections.Counter(WHYS)))
+        except Exception as e:
+            row.update(error=f'{type(e).__name__}: {e}'[:120])
+            traceback.print_exc()
+        for run, b in before.items():
+            r = b.get(piece)
+            row[run] = r['bars'] - len(r['bad']) - r['lost'] if r else None
         WHYS.clear()
+        print(json.dumps(row), flush=True)
+        with open(out / 'summary.jsonl', 'a') as f:
+            f.write(json.dumps(row) + '\n')

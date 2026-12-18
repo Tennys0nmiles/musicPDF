@@ -255,6 +255,59 @@ So: "does not add up" is where Audiveris still earns its place (490 part-bars ri
 the frame. On iPhone photos, what is left is small: 74 bars that do not add up, 34 staves
 read empty (a whole-bar rest the detector does not see?), 15 with no clef.
 
+### Our reader with no Audiveris, on every set (2026-12-18, late night)
+
+`dev/own/ownpage.py SET` on all 226 pieces (7208 bars; one process a piece, six at a time:
+about 17 minutes), `dev/own/own_tally.py OUT` to sum. Born-digital sets read from the image
+here, not the PDF. Four fixes to the prototype on the way, +267 bars and none lost:
+
+- every line opens with a clef: the likeliest clef sign at its start, however faint (an alto
+  clef at 0.34 was ignored and the line read in treble), alto or tenor by height;
+- a line where no key signature is read keeps the last key only if the detector half sees
+  its accidentals there (keeping it always cost real changes to C: Mahler, Schumann);
+- a number over a bar with no head, away from the line's start, is a multi-bar rest of that
+  many bars (the detector reads the number, 0.96, and misses the bar under it);
+- notes after a line's last barline found: the staff's end closes their bar.
+
+| set | ours, no Audiveris | Audiveris alone (no re-reader) | what ships |
+|---|---|---|---|
+| iPhone 1 | 1220 of 1357 (90%) | 1240 | 1270 |
+| iPhone 2 | 1218 of 1324 (92%) | 1232 | 1269 |
+| old prints | 197 of 530 | 109 | 253 |
+| the owner's songs | 45 of 51, 32 of 41 | 9, 15 | 50, 37 |
+| real scans, real photos | 83, 84 of 121 | 94, 88 | 109, 105 |
+| OpenScore (simulated / PDF image) | 266 of 410, 288 of 466 | 382, - | 397, 438 |
+| Mutopia (simulated / PDF image) | 252, 248 of 545 | 378, - | 401, 425 |
+| MuseScore set, set 3 | 603 of 727, 823 of 970 | - | 710, 969 |
+| all | 5359 of 7208 (74%) | | 6433 (89%) |
+
+Ours alone beats Audiveris alone on 57 of the 140 scan and photo pieces and ties on 17. Where
+it falls behind: a bar it cannot read is empty, with nothing to fall back on (949 part-bars
+"do not add up"); 51 pieces still have the wrong bar count; parts are guessed from the line
+pattern (voice and piano lines, a part's staff missing on some lines).
+
+Why ours does not add up where Audiveris's reading does (`dev/own/addup.py SET OUT`,
+`addup_tally.py OUT`: our events against Audiveris's chords, staff by staff, 11 sets):
+
+| cause | part-bars | Audiveris right |
+|---|---|---|
+| triplets with no 3 printed (Rimsky-Korsakov, Tchaikovsky, Minuit) | 241 | 70% |
+| a sign too many or a chord split (old prints) | 104 | 28% |
+| the bar is short as printed (pickups, bars split at repeats) | 88 | 84% |
+| a beam not seen (Fauré: one stem through both staves, the beam above) | 87 | 87% |
+| a note or rest not seen | 80 | 39% |
+| every length right, the voices do not fit | 76 | 67% |
+| a dot not seen | 35 | 37% |
+
+"No staff for the part" (742 part-bars) was mostly not a give-up: ~73 a part not printed on
+that line, ~384 Audiveris numbering one instrument differently line to line (read under the
+other number, joined at the end), ~285 a broken Audiveris frame (arioso, lcme, pol002-018).
+
+Bars Audiveris had right and ours (re-reading every bar) wrong: 12 of 4526 (`ownvs.py` with
+LIST=lost, `lostbars.py`): 5 accidentals, 3 notes far out on ledger lines missed, 2 dotted
+rhythms a sixteenth late (pol019), 1 a third off (pol009). 40 more differ but are both right
+(lengths, voices or ties, which the judge does not score).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
