@@ -112,8 +112,9 @@ def _joined(pieces: list, il: float, found=None) -> list:
         if STEM_GAPS and getattr(found, "exact", False) else None
 
     def bridged(x, y0, y1):
+        # (a head inside the gap, not the one a piece ends at: a stem ends at its head's middle)
         return y1 - y0 <= 0.5 * il or heads is None \
-            or any(abs(hx - x) <= 1.2 * il and y0 - 0.5 * il <= hy <= y1 + 0.5 * il for hx, hy in heads)
+            or any(abs(hx - x) <= 1.2 * il and y0 + 0.25 * il < hy < y1 - 0.25 * il for hx, hy in heads)
 
     for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
         for i, (ox, otop, obottom) in enumerate(out):
@@ -616,6 +617,8 @@ def _beamed_threes(events: list[Event], il: float, together: bool = False) -> li
             if together and not all(all(a.beams & b.beams for a, b in zip(h, h[1:]))
                                     for h in ([e for e in t if e.heads] for t in threes)):
                 continue
+            if together and any(e.beams & beams[a] for a, t in enumerate(threes) for e in row if all(e is not f for f in t)):
+                continue   # (and a beam of their own: three of six eighths under one beam are no triplet)
             for t in threes:
                 n += 1
                 for e in t:
