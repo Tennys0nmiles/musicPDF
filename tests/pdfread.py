@@ -100,4 +100,10 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["MUSICPDF_PDF_FOUND"] = "0"
     check("MUSICPDF_PDF_FOUND=0: none given", pdfread.found(book, 0) is None)
 
+# a head LilyPond sets twice for two voices is read once; a chord's second, a step off, is kept
+head = (100.0, 100.0, 113.0, 111.0, 0xE0A4, 1.0)
+twins = pdfread._one_of_twins([head, tuple(head), (100.0, 105.0, 113.0, 116.0, 0xE0A4, 1.0),
+                               (100.0, 100.0, 113.0, 111.0, 0xE0A3, 1.0)], 10.0)
+check("a head set twice read once, a step away and another shape kept", len(twins) == 3)
+
 sys.exit(1 if failed else 0)

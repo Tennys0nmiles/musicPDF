@@ -91,7 +91,8 @@ def _music(book: Book) -> dict[int, list[tuple]]:
     for i in sorted(set(music) - set(book._found)):
         got = pdfread.found(book, i)
         if got is not None:
-            got.signs += _tuplet_threes(book, i)
+            if not pdfread.THREES:   # (pdfread gives a triplet's 3 itself)
+                got.signs += _tuplet_threes(book, i)
             book._found[i] = got
     if book.pages and os.environ.get("MUSICPDF_BD_DETECT", "0") == "1":
         # A born-digital page: its signs are the PDF's own, exact; what the PDF draws as lines

@@ -33,6 +33,31 @@ SP = 12        # (the detector's pixels a staff space, and its stride: detector.
 STRIDE = 2
 
 
+THREES = os.environ.get("MUSICPDF_PDF_THREES", "1") != "0"
+EXACT = os.environ.get("MUSICPDF_PDF_EXACT", "1") != "0"   # (0: read as a detector's signs are, every guess open)
+# LilyPond sets a head two voices share twice, one on the other (a dot too): on the page, and
+# to the detector, one head with two stems. Read as two, a chord's head, the voices were not
+# parted. Our own reader with no Audiveris: +54 bars on the born-digital sets (Rimsky-Korsakov
+# 32 -> 82). The shipped path, which starts from Audiveris's notes: Mutopia 426 -> 424, so
+# off there for now (dev/own/ownpage.py sets it). MUSICPDF_PDF_ONE_OF_TWINS=1/0 overrides.
+ONE_OF_TWINS = os.environ.get("MUSICPDF_PDF_ONE_OF_TWINS", "0") == "1"
+
+
+def _one_of_twins(signs: list[tuple], space: float) -> list[tuple]:
+    """The signs, a sign set again over one of its own code (centres within 0.15 space) left out."""
+    out, seen = [], {}
+    tol = 0.15 * space
+    for g in signs:
+        cx, cy = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+        key = (g[4], round(cx / tol), round(cy / tol))
+        near = [seen.get((g[4], key[1] + a, key[2] + b)) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+        if any(o is not None and abs(o[0] - cx) <= tol and abs(o[1] - cy) <= tol for o in near):
+            continue
+        seen[key] = (cx, cy)
+        out.append(g)
+    return out
+
+
 def found(book, i: int):
     """Page i of a born-digital PDF as detector.Found (signs, masks, space, cell); None for a
     page the PDF does not set and draw itself (a scan, a photo) or when switched off."""
@@ -64,8 +89,15 @@ def found(book, i: int):
     for x0, y0, x1, y1, bulge in shapes.curves:
         _curve(masks["slurTie"], x0, y0, x1, y1, bulge, cell)
     signs = [(*g[:4], AS_DETECTOR.get(g[4], g[4]) if DETECTOR_CODES else g[4], 1.0) for g in music[i]]
+    if ONE_OF_TWINS:
+        signs = _one_of_twins(signs, shapes.space)
     found = detector.Found(signs=signs, space=shapes.space, masks=masks, cell=cell)
-    found.exact = True   # (every sign and stroke as printed: the re-reader need not guess at faint or half-seen ones)
+    found.exact = EXACT   # (every sign and stroke as printed: the re-reader need not guess at faint or half-seen ones)
+    if THREES:
+        # (a triplet's 3 a PDF sets in text, not in the music font, as the detector would see
+        # it: whoever reads the page gets it with the signs)
+        import signs as _signs
+        found.signs += _signs._tuplet_threes(book, i)
     return found
 
 

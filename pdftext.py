@@ -75,6 +75,10 @@ OCTAVE_CLEFS = {0xE050: (0xE052, 0xE053), 0xE07A: (0xE052, 0xE053), 0xE062: (0xE
 # Older LilyPond sets its digits (a time signature's, a fingering's) in a font of their own,
 # feta-alphabet, as plain text: without them a time signature on such a page went unread.
 ALPHABET_DIGITS = os.environ.get("MUSICPDF_LILY_DIGITS", "1") != "0"
+# LilyPond's braces (glyphs "brace<n>", in Emmentaler-Brace or, older, Aybabtu) as SMuFL's
+# brace: what joins a piano's staves into one part. Without them a LilyPond page read from its
+# own signs timed each hand alone.
+LILY_BRACES = os.environ.get("MUSICPDF_LILY_BRACES", "1") != "0"
 
 
 def lily_encodings(pdf: Path) -> dict[str, dict[int, str]]:
@@ -90,7 +94,7 @@ def lily_encodings(pdf: Path) -> dict[str, dict[int, str]]:
     objs = {int(m.group(1)): m.group(2) for m in re.finditer(rb"(\d+) 0 obj(.*?)endobj", data, re.S)}
     out = {}
     for body in objs.values():
-        m = re.search(rb"/BaseFont\s*/([^\s/<>\[\]()]*(?:Emmentaler|emmentaler|feta)[^\s/<>\[\]()]*)", body)
+        m = re.search(rb"/BaseFont\s*/([^\s/<>\[\]()]*(?:Emmentaler|emmentaler|feta|Aybabtu|aybabtu)[^\s/<>\[\]()]*)", body)
         if not m or b"alphabet" in m.group(1):
             continue
         enc = re.search(rb"/Encoding\s*(\d+)\s+0\s+R", body)
@@ -193,9 +197,10 @@ class PdfText:
                             digits.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, 0xE080 + u - 0x30))
                             gap = True
                             continue
-                        if re.search(r"(Emmentaler|emmentaler|feta)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
+                        if re.search(r"(Emmentaler|emmentaler|feta|Aybabtu|aybabtu)(?!-alphabet)", name.value.decode("latin-1").split("+", 1)[-1]):
                             u = raw.FPDFText_GetUnicode(tp.raw, j)
-                            sign = LILY.get(lily_names(tp, j).get(u, ""))
+                            glyph = lily_names(tp, j).get(u, "")
+                            sign = LILY.get(glyph) or (0xE000 if LILY_BRACES and re.fullmatch(r"brace\d+", glyph) else None)
                             if not sign and 0x30 <= u <= 0x39 and u not in lily_names(tp, j):
                                 sign = 0xE080 + u - 0x30   # its digits keep their own codes (a time signature's)
                             if sign:

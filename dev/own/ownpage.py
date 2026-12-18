@@ -137,6 +137,8 @@ def read_page(d: Path):
         # (an experiment: a born-digital page read from the PDF's own signs and strokes, as
         # pdfread gives them to the shipped path: a detector that misses nothing)
         import pdfread, pdftext
+        if os.environ.get("MUSICPDF_PDF_ONE_OF_TWINS", "1") != "0":
+            pdfread.ONE_OF_TWINS = True   # (a head LilyPond sets twice read once: +54 bars here)
         book.text = None
         for a in (d.parent.parent / 'args.txt').read_text().split():
             if Path(a.split('=')[0]).stem == d.name:

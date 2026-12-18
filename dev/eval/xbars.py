@@ -4,7 +4,9 @@ pooled, a bar right when their starts and pitches equal the answer's (as audit.c
 import sys
 from collections import Counter
 from pathlib import Path
-sys.path.insert(0, '/home/xesun/projects/transposer')
+# (the code this file came with: a snapshot under test, not the working copy, whose modules
+# would otherwise stand in for the snapshot's when imported after this)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import audit
 
 
