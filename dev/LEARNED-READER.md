@@ -437,6 +437,21 @@ stem down and a bass stem up joined), even with the gap required to lie between 
 (`rebar.THROUGH_GAP`, 2.2). Also tried: tuplets other than 3 (2, 4, 5, 6, 7, the number
 read as n notes in the time of 3 or 4) in our own reader: +4, -2; not kept.
 
+**If the detector reads everything right, why any errors?** Measured: our reader given the
+PDF's own signs and strokes (`OWN_EXACT=1`: pdfread.found, as the shipped path gets them on a
+born-digital page), a detector that misses nothing, reads 2194 of the 2708 bars of the four
+born-digital sets right; with the detector, 2323. The errors are in what is made of the signs:
+the frame, parts, voices and timing. And of the 122 bars, in rhythm, what ships has right and
+ours alone not, 114 were bars our reader could not make add up (written loose).
+
+**Why Audiveris times some bars better: it times a piano's two staves together.** Ours made a
+part of each staff when a line had other than two staves, so a voice over a piano was three
+parts and each hand was timed alone: no column of the other hand to start a note with, no
+beam across. Now the staves a brace joins at the line's start are one part (`ownpage.BRACED`):
++57 bars, 3 lost, 6259 ours alone; Fauré 31 -> 46 of 48 (what ships has), Mahler 57 -> 65.
+Tried: every staff of a line one part (Audiveris's slots run over the whole line): +6, -14,
+a bar then fails when any one staff does.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

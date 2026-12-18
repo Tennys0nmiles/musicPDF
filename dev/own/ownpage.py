@@ -22,6 +22,8 @@ DIV = 24
 UNSURE = set()   # (bars, 0-based, a part of which was not read, written as it stands or guessed)
 TIES = os.environ.get('OWN_TIES', '1') != '0'
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
+EXACT = os.environ.get('OWN_EXACT', '0') == '1'
+BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 sys.path.insert(0, str(HERE))
 import ties
 WHYS = []
@@ -106,8 +108,16 @@ def read_page(d: Path):
     book.pages, book.heads, book.systems, book._found, book.partly = pages, [], [], {}, set()
     bars = []   # (system, stack)
     sizes = []
+    if EXACT:
+        # (an experiment: a born-digital page read from the PDF's own signs and strokes, as
+        # pdfread gives them to the shipped path: a detector that misses nothing)
+        import pdfread, pdftext
+        book.text = None
+        for a in (d.parent.parent / 'args.txt').read_text().split():
+            if Path(a.split('=')[0]).stem == d.name:
+                book.text = pdftext.PdfText(Path(a.split('=')[0]), omr.DPI) or None
     for i, g in enumerate(pages):
-        found = detector.page(g, None)
+        found = (pdfread.found(book, i) if EXACT else None) or detector.page(g, None)
         book._found[i] = found
         FULL.clear()
         frame(found)
@@ -143,6 +153,25 @@ def read_page(d: Path):
     n = max(set(sizes), key=sizes.count)
     nparts = 1 if n == 2 else n
     usual = [(0, k + 1) for k in range(n)] if nparts == 1 else [(k, 1) for k in range(n)]
+    if BRACED and n > 2:
+        # (the staves a brace joins at the line's start are one part, a keyboard's: a voice
+        # over a piano is two parts, the piano's two staves timed together, as Audiveris does)
+        def braced(sy):
+            il, x0 = sy.interline, sy.stacks[0].left if sy.stacks else 0
+            return tuple(sorted({tuple(ks) for g in book._found[sy.sheet - 1].signs if g[4] == 0xE000 and g[5] >= 0.5
+                                 and abs(g[2] - x0) < 6 * il and (g[1] + g[3]) / 2 > sy.staves[0][0] - 2 * il
+                                 and (g[1] + g[3]) / 2 < sy.staves[-1][1] + 2 * il
+                                 for ks in [[k for k, (t, b) in enumerate(sy.staves) if t >= g[1] - il and b <= g[3] + il]]
+                                 if len(ks) >= 2}))
+        shapes = [braced(sy) for sy in book.systems if len(sy.staves) == n]
+        shape = max(set(shapes), key=shapes.count) if shapes else ()
+        if shape and all(not set(a) & set(b) for a in shape for b in shape if a != b):
+            usual, k, pi = [], 0, 0
+            while k < n:
+                group = next((g for g in shape if g[0] == k), (k,))
+                usual += [(pi, j + 1) for j in range(len(group))]
+                k, pi = k + len(group), pi + 1
+            nparts = pi
     extra = max(max(sizes, default=n) - n, 0)
     for sy in book.systems:
         L = len(sy.staves)
@@ -151,7 +180,7 @@ def read_page(d: Path):
             # piano, each a part of its own, so no staff takes another's clef)
             sy.staff_parts = [(nparts + k, 1) for k in range(L - n)] + usual
         elif nparts > 1:
-            sy.staff_parts = [(nparts - L + k, 1) for k in range(L)]   # (a part resting off the line: the lowest ones stay)
+            sy.staff_parts = usual[n - L:]   # (a part resting off the line: the lowest ones stay)
         else:
             sy.staff_parts = [(0, k + 1) for k in range(L)]
     nparts += extra
