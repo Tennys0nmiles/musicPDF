@@ -509,6 +509,31 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
        layouts; these misses come from the count or the H-bar's own barline being missed.
    - Tools (in the session scratch, not the repo): fresh reads of kept page images with a
      changed cut, scored per page; `why.py` now takes `REPO` to run a snapshot.
+18. **The re-reader: one search for what was misread, and notes kept to their own system**
+   (2026-12-18). Steps 1 and 2 of the plan for our own reader (`dev/LEARNED-READER.md`,
+   Stage 3). All in `rebar.py`, each behind a switch (all on):
+   - `SEARCH`: a bar that does not add up is read as its likeliest misreading. Each
+     correction has a cost (`_corrections`): a dot the detector half saw, a second dot, a
+     half note filled in, a black head read hollow (its beams kept), a beam not seen, runs
+     of unmarked triplets, a bar of triplets. Those the page shows are tried first, then a
+     faint head, and only then guesses. Single corrections first, then pairs of corrections
+     the page shows. The cheapest that makes the bar add up is taken; two as cheap that read
+     the bar differently leave it as Audiveris had it. This replaces the fixed chain
+     (`_drop_a_dot`, `_fill_a_half`, `_beamed_threes`). Costs come from how often a bar read
+     with each correction was right (calibration table in `LEARNED-READER.md`). Dropped:
+     a beam made up (right in 1 of 13 bars), a dot no one saw (lost the owner's
+     Shenandoah bar 18), and pairs with a guess in them (1 in 7).
+   - `NEAREST_LINE`: a sign goes to the nearest staff on the page, unless ledger lines
+     lead from it to a staff of this system. Half the heads with no stem on old prints were the
+     next system's notes.
+   - `LEDGER_STEMS`: a note on ledger lines, whose stem the mask sees only inside the
+     staff, gets that stem.
+   - `DOT_PAST_FLAG`: an eighth's dot is measured from its flag (Minuit, chrétiens bar 4).
+   - **Bars right** (`compare.py ha7 s4z-doubt`, today's default mode): old prints 229 -> 245
+     (21 won, 3 lost), simulated Mutopia 396 -> 400, real photos 100 -> 104, real scans 108 -> 109,
+     iPhone photos 1252 -> 1254 and 1251 -> 1254. OpenScore and both of the owner's songs
+     unchanged; born-digital sets unchanged (the re-reader does not run there yet). Cost: about
+     0.15 s a page more in every-bar mode, nothing measurable in the default.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

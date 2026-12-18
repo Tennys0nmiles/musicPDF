@@ -79,9 +79,10 @@ pages go through `photos.py` straightening, the way the app sees them.
    key; a time signature read as a bar of notes is dropped) real scans went 76 -> 87 of
    121 bars (SER 14.6 -> 12.5%), their photos 61 -> 67; development sets unchanged or up.
    Dropping false heads is still to do.
-3. Our own assembly (`reader/`) works from detections: heads to stems, beams to
-   rhythm, voices, with bar arithmetic as the judge. Audiveris becomes the fallback,
-   then goes.
+3. Our own assembly works from detections: heads to stems, beams to rhythm, voices,
+   with bar arithmetic as the judge. Audiveris becomes the fallback, then goes. It
+   exists as the re-reader (`rebar.py`), so far used only on bars in doubt. The plan for
+   the rest of this stage is in "Stage 3: our own reader" below.
 
 ## Evaluation
 
@@ -91,6 +92,106 @@ pages go through `photos.py` straightening, the way the app sees them.
 - The development sets (the scratchpad and `/internal/sheets-test/harness`) are for
   finding and fixing problems.
 - A change ships only if the held-out score rises and no development set falls.
+
+## Stage 3: our own reader (plan, 2026-12-18)
+
+The aim: read every bar ourselves, at least as well as Audiveris does and then much
+better, and drop Audiveris once nothing depends on it.
+
+### What the measurements say (kept readings, every bar re-read: `MUSICPDF_REBAR=all`)
+
+`$S/tools/ownvs.py` compares the reader's reading (`REBAR=0`) bar by bar with ours on
+every bar we can read (`REBAR=all`):
+
+| Set | bars | Audiveris alone | ours read | where they differ: ours right / Audiveris right | gave up: Audiveris right |
+|---|---|---|---|---|---|
+| Real scans | 121 | 94 | 113 | 14 / 0 | 3 of 8 |
+| Real photos | 121 | 88 | 114 | 15 / 2 | 2 of 7 |
+| Old prints | 556 | 109 | 271 | 103 / 6 | 28 of 274 |
+| Simulated scans, OpenScore | 410 | 382 | 402 | 15 / 3 | 7 of 8 |
+| Simulated scans, Mutopia | 545 | 378 | 343 | 14 / 0 | 121 of 202 |
+
+1. **Where we read a bar, we read it better.** Of 250 bars read differently, ours was
+   right in 161 and Audiveris in 11. Bars both read the same are right 89% of the time.
+2. **Coverage is the gap.** We give up on 499 bars of these 1753. On old prints
+   Audiveris is wrong on those too (28 of 274 right). On the Mutopia scans it is not
+   (121 of 202 right): there Audiveris still beats us outright.
+3. **Why we give up.** On old prints: does not add up ~128, stem not seen ~92, grace
+   notes ~49 (left for review by hand: the owner's call), and pol005 has no meter. On
+   the Mutopia scans: does not add up 216, nearly all in four pieces. Rimsky-Korsakov is
+   in 2/4 with triplets throughout and no 3 printed, quarter-plus-eighth ones
+   included. Minuit, chrétiens misses one dot.
+4. **Audiveris's frame is good.** Its staves, systems and bar lines give the right number
+   of bars on every real scan and photo and on 14 of 19 old pages (`$S/tools/layout.py`).
+   `reader/staves.py` (our older rule-based finder) splits systems and finds half the
+   bars on old prints. So the frame stays Audiveris's until the detector's own staff and
+   barline masks can match it.
+5. **A bar that adds up is the judge.** Every fallback that helped (a second dot dropped,
+   a half note read filled, unmarked triplets, faint heads, faint stems) is one
+   alternative explanation tried in a fixed order.
+
+### Steps, each kept only if no set loses
+
+1. **One search in place of the fallbacks.** When a bar does not add up, try the likely
+   corrections, each with a cost: a dot added (cheap where the detector saw a faint
+   one), a dot dropped, a filled half note, a beam more or less, a bar of triplets, a
+   run of triplets, a faint head. Try single corrections first, then pairs. Take the
+   cheapest; give up when two equally cheap ones disagree. This replaces the chain, and
+   covers what it misses (Rimsky's bars, missed dots).
+2. **Missing stems.** Planned as following the gray page from a head's edge. Measured
+   instead (`$S/tools/stemless.py`, 53 stemless heads on 7 old pages): half were heads
+   of the next or previous system, pulled into this one by the 6-space reach (fixed:
+   a sign goes to the nearest staff on the page, unless its ledger lines lead to this
+   one). A fifth were notes on ledger lines whose stem the mask sees only inside the
+   staff (fixed: such a stem, in the head's stem column, is joined to it). The
+   detector's own stem confidence shows the rest as broken pieces, so no new image
+   reading is needed yet.
+3. **Ours first.** Re-read every bar (`REBAR=all`), keeping Audiveris's reading only where
+   ours gives up. This changes the default from "doubt", so it goes to the owner with
+   the numbers. At this point Audiveris supplies the frame, lyrics, ties, slurs and
+   text, plus notes where we give up.
+4. **Our own frame.** Barlines from the detector's barline mask within Audiveris's staves,
+   checked against its stacks: fixes bars merged where a tie meets a barline on photos
+   (+18 on 12 pages measured with the tie cut), and the old prints' bar-count misses.
+   Then staves and systems from the staff-line mask, and parts kept the same from line
+   to line (four old pages get a phantom third part from Audiveris).
+5. **The rest from our own reading.** Ties and slurs from the slurTie mask; lyrics and
+   words by our OCR (`ocr.py`, now used for chord names); dynamics from the detector.
+   Born-digital pages give the same symbols from the PDF (`pdftext`, `pdfshapes`), so the
+   same reader serves them.
+6. **Audiveris out**, when our coverage and the frame match it on every set: one engine,
+   no Java in the installers, a faster run.
+
+### Done (2026-12-18): steps 1 and 2
+
+The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
+shows first, then faint heads, then guesses. A guess that makes the bar add up would
+otherwise hide the faint head that really does (the owner's song bar 48). Pairs are tried
+only where both corrections are backed by the page. Each correction's cost was set from
+`$S/tools/calib.py`: how often a bar read with it is right, against the reader's own
+reading of the same bars (all sets, every bar re-read):
+
+| correction | bars | ours right | reader right |
+|---|---|---|---|
+| none, read differently | 469 | 79% | 21% |
+| runs of triplets (no 3 printed) | 41 | 71% | 27% |
+| a whole bar in triplets | 47 | 77% | 68% |
+| a beam not seen | 61 | 72% | 62% |
+| a black head read hollow (its beams kept) | 20 | 80% | 45% |
+| a half note filled in | 14 | 43% | 36% |
+| a dot not seen, none half seen | 13 | 54% | 38% (dropped: the owner's Shenandoah bar 18) |
+| a beam made up | 13 | 8% | 8% (dropped) |
+| any pair with a guess | 7 | 14% | 71% (dropped) |
+
+Also new: an eighth's flag pushes its dot right, so the dot is measured from the flag
+(`DOT_PAST_FLAG`: Minuit, chrétiens). A hollow head's beams are kept aside for the
+black-head correction (`hollow_beams`).
+
+### Measuring
+
+`flags.py run` on kept readings with `MUSICPDF_REBAR=0`, `doubt` and `all` (`$S/exp/flags_mode.sh TAG MODE
+SET...`); `compare.py` for bars won and lost; `ownvs.py` for the per-bar comparison; `why.py`
+for each give-up's reason. The held-out set is scored only at each step's end.
 
 ## A PDF drawing reader
 
