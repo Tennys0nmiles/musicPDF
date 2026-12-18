@@ -170,15 +170,28 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     # 1306 -> 992, on a wrong bar 41% -> 51% of the time, wrong bars caught 531 -> 503.
     # Over a third, they stand alone: the bar's length, heads unread, the reader unsure,
     # voices packed, parts split, one hand read again. MUSICPDF_WEAK_ALONE=1: as before.
-    quiet = set()
+    quiet, weakness = set(), {}
     if os.environ.get("MUSICPDF_WEAK_ALONE", "0") != "1":
         def at(bars):
             return {x[1] if isinstance(x, tuple) else x for x in bars or ()}
-        weak = [at(b) for b in (clefless, doubtful, guessed_rhythm, retimed, marks, accidentals,
-                                unprinted, dropped, untimed, missed)]
+        # (Notes the reader left untimed, and a rhythm guessed for them, tell one thing: one
+        # reason, not two. On bars read again the same, the two together were 36 flags, none
+        # on a wrong bar. A bar then re-timed from where its notes stand is one the guess did
+        # not settle: a reason of its own (taking it in too lost 4 wrong bars' flags).
+        # MUSICPDF_FLAG_TIMING_ONCE)
+        timing = (guessed_rhythm, untimed)
+        if os.environ.get("MUSICPDF_FLAG_TIMING_ONCE", "1") != "0":
+            timing = (at(guessed_rhythm) | at(untimed),)
+        weak = [at(b) for b in (clefless, doubtful, retimed, *timing, marks, accidentals, unprinted, dropped, missed)]
         strong = at(shaky) | at(packed) | at(getattr(book, "unread_heads", set())) | at(split) \
             | at(getattr(book, "partly", set()))
-        quiet = {i for i in at(reread | agreed) - strong if sum(i in b for b in weak) < 2}
+        weakness = {i: sum(i in b for b in weak) for i in at(reread | agreed)}
+        quiet = {i for i in at(reread | agreed) - strong if weakness[i] < 2}
+    # On a bar read again, staves ending short of the bar's end (no voice running past it) is a
+    # weak reason too: a rest unread, a staff with no rests printed around its notes, a last
+    # note short; the notes start where they should. On bars read again the same, 86 flags
+    # so, 10% on a wrong bar; a voice too long, 57%. MUSICPDF_FLAG_SHORT_WEAK
+    short_weak = bool(quiet) and os.environ.get("MUSICPDF_FLAG_SHORT_WEAK", "1") != "0"
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -190,7 +203,13 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 # No time signature read: bars are checked against the length most of them
                 # have (the first and last may be short).
                 expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
-            if _flag(m, expected, (pi, i) in unsure and i not in quiet):
+            doubted = (pi, i) in unsure and i not in quiet
+            if short_weak and i in quiet and expected is not None and _short_only(m, expected):
+                # (one weak reason: flagged only with another)
+                if _flag(m, None, doubted or weakness.get(i, 0) >= 1):
+                    flagged.add(i + 1)
+                continue
+            if _flag(m, expected, doubted):
                 flagged.add(i + 1)
     flagged = drop_marked(score, flagged, book)
     for n in score.iter("note"):
@@ -1300,6 +1319,12 @@ def _misfilled(m: ET.Element, expected: int) -> bool:
     for (staff, _), notes in _voices(m).items():
         ends.setdefault(staff, []).append(_voice_end(notes))
     return any(max(es) != expected or min(es) > expected for es in ends.values())
+
+
+def _short_only(m: ET.Element, expected: int) -> bool:
+    """The bar's rhythm fails only by staves ending early: no voice runs past the bar."""
+    ends = [_voice_end(notes) for notes in _voices(m).values()]
+    return bool(ends) and max(ends) <= expected and _misfilled(m, expected)
 
 
 def _voice_end(notes: list[tuple[int, ET.Element]]) -> int:
