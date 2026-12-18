@@ -228,6 +228,33 @@ Audiveris path places such heads from Audiveris's own heads (`seen`), and this p
 the detector's boxes. Fixing those two, then running it on every page whose Audiveris frame
 is broken, is the next step.
 
+### Where it stands after step 3 (2026-12-18, night; main 3dd94e6)
+
+Every bar re-read (the default now), against Audiveris with our other repairs and no re-reader
+(`$S/tools/ownvs.py ha7z-0 s9-all`, the 9 scan, photo, old, simulated and song sets, 4526
+bars): bars right 3547 (78%) -> 3890 (86%). Ours reads 83% of bars and has 93.5% of those
+right; Audiveris has 85% of the same bars right. Where they differ, ours right 361, Audiveris
+55. Ours gives up on 746 bars (16%), and Audiveris has 354 of them right: what dropping it
+now would cost, with lyrics, ties, slurs, dynamics and the frame.
+
+Why it gives up, on all 13 sets (`$S/tools/giveup.py SET OUT`, then `giveup_tally.py OUT`:
+part-bars, the first reason `rebar.WHY` heard; "Audiveris right" is its reading, kept there):
+
+| reason | part-bars | Audiveris right | most on |
+|---|---|---|---|
+| does not add up | 780 | 63% | Mutopia (PDF 192, simulated scans 172), old 114, OpenScore PDFs 88 |
+| no staff for the part | 742 | 52% | old 208 (frame broken), the owner's song 149 (split parts, harmless), Mutopia 266 |
+| small head (grace notes, by hand) | 113 | 0% | old 47 |
+| heads of two shapes on a stem | 55 | 76% | MuseScore PDFs 25 |
+| stem not seen | 40 | 0% | old 36 |
+| nothing seen on a staff | 37 | 97% | iPhone 34 |
+| no clef | 33 | 42% | old 17, iPhone 15 |
+| a triplet's notes not found | 31 | 39% | Mutopia, OpenScore PDFs |
+
+So: "does not add up" is where Audiveris still earns its place (490 part-bars right), then
+the frame. On iPhone photos, what is left is small: 74 bars that do not add up, 34 staves
+read empty (a whole-bar rest the detector does not see?), 15 with no clef.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
