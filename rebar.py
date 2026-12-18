@@ -155,6 +155,10 @@ FAINT = float(os.environ.get("MUSICPDF_FAINT_HEADS", "0.35"))   # (the surest a 
 TWO_WAY = os.environ.get("MUSICPDF_TWO_WAY", "1") != "0"
 CROSS_STEMS = os.environ.get("MUSICPDF_CROSS_STEMS", "1") != "0"
 TIPS = os.environ.get("MUSICPDF_TIPS", "1") != "0"
+# A head between two staves of a line goes to the staff its ledger lines lead to, where only
+# one's do, not the nearer (real03-03, gen01-06: a chord low under the treble on four ledger
+# lines). MUSICPDF_BETWEEN_LEDGERS
+BETWEEN_LEDGERS = os.environ.get("MUSICPDF_BETWEEN_LEDGERS", "1") != "0"
 FAR_HEADS = os.environ.get("MUSICPDF_FAR_HEADS", "1") != "0"
 CROSS_TUPLETS = os.environ.get("MUSICPDF_CROSS_TUPLETS", "1") != "0"
 THROUGH_GAP = float(os.environ.get("MUSICPDF_THROUGH_GAP", "2.2"))   # (spaces of stem a head between two staves may hide)
@@ -273,6 +277,15 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         known = staff_at(xc, yc) if staff_at is not None and signs.HEADS[0] <= g[4] <= signs.HEADS[1] else None
         if known is not None and known != k:
             return False
+        if known is None and BETWEEN_LEDGERS and signs.HEADS[0] <= g[4] <= signs.HEADS[1]:
+            # (a head between two staves of the line, off both, is the staff's its ledger lines
+            # lead to, if only one's: a chord written low under the treble on ledger lines
+            # stands nearer the bass, and was read on the bass staff's lines)
+            for i in range(len(system.staves) - 1):
+                if system.staves[i][1] + 0.75 * il < yc < system.staves[i + 1][0] - 0.75 * il:
+                    up = _ledgers_to(found, g, *system.staves[i], il)
+                    if up != _ledgers_to(found, g, *system.staves[i + 1], il):
+                        return (i if up else i + 1) == k
         if known is None and signs._staff_of(system, yc, r) != k:
             return False
         if known is not None and not KNOWN_NEAREST:
