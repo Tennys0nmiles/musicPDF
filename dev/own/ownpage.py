@@ -48,15 +48,30 @@ def clef_of(found, top, bottom, x0, il):
     return (sign, line, octave), g[2]
 
 
-def key_of(found, top, bottom, after, il):
+# where a key signature's sharps and flats stand, in order, in half-spaces under the top line
+# of a treble staff; under another clef the same, lower by its shift (tenor: not checked)
+KEY_PLACES = {signs.SHARP: (0, 3, -1, 2, 5, 1, 4), signs.FLAT: (4, 1, 5, 2, 6, 3, 7)}
+CLEF_SHIFT = {('G', 2): 0, ('F', 4): 2, ('C', 3): 1, ('F', 3): 4, ('C', 1): -2, ('C', 2): -1}
+KEY_PLACED = os.environ.get('OWN_KEY_PLACED', '1') != '0'
+
+
+def key_of(found, top, bottom, after, il, clef=None, seen=True):
+    """The key signature after the clef: a run of sharps or of flats, each where the key puts
+    it (a sharp elsewhere is a note's). Where the clef was not seen, the key may start a clef's
+    width further on."""
     accs = [g for g in line_start(found, top, bottom, after, il, (signs.SHARP, signs.FLAT)) if g[0] >= after - 0.3 * il]
     accs.sort(key=lambda g: g[0])
+    shift = CLEF_SHIFT.get(tuple(clef[:2])) if clef and KEY_PLACED else None
     run = []
     for g in accs:
         if run and (g[4] != run[-1][4] or g[0] - run[-1][2] > 1.5 * il):
             break
-        if not run and g[0] - after > 3 * il:
+        if not run and g[0] - after > (3 if seen else 5.5) * il:
             break
+        if shift is not None:
+            k = len(run)
+            if k >= 7 or abs((signs._pitch_y(g, il) - top) / (il / 2) - KEY_PLACES[g[4]][k] - shift) > 0.8:
+                break   # (not where the key's next sign stands: a note's accidental, or nothing)
         run.append(g)
     if not run:
         return 0, after
@@ -148,7 +163,7 @@ def read_page(d: Path):
         ET.SubElement(sp, 'part-name').text = f'P{p + 1}'
         parts.append(ET.SubElement(root, 'part', id=f'P{p + 1}'))
     meter, number = None, 0
-    clefs_now, keys_now, later_clefs, later_times = {}, {}, {}, {}
+    clefs_now, keys_now, later_clefs, later_times, seen_clefs = {}, {}, {}, {}, {}
     guess = None
     attrs = []
     for sy in book.systems:
@@ -178,7 +193,7 @@ def read_page(d: Path):
                 at = j if not any(x < xc for x in xs) else j + 1
                 if at < len(sy.stacks):
                     later_clefs[(id(sy.stacks[at]), pi, sn)] = rebar.clef_at(g, top, il)
-            key, after = key_of(found, top, bottom, after, il)
+            key, after = key_of(found, top, bottom, after, il, got[0] if got else clefs_now.get(sy.staff_parts[k]) or seen_clefs.get(sy.staff_parts[k]), got is not None)
             weak = line_start(found, top, bottom, after - 0.3 * il, il, (signs.SHARP, signs.FLAT), 0.15)
             weak = [g for g in weak if g[0] - after < 3 * il]
             tm = time_of(found, top, bottom, after, il)
@@ -189,6 +204,7 @@ def read_page(d: Path):
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
                 a['clefs'][sn] = got[0]
+                seen_clefs[(pi, sn)] = got[0]
             if a['key'] is None or abs(key) > abs(a['key']):
                 a['key'] = key
             a.setdefault('weak', set()).update(g[4] for g in weak)

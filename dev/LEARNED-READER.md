@@ -384,6 +384,24 @@ for 13 bars.
 Tried and dropped: a bar's notes past its end placed by where they stand (+1 bar on Taint
 p4, and it squashed the long bars of scale exercises, lcme, that print a time signature).
 
+**Where Audiveris is right and ours is not, by cause** (`whyworse.py`, the 465 bars what ships
+has right and ours alone not, answer-key sets): the same notes at other times 35% (Fauré,
+Strauss, Mahler: stems through both staves, voices), a pitch or two off 15%, a clef or many
+heads shifted 14%, notes extra 7%, bars cut or joined otherwise 6%, notes missing 3%. Few
+are the detector's: most are where a head is placed and when it sounds.
+
+Two of the shifted kinds, fixed (+64 bars, 2 lost: 6049 ours alone):
+- A staff whose high chords run over ledger lines for a whole line (Feeling Good): the
+  ledger lines close into long lines a space above the staff, and the frame took the first
+  five as the staff, so every head sat two steps low. Of a run of more than five lines so
+  spaced, the staff is the five longest together (`maskframe.FIVE_LONGEST`).
+- A key not read on curved photos: the clef there is not always seen, and the key starts
+  where it would have ended, past the 3 spaces looked at. Where no clef is seen, the key is
+  looked for 5.5 spaces in; and each sign must stand where the key's next one stands for the
+  line's clef (`ownpage.KEY_PLACES`), so a note's accidental is not taken for a key (+19 of
+  the 64). Tried first: a line keeps the last key unless naturals are seen (+38 on the
+  iPhone sets, but -40 on prints where the key does change to C with the naturals missed).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

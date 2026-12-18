@@ -38,7 +38,9 @@ def y_at(line, x):
 
 
 def staves_of(lines, sp):
-    """Five lines a space apart where they overlap: a staff (top, bottom as functions of x)."""
+    """Five lines a space apart where they overlap: a staff (top, bottom as functions of x).
+    Of a run of more than five so spaced (ledger lines over a run of high chords, closed into
+    one long line), the five longest together: a staff's lines run its whole width."""
     lines = sorted(lines, key=lambda l: y_at(l, (l[1] + l[2]) / 2))
     used, staves = set(), []
     for i, l in enumerate(lines):
@@ -56,10 +58,16 @@ def staves_of(lines, sp):
             d = y_at(b, x) - y_at(a, x)
             if 0.6 * sp <= d <= 1.5 * sp:
                 group.append(j)
-                if len(group) == 5:
+                if len(group) == 7:
                     break
             elif d > 1.5 * sp:
                 break
+        if len(group) > 5 and FIVE_LONGEST:
+            k = max(range(len(group) - 4), key=lambda k: sum(lines[g][2] - lines[g][1] for g in group[k:k + 5]))
+            if k:
+                continue   # (this line is not the staff's top: the staff starts at a later one)
+            group = group[:5]
+        group = group[:5]
         if len(group) == 5:
             used |= set(group)
             g = [lines[k] for k in group]
@@ -76,6 +84,7 @@ END = os.environ.get('END', '1') == '1'
 BRACES = os.environ.get('BRACES', '1') == '1'
 UNION = os.environ.get('UNION', '1') == '1'
 UNIFORM = os.environ.get('UNIFORM', '1') == '1'
+FIVE_LONGEST = os.environ.get('FIVE_LONGEST', '1') == '1'
 
 
 def frame(found):
