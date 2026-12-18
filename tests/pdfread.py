@@ -106,4 +106,15 @@ twins = pdfread._one_of_twins([head, tuple(head), (100.0, 105.0, 113.0, 116.0, 0
                                (100.0, 100.0, 113.0, 111.0, 0xE0A3, 1.0)], 10.0)
 check("a head set twice read once, a step away and another shape kept", len(twins) == 3)
 
+# a repeat's two dots, one space apart beside a barline, are a repeat's; a dotted note's kept
+class _S: pass
+sh = _S(); sh.space = 10.0; sh.barlines = [(200.0, 100.0, 140.0, 1.0)]; sh.staves = []; sh.other = []
+got = pdfread._repeat_dots(sh, [(206.0, 113.0, 210.0, 117.0, 0xE1E7, 1.0), (206.0, 123.0, 210.0, 127.0, 0xE1E7, 1.0),
+                                (120.0, 113.0, 124.0, 117.0, 0xE1E7, 1.0)])
+check("a repeat's dots read as such, a note's dot kept", [g[4] for g in got] == [0xE043, 0xE043, 0xE1E7])
+# a brace drawn as a path: a tall thin shape left of two staves
+sh.staves = [(50.0, 900.0, (100.0, 110.0, 120.0, 130.0, 140.0)), (50.0, 900.0, (200.0, 210.0, 220.0, 230.0, 240.0))]
+sh.other = [(30.0, 95.0, 42.0, 245.0)]
+check("a brace drawn as a path read as a brace", [g[4] for g in pdfread._drawn_braces(sh, [])] == [0xE000])
+
 sys.exit(1 if failed else 0)

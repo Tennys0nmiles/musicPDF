@@ -43,6 +43,44 @@ EXACT = os.environ.get("MUSICPDF_PDF_EXACT", "1") != "0"   # (0: read as a detec
 ONE_OF_TWINS = os.environ.get("MUSICPDF_PDF_ONE_OF_TWINS", "0") == "1"
 
 
+# A brace older LilyPond draws as a path, not a glyph (Minuit): a tall thin shape at the line's
+# left spanning two staves or more is one. MUSICPDF_PDF_DRAWN_BRACES
+DRAWN_BRACES = os.environ.get("MUSICPDF_PDF_DRAWN_BRACES", "1") != "0"
+# A repeat sign's two dots are the font's dot, the one a dotted note has: a pair one space
+# apart beside a barline is a repeat's (the detector's repeatDot), not two notes' dots.
+# MUSICPDF_PDF_REPEAT_DOTS
+REPEAT_DOTS = os.environ.get("MUSICPDF_PDF_REPEAT_DOTS", "1") != "0"
+BRACE, DOT, REPEAT_DOT = 0xE000, 0xE1E7, 0xE043
+
+
+def _drawn_braces(shapes, signs: list[tuple]) -> list[tuple]:
+    sp = shapes.space
+    out = []
+    for x0, y0, x1, y1 in (o[:4] for o in shapes.other):
+        if y1 - y0 < 6 * sp or x1 - x0 > 2 * sp:
+            continue
+        spanned = [st for st in shapes.staves if st[2][0] >= y0 - sp and st[2][-1] <= y1 + sp and -0.5 * sp <= st[0] - x1 <= 3 * sp]
+        if len(spanned) < 2 or any(g[4] == BRACE and g[0] < x1 + sp and g[2] > x0 - sp and g[1] < y1 and g[3] > y0 for g in signs):
+            continue
+        out.append((x0, y0, x1, y1, BRACE, 1.0))
+    return out
+
+
+def _repeat_dots(shapes, signs: list[tuple]) -> list[tuple]:
+    sp = shapes.space
+    dots = [g for g in signs if g[4] == DOT]
+    pair = set()
+    for a in dots:
+        ax, ay = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+        for b in dots:
+            bx, by = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            if b is a or abs(ax - bx) > 0.3 * sp or not 0.8 * sp <= by - ay <= 1.2 * sp:
+                continue
+            if any(abs(x - ax) < 1.5 * sp and top <= ay and by <= bottom for x, top, bottom, _ in shapes.barlines):
+                pair |= {id(a), id(b)}
+    return [(*g[:4], REPEAT_DOT, g[5]) if id(g) in pair else g for g in signs]
+
+
 def _one_of_twins(signs: list[tuple], space: float) -> list[tuple]:
     """The signs, a sign set again over one of its own code (centres within 0.15 space) left out."""
     out, seen = [], {}
@@ -91,6 +129,10 @@ def found(book, i: int):
     signs = [(*g[:4], AS_DETECTOR.get(g[4], g[4]) if DETECTOR_CODES else g[4], 1.0) for g in music[i]]
     if ONE_OF_TWINS:
         signs = _one_of_twins(signs, shapes.space)
+    if DRAWN_BRACES:
+        signs += _drawn_braces(shapes, signs)
+    if REPEAT_DOTS:
+        signs = _repeat_dots(shapes, signs)
     found = detector.Found(signs=signs, space=shapes.space, masks=masks, cell=cell)
     found.exact = EXACT   # (every sign and stroke as printed: the re-reader need not guess at faint or half-seen ones)
     if THREES:
