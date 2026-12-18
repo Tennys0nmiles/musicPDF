@@ -21,6 +21,7 @@ exec(src)
 DIV = 24
 UNSURE = set()   # (bars, 0-based, a part of which was not read, written as it stands or guessed)
 TIES = os.environ.get('OWN_TIES', '1') != '0'
+LYRICS = os.environ.get('OWN_LYRICS', '1') != '0'   # (a song's words: dev/own/words.py)
 REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and endings written: dev/own/repeats.py)
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 EXACT = os.environ.get('OWN_EXACT', '0') == '1'
@@ -445,16 +446,24 @@ def read_page(d: Path):
         # (an octave line, 8va or 15ma, found on the page as the shipped path finds it: the
         # notes under it, on the staff below it, sound an octave or two above where they stand)
         import octaves
-        book.text = None
+        pdf_text, book.text = getattr(book, 'text', None), None
         for o in octaves.find(book):
             sy = book.systems[o.system]
             for key, h, n, _ in line_notes.get(id(sy), []):
                 if key == sy.staff_parts[o.staff] and o.x0 <= (h[0] + h[2]) / 2 <= o.x1 and n.find('pitch/octave') is not None:
                     n.find('pitch/octave').text = str(int(n.findtext('pitch/octave')) + (2 if o.size == 15 else 1))
+        book.text = pdf_text   # (the PDF's words, for the lyrics)
     if TIES:
         ties.tie([{'found': book._found[sy.sheet - 1], 'il': float(np.median([(b - t) / 4 for t, b in sy.staves])),
                    'right': sy.stacks[-1].right if sy.stacks else 0,
                    'notes': line_notes.get(id(sy), [])} for sy in book.systems])
+    if LYRICS:
+        # (a song's words under its notes: dev/own/words.py)
+        import words
+        try:
+            words.add(book, pages, line_notes, parts)
+        except Exception as e:   # (a fault in the words costs the words, not the notes)
+            print(f'   words not read: {e!r}', file=sys.stderr)
     if REPEATS:
         # (repeats and endings, so the score plays as printed: dev/own/repeats.py)
         import repeats
