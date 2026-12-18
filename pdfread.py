@@ -67,11 +67,12 @@ def _drawn_braces(shapes, signs: list[tuple]) -> list[tuple]:
 
 
 def _repeat_dots(shapes, signs: list[tuple]) -> list[tuple]:
-    sp = shapes.space
     dots = [g for g in signs if g[4] == DOT]
     pair = set()
     for a in dots:
         ax, ay = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+        # (the staff's own space: a solo line over a piano is set smaller)
+        sp = next(((ys[4] - ys[0]) / 4 for x0, x1, ys in shapes.staves if ys[0] <= ay <= ys[4] and x0 - 10 <= ax <= x1 + 10), shapes.space)
         for b in dots:
             bx, by = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
             if b is a or abs(ax - bx) > 0.3 * sp or not 0.8 * sp <= by - ay <= 1.2 * sp:

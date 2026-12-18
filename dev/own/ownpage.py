@@ -21,6 +21,7 @@ exec(src)
 DIV = 24
 UNSURE = set()   # (bars, 0-based, a part of which was not read, written as it stands or guessed)
 TIES = os.environ.get('OWN_TIES', '1') != '0'
+REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and endings written: dev/own/repeats.py)
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 EXACT = os.environ.get('OWN_EXACT', '0') == '1'
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
@@ -448,6 +449,35 @@ def read_page(d: Path):
         ties.tie([{'found': book._found[sy.sheet - 1], 'il': float(np.median([(b - t) / 4 for t, b in sy.staves])),
                    'right': sy.stacks[-1].right if sy.stacks else 0,
                    'notes': line_notes.get(id(sy), [])} for sy in book.systems])
+    if REPEATS:
+        # (repeats and endings, so the score plays as printed: dev/own/repeats.py)
+        import repeats
+        is_note = lambda c: signs.HEADS[0] <= c <= signs.HEADS[1] or c in rebar.RESTS
+        for (si, j), r in repeats.find(book, pages, is_note).items():
+            st = book.systems[si].stacks[j]
+            for part in parts:
+                ms = part.findall('measure')
+                if st.measure is None or st.measure >= len(ms):
+                    continue
+                m = ms[st.measure]
+                if r.get('forward') or r.get('ending'):
+                    bl = ET.Element('barline', location='left')
+                    if r.get('forward'):
+                        ET.SubElement(bl, 'bar-style').text = 'heavy-light'
+                    if r.get('ending'):
+                        ET.SubElement(bl, 'ending', number=r['ending'][0], type='start')
+                    if r.get('forward'):
+                        ET.SubElement(bl, 'repeat', direction='forward')
+                    at = m.find('attributes')
+                    m.insert(list(m).index(at) + 1 if at is not None else 0, bl)
+                if r.get('backward') or r.get('ending_stop'):
+                    bl = ET.SubElement(m, 'barline', location='right')
+                    if r.get('backward'):
+                        ET.SubElement(bl, 'bar-style').text = 'light-heavy'
+                    if r.get('ending_stop'):
+                        ET.SubElement(bl, 'ending', number=r['ending_number'], type=r['ending_stop'])
+                    if r.get('backward'):
+                        ET.SubElement(bl, 'repeat', direction='backward')
     return ET.tostring(root), number, read
 
 

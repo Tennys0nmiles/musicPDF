@@ -47,6 +47,9 @@ jobs:
       - name: Fixup marks
         shell: cmd
         run: .venv\Scripts\python.exe tests\fixup.py
+      - name: Our reader's repeats
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\repeats.py
       - name: Editing, saved scores, rhythm
         shell: cmd
         run: |
@@ -90,6 +93,7 @@ jobs:
       - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py
+      - run: .venv/bin/python tests/repeats.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
       - run: .venv/bin/python tests/rhythm.py
@@ -110,6 +114,7 @@ jobs:
       - run: .venv/bin/python tests/detector.py
       - run: .venv/bin/python tests/rebar.py
       - run: .venv/bin/python tests/fixup.py
+      - run: .venv/bin/python tests/repeats.py
       - run: .venv/bin/python tests/edit.py
       - run: .venv/bin/python tests/library.py
       - run: .venv/bin/python tests/rhythm.py

@@ -18,6 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 FLAT_BEAMS = os.environ.get("MUSICPDF_FLAT_BEAMS", "1") != "0"   # (a level beam, drawn as a box, is a beam)
+# A hairpin's line is a thin stroke, slanted: its box is as tall as its slope, half a space
+# over a hairpin's length, and was read as a level beam (arioso: every hairpin two beams).
+# MUSICPDF_PDF_HAIRPINS
+HAIRPINS = os.environ.get("MUSICPDF_PDF_HAIRPINS", "1") != "0"
 STEM_HEADS = os.environ.get("MUSICPDF_STEM_HEADS", "1") != "0"   # (a stem as long as a staff is high is no barline)
 WHOLE_BEAMS = os.environ.get("MUSICPDF_PDF_WHOLE_BEAMS", "1") != "0"   # (fix_beams changes a beam group whole or not at all)
 
@@ -196,7 +200,8 @@ def _classify(paths: list, heads: list | None = None) -> Shapes:
     for ln in horiz:
         x0, y0, x1, y1 = ln[:4]
         y, th = (y0 + y1) / 2, y1 - y0
-        if FLAT_BEAMS and 0.35 * sp <= th <= 0.62 * sp and x1 - x0 >= 0.5 * sp:
+        slant = HAIRPINS and ln[4] is not None and abs(ln[5] - ln[7]) > 0.3
+        if FLAT_BEAMS and not slant and 0.35 * sp <= th <= 0.62 * sp and x1 - x0 >= 0.5 * sp:
             # a level beam: a box, as a slanted one is a parallelogram (MuseScore draws the
             # beams of repeated chords level; half a space thick, as against a line's tenth, and one
             # may lie along a staff line)

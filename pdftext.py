@@ -75,6 +75,13 @@ OCTAVE_CLEFS = {0xE050: (0xE052, 0xE053), 0xE07A: (0xE052, 0xE053), 0xE062: (0xE
 # Older LilyPond sets its digits (a time signature's, a fingering's) in a font of their own,
 # feta-alphabet, as plain text: without them a time signature on such a page went unread.
 ALPHABET_DIGITS = os.environ.get("MUSICPDF_LILY_DIGITS", "1") != "0"
+# Newer LilyPond sets its digits in Emmentaler itself: a volta's 1. and 2. and a fingering's
+# too, read as a time signature's (arioso: a 1/2 time in its endings). They are kept by the
+# same test, their height. MUSICPDF_LILY_DIGIT_HEIGHT
+DIGIT_HEIGHT = os.environ.get("MUSICPDF_LILY_DIGIT_HEIGHT", "1") != "0"
+# A tempo mark's note (arioso's "(♪ = 63)"), in the music font: not a note of the music.
+# MUSICPDF_LILY_TEMPO_NOTE
+TEMPO_NOTE = os.environ.get("MUSICPDF_LILY_TEMPO_NOTE", "1") != "0"
 # LilyPond's braces (glyphs "brace<n>", in Emmentaler-Brace or, older, Aybabtu) as SMuFL's
 # brace: what joins a piano's staves into one part. Without them a LilyPond page read from its
 # own signs timed each hand alone.
@@ -187,7 +194,7 @@ class PdfText:
                 out, music = [], []
                 gap = True   # a space (or line break) since the last character kept
                 last = -1    # index of the last character kept
-                digits = []   # (older LilyPond's digits, in its feta-alphabet font)
+                digits = []   # (LilyPond's digits: a time signature's kept by their height)
                 for j in range(tp.count_chars()):
                     if lily and not raw.FPDFText_IsGenerated(tp.raw, j):
                         raw.FPDFText_GetFontInfo(tp.raw, j, name, len(name), ctypes.byref(flags))
@@ -205,7 +212,8 @@ class PdfText:
                                 sign = 0xE080 + u - 0x30   # its digits keep their own codes (a time signature's)
                             if sign:
                                 l, b, r, t = tp.get_charbox(j)
-                                music.append(((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, sign))
+                                box = ((l - left) * k, (top - t) * k, (r - left) * k, (top - b) * k, sign)
+                                (digits if DIGIT_HEIGHT and 0xE080 <= sign <= 0xE089 else music).append(box)
                             gap = True
                             continue
                     ch = tp.get_text_range(j, 1)
@@ -243,7 +251,7 @@ class PdfText:
                 if digits:
                     # a time signature's digit stands two spaces high, twice a black head; a
                     # fingering's, in the same font, about one
-                    heads = sorted(g[3] - g[1] for g in music if g[4] == 0xE0A4)
+                    heads = sorted(g[3] - g[1] for g in music if g[4] == 0xE0A4) or sorted(g[3] - g[1] for g in music if g[4] == 0xE0A3)
                     if heads:
                         h = heads[len(heads) // 2]
                         music += [g for g in digits if g[3] - g[1] > 1.5 * h]
@@ -251,6 +259,8 @@ class PdfText:
                     music += _dropped_twins(page, music, left, top, k, raw, ctypes, lily)
                 if lily:
                     music = _octave_clefs(music, out)
+                    if TEMPO_NOTE:
+                        music = _tempo_notes(music, out)
                 self.chars[i] = out
                 self.music[i] = music
         finally:
@@ -408,6 +418,19 @@ def _words(cs: list[tuple]) -> list[tuple[str, float, float, bool]]:
             words[-1][3] = words[-1][3] and c[8]
         prev = c
     return [(unicodedata.normalize("NFC", t), a, b, it) for t, a, b, it in words]
+
+
+def _tempo_notes(music: list[tuple], chars: list[tuple]) -> list[tuple]:
+    """Without the note of a tempo mark, "(♩ = 63)": LilyPond sets its head and flag in the
+    music font, on the text's line, just before the "="."""
+    out = music
+    for c in chars:
+        if c[4] != "=":
+            continue
+        w, h = c[2] - c[0], c[3] - c[1]
+        out = [g for g in out if not (c[0] - 4 * w <= g[2] <= c[0] + 0.5 * w and g[3] > c[1] - 1.5 * h
+                                      and g[1] < c[3] + 2 * h and g[3] - g[1] < 6 * h)]
+    return out
 
 
 def _octave_clefs(music: list[tuple], chars: list[tuple]) -> list[tuple]:

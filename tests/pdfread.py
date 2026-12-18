@@ -117,4 +117,10 @@ sh.staves = [(50.0, 900.0, (100.0, 110.0, 120.0, 130.0, 140.0)), (50.0, 900.0, (
 sh.other = [(30.0, 95.0, 42.0, 245.0)]
 check("a brace drawn as a path read as a brace", [g[4] for g in pdfread._drawn_braces(sh, [])] == [0xE000])
 
+# a tempo mark's note, set in the music font before its "=", is no note
+import pdftext
+chars = [(706.0, 337.0, 732.0, 351.0, "=", 0, True, -1, False)]
+music = [(670.0, 290.0, 688.0, 352.0, 0xE240), (644.0, 335.0, 671.0, 357.0, 0xE0A4), (644.0, 600.0, 671.0, 622.0, 0xE0A4)]
+check("a tempo mark's note and flag dropped, a note of the music kept", pdftext._tempo_notes(music, chars) == music[2:])
+
 sys.exit(1 if failed else 0)

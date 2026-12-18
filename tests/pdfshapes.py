@@ -54,6 +54,8 @@ def draw(pdf: Path):
     path([(420, 688), (470, 688), (470, 692), (420, 692)], close=True, fill=True)       # a bar's rest bar: too thick
     path([(296, 665), (306, 665)], stroke=0.6)                                          # a ledger line
     path([(400, 680), (400, 700)], stroke=0.8)                                          # a barline
+    path([(90, 650), (130, 647.5)], stroke=0.3)                                         # a hairpin's two lines,
+    path([(90, 650), (130, 652.5)], stroke=0.3)                                         # slanting half a space
     path([(250, 701.2), (250, 680)], stroke=0.6)        # a stem down from a head over the staff, to its bottom line
     path([(230, 676)], fill=True, curve=[((240, 672), (260, 672), (270, 676)),          # a tie: two curves
                                          ((260, 673.5), (240, 673.5), (230, 676))])
@@ -85,6 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
               len(level) == 2 and abs(level[0][0] - 300 * k) < 2 and abs(level[0][1] - (842 - 700) * k) < 2
               and abs(level[1][0] - 330 * k) < 2 and level[1][2] - level[1][0] < 5 * k)
         check("a bar's thick rest bar is no beam", not any(abs(b[0] - 420 * k) < 2 for b in s.beams))
+        check("a hairpin's lines are no beams (MUSICPDF_PDF_HAIRPINS)", not any(b[0] < 135 * k for b in s.beams))
         check("the staff lines are still five, the beam on one of them not counted",
               len(s.staff_lines) == 5)
         check("the ledger line under the staff", len(s.ledgers) == 1 and abs(s.ledgers[0][2] - (842 - 665) * k) < 2)
