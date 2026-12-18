@@ -48,7 +48,7 @@ detector is in `LEARNED-READER.md`.
 | Real phone photos, 7 pages (smp) | 54 / 53 | 70/121 | **74** | 73 |
 | Simulated scans, OpenScore (devscan os) | 330/466 | 377 | **382** | 377 |
 | Simulated scans, Mutopia (midi bars) | 225/545 | 338 | **344** | 344 |
-| Born-digital os5 / ms / set3 / mut5 | 322 / – / – / 249 | 419 / 701 / 957 / 361 | same | – |
+| Born-digital os5 / ms / set3 / mut5 | 322 / – / – / 249 | 419 / 701 / 957 / 361 | – | **437 / 710 / 969 / 425** (PDF read itself, item 20) |
 
 - On born-digital PDFs most of the gain is from reading the PDF's own drawn signs, not
   a cleaner picture (OpenScore: Audiveris 321 → 389 from the PDF signs alone).
@@ -567,6 +567,36 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
      masks alone (`dev/own/maskframe.py`) matches Audiveris's on all 14 real scan and photo
      pages, and on old prints is right where Audiveris's frame breaks. A page read with no
      Audiveris at all (`dev/own/ownpage.py`) gets pol015 16 of 28 bars right, against 6.
+20. **Born-digital pages read from the PDF itself** (2026-12-18, night; the born-digital session).
+   - `pdfread.found(book, i)` gives the re-reader a born-digital page the way the detector
+     gives a scan, but exact: the music font's signs as set (score 1.0), and the masks
+     (stems, beams, staff and ledger lines, barlines, ties and slurs) drawn from the PDF's
+     vector paths (`pdfshapes.read`) on the detector's grid, each stroke as printed.
+     `found.exact = True`. Hooked into `signs._music` (`MUSICPDF_PDF_FOUND`, on). No detector
+     runs on such a page; its signs and strokes are what the detector was trained to
+     imitate (its training labels came from `pdftext` and `pdfshapes`).
+   - A page is born-digital when its pictures cover at most half of it and its text layer
+     holds characters of a SMuFL music font (or LilyPond's Emmentaler, by glyph name):
+     page by page. A flattened PDF, or one set in a pre-SMuFL font (Opus, old Maestro),
+     takes the picture route.
+   - Fixes it needed, each a switch (all on): `MUSICPDF_FLAT_BEAMS` (a level beam is a box:
+     it went to "other", beamed eighths became quarters); `MUSICPDF_STEM_HEADS` (a stem a
+     staff high with a head at an end is no barline: 453 of 8272 "barlines");
+     `MUSICPDF_PDF_WHOLE_BEAMS` (`fix_beams` changes a beam group whole or not at all:
+     Strauss bar 30 was half converted); `MUSICPDF_LILY_FLAGS` (LilyPond's flags were never
+     read: ~570 in 9 of 12 Mutopia PDFs, each flagged eighth a quarter);
+     `MUSICPDF_LILY_SCRIPTS` and `MUSICPDF_PDF_DETECTOR_CODES` (LilyPond's articulations
+     read; signs handed over in the detector's codes, a staccato below as above: without
+     them `made_up_marks` put 377 born-digital bars in doubt, with them 85).
+   - Tried and dropped: one stroke for a stem's two pieces in line across two staves. The
+     gap is printed; they are two voices' notes.
+   - **Bars right**, every-bar mode, 4a084db alone -> with this (`compare.py pf2b pf2`):
+     OpenScore 421 -> 436, MuseScore set 702 -> 710, set 3 958 -> 969, Mutopia 399 -> 425
+     (+60; won 63, lost 3); with c7d770e OpenScore 437. Flags on these four: wrong bars
+     204 -> 144, wrong bars unflagged 44 -> 37, right bars flagged 207 -> 202. The scan,
+     photo and old-print sets cannot change: none of their 142 PDFs has a music sign.
+   - Still unread on exact pages: chords whose heads span two staves on one stem (Fauré:
+     36 of ~96 bars "does not add up"); voices written wrong from right events (pilm bar 4).
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 
