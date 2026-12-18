@@ -597,6 +597,29 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
      photo and old-print sets cannot change: none of their 142 PDFs has a music sign.
    - Still unread on exact pages: chords whose heads span two staves on one stem (Fauré:
      36 of ~96 bars "does not add up"); voices written wrong from right events (pilm bar 4).
+21. **Fewer false flags on bars the re-reader read; a double flat by its bowl** (2026-12-18,
+   night; the owner chose option C of three).
+   - On a bar the re-reader read (the same or differently), a reason right less than a third
+     of the time there flags it only with a second reason agreeing: clef guessed, signs
+     doubtful, rhythm guessed, columns re-timed, a mark the print lacks, accidental unread,
+     unprinted pitch, heads dropped, untimed notes, missed staff. The bar's length, heads
+     unread, the reader unsure, voices packed, split parts and one hand read again still
+     flag alone. `MUSICPDF_WEAK_ALONE=1`: as before. The rates come from the 13 sets
+     themselves (s9-all and pf2), so they are fitted, not held out.
+   - **Flags, all 13 sets** (`compare.py s9-all s11-all`, pf2 for the born-digital four):
+     1306 -> 993, on a wrong bar 41% -> 51% of the time, wrong bars caught 531 -> 504.
+     Real scans 20 -> 15 (6 caught, the same), real photos 25 -> 14 (5, the same), iPhone
+     166 -> 87 (39 -> 32) and 133 -> 83 (25, the same), old prints 390 -> 359 (257 -> 250).
+   - Two further cuts measured by the born-digital session, not taken
+     (`/internal/sheets-test/work/flagnotes/README.md`): "bar length" where staves only end
+     early, and the timing reasons counted as one witness on bars read the same. Together:
+     801 flags, 61%, 487 caught.
+   - A double flat stands on the staff by its bowl, as a flat does (`signs._pitch_y`): it was
+     taken by its middle, a third of a space low (Chaminade bar 2, and one OpenScore scan bar).
+   - "A dot past a chord" removed: with it or without it, not one bar changed on the
+     born-digital sets.
+   - Bars right otherwise unchanged; no set lower (OpenScore scans 396 -> 397, born-digital
+     OpenScore 436 -> 438).
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

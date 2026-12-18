@@ -146,9 +146,8 @@ FAR_DOTS = os.environ.get("MUSICPDF_FAR_DOTS", "1") != "0"
 STEM_GAPS = os.environ.get("MUSICPDF_STEM_GAPS", "1") != "0"
 BETWEEN_RESTS = os.environ.get("MUSICPDF_BETWEEN_RESTS", "1") != "0"
 SHORTER_DOT = os.environ.get("MUSICPDF_SHORTER_DOT", "1") != "0"
-DOT_PAST_CHORD = os.environ.get("MUSICPDF_DOT_PAST_CHORD", "1") != "0"
 KNOWN_NEAREST = os.environ.get("MUSICPDF_KNOWN_NEAREST", "1") != "0"   # (the reader's staff for a head checked against nearer systems too)
-EXACT_FIXES = ("runs of triplets", "bar of triplets", "dot on the shorter note", "dot past a chord")
+EXACT_FIXES = ("runs of triplets", "bar of triplets", "dot on the shorter note")
 
 
 NEAREST_LINE = os.environ.get("MUSICPDF_NEAREST_LINE", "1") != "0"
@@ -641,8 +640,6 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
     detector half saw makes its correction cheap and no guess."""
     out = []
     faint = [g for g in getattr(found, "signs", ()) if g[4] == signs.AUGMENTATION_DOT and g[5] < SURE]
-    sure = [g for g in getattr(found, "signs", ()) if g[4] == signs.AUGMENTATION_DOT and g[5] >= SURE]
-    exact = getattr(found, "exact", False)   # (a born-digital page: where its dots stand is exact)
     alone = {e.staff for e in events if e.rest is not None and e.rest[4] == WHOLE_REST
              and sum(f.staff == e.staff for f in events) == 1}
 
@@ -662,11 +659,6 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
                        for d in faint)
             if seen:   # (a dot the detector half saw; with none seen, right in 7 of 13 bars, the reader in 5)
                 out.append((0.6, False, id(e), set_(e, dots=1), "dot added"))
-            # (its dot set past the chord touching it on the right, in one column with that chord's)
-            past = [f for f in events if f is not e and f.heads and right - 0.3 * il <= min(h[0] for h in f.heads) < right + 1.5 * il]
-            if DOT_PAST_CHORD and exact and e.heads and past and any(1.2 * il < d[0] - right <= 3 * il and d[0] > max(h[2] for f in past for h in f.heads)
-                                        and any(abs(y - (d[1] + d[3]) / 2) <= il for y in ys) for d in sure):
-                out.append((0.4, False, id(e), set_(e, dots=1), "dot past a chord"))
         if SHORTER_DOT and e.shared_dots and not e.dots and e.shared_dots[1].dots:
             other = e.shared_dots[1]
             out.append((0.3, False, id(e), lambda e=e, other=other: (setattr(e, "dots", 1), setattr(other, "dots", other.dots - 1)),

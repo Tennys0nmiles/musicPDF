@@ -31,6 +31,7 @@ CLEFS = {0xE050: ("G", 2, 0), 0xE051: ("G", 2, -2), 0xE052: ("G", 2, -1), 0xE053
          0xE066: ("F", 4, 2),
          0xE07A: ("G", 2, 0), 0xE07B: ("C", None, 0), 0xE07C: ("F", 4, 0)}  # (clef changes)
 FLAT, NATURAL, SHARP = 0xE260, 0xE261, 0xE262
+DOUBLE_FLAT = 0xE264
 DIGITS = (0xE080, 0xE089)   # timeSig0 ... timeSig9
 COMMON, CUT = 0xE08A, 0xE08B
 HEADS = (0xE0A0, 0xE0FF)
@@ -543,9 +544,9 @@ def _clef(g: tuple, top: float, bottom: float, il: float) -> tuple[str, int, int
 
 
 def _pitch_y(g: tuple, il: float) -> float:
-    """Where on the staff an accidental stands: a flat by its bowl, 0.7 space above its foot
-    (SMuFL draws it so), a sharp or natural by its middle."""
-    return g[3] - 0.7 * il if g[4] == FLAT else (g[1] + g[3]) / 2
+    """Where on the staff an accidental stands: a flat or double flat by its bowl, 0.7 space
+    above its foot (SMuFL draws them so), a sharp, natural or double sharp by its middle."""
+    return g[3] - 0.7 * il if g[4] in (FLAT, DOUBLE_FLAT) else (g[1] + g[3]) / 2
 
 
 def _note_accidental(g: tuple, heads: list[tuple], il: float, reach: float = 0.6) -> bool:

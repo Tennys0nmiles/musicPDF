@@ -43,6 +43,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     _infer_meter(score)
     _mark_short_bars(score)
     guessed = signs.fix_clefless(score, book)   # (while bars are numbered as the reader's)
+    clefless = set(guessed)
     doubtful = signs.fix(score, book)
     _detected_meter(score, book)   # (after signs.fix: the detector has run)
     _drop_courtesy_slivers(score)
@@ -104,8 +105,8 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     import rebar     # ... or read again from what the trained detector sees
     mode = os.environ.get("MUSICPDF_REBAR", "all")   # (0: off; doubt: only bars in doubt; all: every bar it can read)
     marks = signs.made_up_marks(score, book)   # (dots the print lacks: the reader misread there)
-    unread = signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
-    unread |= getattr(book, "unread_heads", set())   # (heads printed that found no note)
+    accidentals = signs.unread_accidentals(score, book)   # (accidentals printed that found no note)
+    unread = accidentals | getattr(book, "unread_heads", set())   # (and heads printed that found no note)
     unprinted = signs.unprinted_pitches(score, book)   # (born-digital: notes other than the printed heads)
     made_up = unread | unprinted | marks
     reread, agreed = set(), set()
@@ -124,14 +125,20 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             print(f"musicPDF: re-reading doubtful bars stopped: {e!r}", file=sys.stderr)
     _shared_ties(score)
     _set_harmony(score, chords)
-    unsure = _unsure_measures(book, used) | retimed | unprinted
+    shaky = _unsure_measures(book, used)
+    unsure = shaky | retimed | unprinted
+    packed = set()
     for pi, part in enumerate(score.findall("part")):
         for i, m in enumerate(part.findall("measure")):
             if _pack_voices(m):
-                unsure.add((pi, i))
-    stale = unread | guessed_rhythm | _dropped_heads(score, book, used) | _untimed(score)
-    unsure |= guessed | _split_parts(score) | doubtful
-    unsure |= {(pi, i) for i in _missed_staves(book) for pi in range(len(score.findall("part")))}
+                packed.add((pi, i))
+    unsure |= packed
+    dropped, untimed = _dropped_heads(score, book, used), _untimed(score)
+    stale = unread | guessed_rhythm | dropped | untimed
+    split = _split_parts(score)
+    unsure |= guessed | split | doubtful
+    missed = _missed_staves(book)
+    unsure |= {(pi, i) for i in missed for pi in range(len(score.findall("part")))}
     if os.environ.get("MUSICPDF_FLAG_EMPTY", "0") == "1":
         # (a staff with neither note nor rest. Not flagged: of the 24 bars in 7118 that only
         # this marked, none was wrong)
@@ -158,6 +165,20 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     # read again.)
     if os.environ.get("MUSICPDF_FLAG_WEAK", "0") == "1":
         unsure |= reread | made_up
+    # On a bar the re-reader read, a reason right less than a third of the time there flags
+    # it only with a second one agreeing (the owner's call, 2026-12-18). On 13 sets, flags
+    # 1306 -> 992, on a wrong bar 41% -> 51% of the time, wrong bars caught 531 -> 503.
+    # Over a third, they stand alone: the bar's length, heads unread, the reader unsure,
+    # voices packed, parts split, one hand read again. MUSICPDF_WEAK_ALONE=1: as before.
+    quiet = set()
+    if os.environ.get("MUSICPDF_WEAK_ALONE", "0") != "1":
+        def at(bars):
+            return {x[1] if isinstance(x, tuple) else x for x in bars or ()}
+        weak = [at(b) for b in (clefless, doubtful, guessed_rhythm, retimed, marks, accidentals,
+                                unprinted, dropped, untimed, missed)]
+        strong = at(shaky) | at(packed) | at(getattr(book, "unread_heads", set())) | at(split) \
+            | at(getattr(book, "partly", set()))
+        quiet = {i for i in at(reread | agreed) - strong if sum(i in b for b in weak) < 2}
     flagged = set()
     for pi, part in enumerate(score.findall("part")):
         state = {"div": 1, "time": Fraction(3, 4)}
@@ -169,7 +190,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
                 # No time signature read: bars are checked against the length most of them
                 # have (the first and last may be short).
                 expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
-            if _flag(m, expected, (pi, i) in unsure):
+            if _flag(m, expected, (pi, i) in unsure and i not in quiet):
                 flagged.add(i + 1)
     flagged = drop_marked(score, flagged, book)
     for n in score.iter("note"):
