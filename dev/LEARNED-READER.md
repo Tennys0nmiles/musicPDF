@@ -464,8 +464,23 @@ Then, bar by bar on the pieces left (6259 -> 6302 ours alone, 2 lost):
 - A 3 printed over one hand's notes is for every note its beam joins (Minuit, chrétiens:
   the two hands take turns under one beam): `CROSS_TUPLETS`, Minuit 1 -> 13 of 32 (both).
 
-Outside the two Mutopia sets, ours alone now has more bars right than what ships (5640
-against 5607). The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
+Then the Mutopia sets, judged by ear (6302 -> 6390 ours alone, of 7234; ships 6433):
+- A head two voices share is one key: a tie from it or to it ties each voice's copy
+  (Rimsky-Korsakov's melody note under a run of eighths; before, the second voice struck it
+  again). An arc the mask breaks in pieces is joined (0.8 space at most between); then an
+  arc over a note of the tied note's own voice is a slur (Ries: a slur from a chord to the
+  same chord), of every voice a shared head is in. Rimsky 59 -> 77, Tchaikovsky 49 -> 57.
+- A solo part printed smaller over its piano (the arioso's cello, at 0.7): the detector,
+  run at one scale a page, half sees its lines. A piece of staff line too short to count
+  is followed along the ink (only away from the staves the mask gives whole), and each part
+  is read at its own staves' spacing (`rebar._part_spacing`, before: the line's top staff's
+  for all). The arioso 0 -> 6 of 48 (the rest: its repeats and endings, and page 3, the
+  cello part again).
+- A key changed at a barline inside a line (set 3's double bars), shown on two staves at
+  least: real03-03 38 -> 41, real03-08 23 -> 27.
+
+Ours alone now matches Audiveris alone on the Mutopia scans (377 against 378) and is
+above it everywhere else it is measured. The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
 small, at 0.7 of the piano's spacing, and the detector, run at one scale a page, half sees
 its lines: the staff is not found), Tchaikovsky op. 37 (49 of 103), Rimsky-Korsakov (59 of
 94: unmarked triplets throughout, 2/4 with six eighths a bar).

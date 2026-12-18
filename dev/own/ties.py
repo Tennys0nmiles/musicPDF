@@ -10,6 +10,9 @@ no accidental."""
 import numpy as np
 from scipy import ndimage
 
+import os
+JOIN = os.environ.get('OWN_TIE_JOIN', '1') != '0'
+VOICED = os.environ.get('OWN_TIE_VOICED', '1') != '0'
 STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
 
@@ -20,16 +23,25 @@ def arcs(found, il: float) -> list[tuple]:
         return []
     c = found.cell
     lab, _ = ndimage.label(m)
-    out = []
+    pieces = []
     for i, sl in enumerate(ndimage.find_objects(lab), 1):
         ys, xs = np.nonzero(lab[sl] == i)
         xs, ys = xs + sl[1].start, ys + sl[0].start
         a, b = xs.min(), xs.max()
-        if (b - a + 1) / c < 0.7 * il:
-            continue
         end = max(1, 0.12 * (b - a))
-        out.append((a / c, ys[xs <= a + end].mean() / c, (b + 1) / c, ys[xs >= b - end].mean() / c, (ys.max() - ys.min() + 1) / c))
-    return out
+        pieces.append([a / c, ys[xs <= a + end].mean() / c, (b + 1) / c, ys[xs >= b - end].mean() / c, ys.min() / c, (ys.max() + 1) / c])
+    # (an arc the mask breaks in pieces, a thin one most: a piece that goes on where another
+    # ends, at its height, under a space on, is the same arc; two ties on one pitch stand a
+    # head apart, a space or more)
+    out = []
+    for q in sorted(pieces):
+        near = [o for o in out if 0 <= q[0] - o[2] <= 0.8 * il and abs(q[1] - o[3]) <= 0.5 * il] if JOIN else []
+        if near:
+            o = min(near, key=lambda o: q[0] - o[2] + abs(q[1] - o[3]))
+            o[2], o[3], o[4], o[5] = q[2], q[3], min(o[4], q[4]), max(o[5], q[5])
+            continue
+        out.append(list(q))
+    return [(a, y0, b, y1, hi - lo) for a, y0, b, y1, lo, hi in out if b - a >= 0.7 * il]
 
 
 def _pitch(n):
@@ -105,10 +117,21 @@ def tie(lines: list[dict]) -> int:
                      if a[0] == b[0] and b[1][0] > a[1][2] and _same(a[2], b[2]) and b[3] > a[3]]
             if pairs:
                 _, a, b = min(pairs, key=lambda p: p[0])
-                # (the next note of that pitch on the staff: an arc past it is a slur)
-                if not any(x[0] == a[0] and _pitch(x[2]) == _pitch(a[2]) and a[3] < x[3] < b[3] for x in notes):
+                # (the next note of that pitch on the staff: an arc past it is a slur; and the
+                # next of its voice: an arc over another of its notes, from a chord to the same
+                # chord with a note between, is a slur. Of each voice a shared head is in)
+                between = [x for x in notes if x[0] == a[0] and a[3] < x[3] < b[3]]
+                voices = {x[2].findtext('voice') for x in notes if x[0] == a[0] and x[1] == a[1]}
+                if not any(_pitch(x[2]) == _pitch(a[2]) for x in between) and not (
+                        VOICED and all(any(x[2].findtext('voice') == v for x in between) for v in voices)):
                     _tie(a[2], b[2])
                     made += 1
+                    # (a head two voices share is one key: each voice's copy is tied too)
+                    for x in notes:
+                        if x[0] == a[0] and x[2] is not a[2] and x[1] == a[1]:
+                            _mark(x[2], 'start')
+                        if x[0] == b[0] and x[2] is not b[2] and x[1] == b[1]:
+                            _tie(a[2], x[2])
                 continue
             if not right and ax1 > ln['right'] - 1.5 * il:
                 a = min(left, key=lambda x: abs((x[1][1] + x[1][3]) / 2 - ay0))

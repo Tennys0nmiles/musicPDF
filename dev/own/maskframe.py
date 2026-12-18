@@ -3,6 +3,7 @@ staffLine and barline masks, against Audiveris's, per page; and the answer's bar
 import sys, pickle
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import os
 import numpy as np
 from PIL import Image
 from scipy import ndimage
@@ -10,16 +11,59 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import omr, detector
 
 
-def lines_of(mask, sp):
+INK_LINES = os.environ.get("OWN_INK_LINES", "1") != "0"
+
+
+def _follow(gray, y, xa, xb, thin, gap):
+    """A staff line followed along the page's ink from a piece of it (xa..xb at height y,
+    page px): column by column, the dark run nearest where it last stood, if thin (shorter
+    than `thin` and not reaching the window's edge), or any ink just there (a head, a slur
+    along it: the line keeps its height); a break of up to `gap` columns. (x0, x1, [(x, y)])."""
+    h, w = gray.shape
+    pts = []
+    for step, start in ((1, xb), (-1, xa - 1)):
+        yc, miss, x = y, 0, start
+        while 0 <= x < w and miss <= gap:
+            lo, hi = int(yc) - thin, int(yc) + thin + 1
+            if lo < 0 or hi > h:
+                break
+            col = gray[lo:hi, x] < 140
+            got = None
+            if col.any() and not col[0] and not col[-1]:
+                edges = np.flatnonzero(np.diff(np.r_[0, col.astype(np.int8), 0]))
+                runs = list(zip(edges[::2], edges[1::2]))
+                r0, r1 = min(runs, key=lambda r: abs((r[0] + r[1] - 1) / 2 + lo - yc))
+                if r1 - r0 < thin and abs((r0 + r1 - 1) / 2 + lo - yc) <= 2:
+                    got = (r0 + r1 - 1) / 2 + lo
+            if got is not None:
+                yc, miss = got, 0
+                pts.append((x, yc))
+            elif col[thin - 2:thin + 3].any():
+                miss = 0   # (ink where the line runs, a head or a slur over it: it goes on)
+                pts.append((x, yc))
+            else:
+                miss += 1
+            x += step
+    if not pts:
+        return None
+    xs = [x for x, _ in pts]
+    return min(xs), max(xs) + 1, sorted(pts)
+
+
+def lines_of(mask, sp, gray=None, cell=None):
     """Staff lines: long runs of the staffLine mask, small breaks closed. Each as (y at sample
-    columns, x0, x1), in mask cells."""
+    columns, x0, x1), in mask cells. With the page (gray, page px; cell: mask cells a pixel),
+    a piece of line too short to count is followed along the ink: a staff printed smaller
+    than the rest (a solo part over its piano accompaniment) the network half sees."""
     closed = ndimage.binary_closing(mask, structure=np.ones((1, max(3, int(2 * sp)))))
     lab, n = ndimage.label(closed)
-    out = []
+    out, short = [], []
     for i, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
             continue
         x0, x1 = sl[1].start, sl[1].stop
+        if x1 - x0 < 0.15 * mask.shape[1] and sl[0].stop - sl[0].start <= 0.5 * sp and x1 - x0 >= sp:
+            short.append((i, sl))
         if x1 - x0 < 0.15 * mask.shape[1] or sl[0].stop - sl[0].start > 3 * sp + (x1 - x0) * 0.08:
             continue
         sub = lab[sl] == i
@@ -29,6 +73,26 @@ def lines_of(mask, sp):
             cols.setdefault(x, []).append(y)
         xy = sorted((x + x0, np.mean(v) + sl[0].start) for x, v in cols.items())
         out.append((np.array(xy), x0, x1))
+    if INK_LINES and gray is not None and short:
+        thin, gap = max(3, int(0.3 * sp / cell)), int(1.5 * sp / cell)
+        done = []   # (y, x0, x1) page px of the lines followed
+        # (only away from the staves the mask gives whole: by one, a piece is a ledger line's)
+        whole = [(y_at(t, (a + b) / 2) - 1.5 * sp, y_at(bt, (a + b) / 2) + 1.5 * sp, a, b) for t, bt, a, b in staves_of(out, sp)]
+        for i, sl in sorted(short, key=lambda t: -(t[1][1].stop - t[1][1].start)):
+            y = (sl[0].start + sl[0].stop) / 2
+            if any(lo <= y <= hi and a < sl[1].stop and sl[1].start < b for lo, hi, a, b in whole):
+                continue
+            if any(abs(y_at(l, (sl[1].start + sl[1].stop) / 2) - y) < 0.3 * sp and l[1] <= sl[1].start and sl[1].stop <= l[2] for l in out):
+                continue   # (a piece of a line already found)
+            ya, xa, xb = y / cell, int(sl[1].start / cell), int(sl[1].stop / cell)
+            if any(abs(dy - ya) < 0.3 * sp / cell and dx0 <= xa and xb <= dx1 for dy, dx0, dx1 in done):
+                continue
+            got = _follow(gray, ya, xa, xb, thin, gap)
+            if got is None or (got[1] - got[0]) * cell < 0.15 * mask.shape[1]:
+                continue
+            done.append((ya, got[0], got[1]))
+            xy = np.array([(x * cell, yy * cell) for x, yy in got[2][::max(1, int(1 / cell))]])
+            out.append((xy, int(got[0] * cell), int(got[1] * cell) + 1))
     return out
 
 
@@ -88,9 +152,9 @@ FIVE_LONGEST = os.environ.get('FIVE_LONGEST', '1') == '1'
 MARK_REACH = float(os.environ.get('MARK_REACH', '5'))   # (spaces past a line's staves a bar's notes may stand)
 
 
-def frame(found):
+def frame(found, gray=None):
     c, sp = found.cell, found.space * found.cell
-    lines = lines_of(found.masks['staffLine'], sp)
+    lines = lines_of(found.masks['staffLine'], sp, gray, c)
     staves = staves_of(lines, sp)
     bar = found.masks['barline']
     lab, n = ndimage.label(ndimage.binary_closing(bar, structure=np.ones((max(3, int(0.6 * sp)), 1))))

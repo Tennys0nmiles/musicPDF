@@ -24,6 +24,7 @@ TIES = os.environ.get('OWN_TIES', '1') != '0'
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 EXACT = os.environ.get('OWN_EXACT', '0') == '1'
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
+KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
 sys.path.insert(0, str(HERE))
 import ties
 WHYS = []
@@ -58,7 +59,7 @@ CLEF_SHIFT = {('G', 2): 0, ('F', 4): 2, ('C', 3): 1, ('F', 3): 4, ('C', 1): -2, 
 KEY_PLACED = os.environ.get('OWN_KEY_PLACED', '1') != '0'
 
 
-def key_of(found, top, bottom, after, il, clef=None, seen=True):
+def key_of(found, top, bottom, after, il, clef=None, seen=True, notes_own=False):
     """The key signature after the clef: a run of sharps or of flats, each where the key puts
     it (a sharp elsewhere is a note's). Where the clef was not seen, the key may start a clef's
     width further on."""
@@ -71,6 +72,11 @@ def key_of(found, top, bottom, after, il, clef=None, seen=True):
             break
         if not run and g[0] - after > (3 if seen else 5.5) * il:
             break
+        if notes_own and any(signs.HEADS[0] <= h[4] <= signs.HEADS[1] and h[5] >= 0.5 and 0 <= h[0] - g[2] < 1.2 * il
+                             and abs((h[1] + h[3]) / 2 - signs._pitch_y(g, il)) < 0.6 * il for h in found.signs):
+            break   # (a note's accidental)
+        if notes_own and shift is None:
+            break   # (a key in the line read only where the clef says where its signs stand)
         if shift is not None:
             k = len(run)
             if k >= 7 or abs((signs._pitch_y(g, il) - top) / (il / 2) - KEY_PLACES[g[4]][k] - shift) > 0.8:
@@ -120,7 +126,7 @@ def read_page(d: Path):
         found = (pdfread.found(book, i) if EXACT else None) or detector.page(g, None)
         book._found[i] = found
         FULL.clear()
-        frame(found)
+        frame(found, g)
         c = found.cell
         for sts, cols, left in FULL:
             staves = []
@@ -194,15 +200,17 @@ def read_page(d: Path):
         parts.append(ET.SubElement(root, 'part', id=f'P{p + 1}'))
     meter, number = None, 0
     clefs_now, keys_now, later_clefs, later_times, seen_clefs = {}, {}, {}, {}, {}
+    later_keys = {}   # (stack id, part): a key changed at that bar, in the line
     guess = None
     attrs = []
     for sy in book.systems:
         found = book._found[sy.sheet - 1]
         il = sy.interline
         x0 = sy.stacks[0].left if sy.stacks else 0
-        first_attrs, keys = {}, []
+        first_attrs, keys, line_keys = {}, [], {}
         attrs.append(first_attrs)
         for k, (top, bottom) in enumerate(sy.staves):
+            il = rebar._part_spacing(sy, [k], sy.interline)
             pi, sn = sy.staff_parts[k]
             got = clef_of(found, top, bottom, x0, il)
             after = got[1] if got else x0
@@ -231,6 +239,14 @@ def read_page(d: Path):
                 t2 = time_of(found, top, bottom, st.left, il)
                 if t2:
                     later_times[id(st)] = t2
+            if KEYS_LATER:
+                # (a key changing at a barline in the line: a run of sharps or flats just after
+                # it, each where the key puts it, none a note's own: just before its head)
+                clef_here = got[0] if got else clefs_now.get(sy.staff_parts[k]) or seen_clefs.get(sy.staff_parts[k])
+                for st in sy.stacks[1:]:
+                    k2, end = key_of(found, top, bottom, st.left, il, clef_here, True, notes_own=True)
+                    if k2:
+                        line_keys.setdefault(id(st), []).append(k2)
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
                 a['clefs'][sn] = got[0]
@@ -241,6 +257,15 @@ def read_page(d: Path):
             if tm and a['time'] is None:
                 a['time'] = tm
             keys.append(key)
+        # (a key changed in the line is every staff's: two staves at least must show it, or the
+        # line's one; a sign one staff shows alone is a note's)
+        for st in sy.stacks[1:]:
+            ks2 = line_keys.get(id(st), [])
+            if ks2:
+                k2 = max(set(ks2), key=ks2.count)
+                if ks2.count(k2) >= min(2, len(sy.staves)):
+                    for pi_ in {p_ for p_, _ in sy.staff_parts}:
+                        later_keys[(id(st), pi_)] = k2
         # (one key for the line: the one most of its staves show; on a tie, the one with signs,
         # a key missed on a staff being likelier than one made up; a sharp seen on one staff
         # of three is a misreading)
@@ -299,6 +324,11 @@ def read_page(d: Path):
                             ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
                 else:
                     new = {sn: cl for (sid, p_, sn), cl in later_clefs.items() if sid == id(st) and p_ == pi}
+                    if later_keys.get((id(st), pi)) and later_keys[(id(st), pi)] != keys_now.get(pi, 0):
+                        keys_now[pi] = later_keys[(id(st), pi)]
+                        at = m.find('attributes')
+                        at = ET.SubElement(m, 'attributes') if at is None else at
+                        ET.SubElement(ET.SubElement(at, 'key'), 'fifths').text = str(keys_now[pi])
                     if id(st) in later_times:
                         meter = later_times[id(st)][1]
                         at = ET.SubElement(m, 'attributes')
@@ -392,7 +422,8 @@ def read_page(d: Path):
                 if key == sy.staff_parts[o.staff] and o.x0 <= (h[0] + h[2]) / 2 <= o.x1 and n.find('pitch/octave') is not None:
                     n.find('pitch/octave').text = str(int(n.findtext('pitch/octave')) + (2 if o.size == 15 else 1))
     if TIES:
-        ties.tie([{'found': book._found[sy.sheet - 1], 'il': sy.interline, 'right': sy.stacks[-1].right if sy.stacks else 0,
+        ties.tie([{'found': book._found[sy.sheet - 1], 'il': float(np.median([(b - t) / 4 for t, b in sy.staves])),
+                   'right': sy.stacks[-1].right if sy.stacks else 0,
                    'notes': line_notes.get(id(sy), [])} for sy in book.systems])
     return ET.tostring(root), number, read
 

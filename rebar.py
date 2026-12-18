@@ -1041,6 +1041,7 @@ def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: 
     il = system.interline
     glyphs = [g for g in found.signs if g[5] >= SURE]
     ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi and (only is None or k == only)]
+    il = _part_spacing(system, ks, il)
     if not ks:
         return None
     GUESSED[0] = LOOSELY[0] = False
@@ -1187,7 +1188,7 @@ def bar_fits(book: Book, parts: int) -> tuple[dict[Fraction, int], int]:
                 ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi]
                 allev = []
                 for k in ks:
-                    events = _events(system, st, k, found, glyphs, il, staff_at, _elsewhere(book, system))
+                    events = _events(system, st, k, found, glyphs, _part_spacing(system, ks, il), staff_at, _elsewhere(book, system))
                     if not events:
                         allev = []
                         break
@@ -1210,6 +1211,19 @@ def bar_fits(book: Book, parts: int) -> tuple[dict[Fraction, int], int]:
 
 
 LOCAL = os.environ.get("MUSICPDF_LOCAL_STAFF", "1") == "1"
+
+
+PART_SPACING = os.environ.get("MUSICPDF_PART_SPACING", "1") != "0"
+
+
+def _part_spacing(system: System, ks: list[int], il: float) -> float:
+    """The spacing a part's staves are read by: the line's (its top staff's), unless the
+    part's own staves are printed a size apart from it (a solo part's smaller staff over its
+    piano accompaniment: each read at its own size)."""
+    if not PART_SPACING or not ks:
+        return il
+    own = float(np.median([(system.staves[k][1] - system.staves[k][0]) / 4 for k in ks]))
+    return own if abs(own - il) > 0.15 * il else il
 
 
 def _local_staff(found, x: float, top: float, bottom: float, il: float) -> tuple[float, float, bool]:
