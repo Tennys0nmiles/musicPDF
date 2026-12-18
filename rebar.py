@@ -63,6 +63,7 @@ class Event:
     beams: frozenset = frozenset()   # the beam strokes at its stem's free end
     tup: Fraction = Fraction(1)      # 2/3 in a triplet
     group: int = 0                   # which triplet (its first and last are marked)
+    clef: tuple | None = None        # a clef changed earlier in the bar: (sign, line, octave)
 
     @property
     def length(self) -> Fraction:
@@ -193,7 +194,9 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
     if heads and min(g[2] - g[0] for g in heads) < 0.75 * float(np.median([g[2] - g[0] for g in heads])):
         return _no("small head")   # (a small head: a grace or cue note)
     first = min([g[0] for g in heads] + [g[0] for g in glyphs if g[4] in RESTS and mine(g, 2)], default=st.right)
-    if any(g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first for g in glyphs):
+    changes = sorted(((g[0] + g[2]) / 2, signs.CLEFS[g[4]]) for g in glyphs
+                     if g[4] in signs.CLEFS and mine(g, 1) and (g[0] + g[2]) / 2 > first)
+    if changes and (not CLEF_CHANGES or any(c[1] is None for _, c in changes)):
         return _no("clef change")   # a clef changing in the bar (not the line's own, before its notes)
     stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
     stems = _joined(stems, il) if JOIN_STEMS else stems
@@ -230,6 +233,19 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                     near = [(d, len(stems) - 1)]
         if not near:
             return _no("stem not seen")   # a stemmed head whose stem was not seen
+        if SHARED_HEAD and len(near) > 1:
+            # one head, two voices' notes: a stem up from its right edge and one down from its
+            # left, both ending at it (a melody's quarter and the first of the eighths under it)
+            ups = [i for _, i in sorted(near) if abs(stems[i][0] - h[2]) < 0.4 * il
+                   and abs(stems[i][2] - yc) < 0.6 * il and yc - stems[i][1] > 1.5 * il]
+            downs = [i for _, i in sorted(near) if abs(stems[i][0] - h[0]) < 0.4 * il
+                     and abs(stems[i][1] - yc) < 0.6 * il and stems[i][2] - yc > 1.5 * il]
+            alone = not any(g is not h and abs(g[0] + g[2] - h[0] - h[2]) < 1.2 * il and abs((g[1] + g[3]) / 2 - yc) < 1.3 * il
+                            for g in heads)   # (a chord's head: the stem's end may be its neighbour's)
+            if ups and downs and alone:
+                on.setdefault(ups[0], []).append(h)
+                on.setdefault(downs[0], []).append(h)
+                continue
         on.setdefault(min(near)[1], []).append(h)
     events = []
     for (x, s_top, s_bot), hs in _two_way(on, stems, il) if TWO_WAY else [(stems[i], hs) for i, hs in on.items()]:
@@ -274,8 +290,13 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
     # dots: in a row just right of a chord's heads (a dot on a rest: right of it)
     dots = [g for g in glyphs if g[4] == signs.AUGMENTATION_DOT and mine(g, 2)]
     for e in events:
+        # (a head two voices share: its dot is the longer note's)
+        longer = {id(g) for f in events if f is not e and f.base > e.base for g in f.heads}
+        own = [g for g in e.heads if id(g) not in longer]
+        if e.heads and not own:
+            continue
         right = max(g[2] for g in (e.heads or [e.rest]))
-        ys = [(g[1] + g[3]) / 2 for g in (e.heads or [e.rest])]
+        ys = [(g[1] + g[3]) / 2 for g in (own or [e.rest])]
         row = sorted(d[0] for d in dots if -0.2 * il <= d[0] - right <= 2.2 * il
                      and any(abs(y - (d[1] + d[3]) / 2) <= 0.75 * il for y in ys))   # (a head on a line: its dot in a space)
         n, last = 0, right
@@ -286,6 +307,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
                 n, last = n + 1, dx
         e.dots = min(n, 2)
     events.sort(key=lambda e: e.x)
+    for e in events:   # (the clef in force where it stands)
+        e.clef = next((c for x, c in reversed(changes) if x < e.x), None)
     # triplets: the run of notes under (or over) a 3 that makes three of one plain length (the 3
     # as far from the staff as a head: over a beam of high notes, stems up, it stands well above)
     for n, g in enumerate(g for g in glyphs if g[4] == TRIPLET and mine(g, 6)):
@@ -448,6 +471,70 @@ def _fill_a_half(events: list[Event], length: Fraction, il: float):
     return _timed(events, length, il)
 
 
+UNMARKED_THREES = os.environ.get("MUSICPDF_UNMARKED_THREES", "1") != "0"
+SHARED_HEAD = os.environ.get("MUSICPDF_SHARED_HEAD", "1") != "0"
+GUESSED = [False]   # (set by the last bar read when its triplets were guessed)
+
+
+def _beamed_threes(events: list[Event], il: float) -> list[Event]:
+    """Triplets printed without their 3 (the first marked and the rest "simile", or none
+    marked where the whole piece runs in them): each run of eighths (or sixteenths), rests
+    among them, whose count is a multiple of three, cut into threes from its start, made
+    triplets, where no beam joins two of the threes (a beam the mask breaks within a three
+    is no matter) and each three has two notes. Only tried where the bar does not hold
+    together as printed. Returns the notes changed (none: nothing to try)."""
+    out, n = [], 0
+    for k in sorted({e.staff for e in events}):
+        row = sorted((e for e in events if e.staff == k), key=lambda e: e.x)
+        i = 0
+        while i < len(row):
+            base = row[i].base
+            if base not in (Fraction(1, 8), Fraction(1, 16)) or row[i].tup != 1 or row[i].dots:
+                i += 1
+                continue
+            run, j = [row[i]], i + 1
+            while j < len(row):
+                f = row[j]
+                if f.base == base and f.tup == 1 and not f.dots:
+                    run.append(f)
+                elif abs(f.x - run[-1].x) >= 0.5 * il:
+                    break   # (another voice's note on the same head is passed over)
+                j += 1
+            i = j
+            if len(run) % 3:
+                continue
+            threes = [run[a:a + 3] for a in range(0, len(run), 3)]
+            beams = [frozenset().union(*(e.beams for e in t)) for t in threes]
+            if any(beams[a] & beams[a + 1] for a in range(len(beams) - 1)) or any(
+                    sum(1 for e in t if e.heads) < 2 for t in threes):
+                continue
+            for t in threes:
+                n += 1
+                for e in t:
+                    e.tup, e.group = Fraction(2, 3), 100 + n
+                out += t
+    return out
+
+
+def _undo_threes(changed: list[Event]):
+    for e in changed:
+        e.tup, e.group = Fraction(1), 0
+
+
+CLEF_CHANGES = os.environ.get("MUSICPDF_CLEF_CHANGES", "1") != "0"
+
+
+def _clef_changes(m: ET.Element) -> set[tuple[int, str]]:
+    """The clefs a bar changes to after its first note: (staff number, sign)."""
+    out, noted = set(), False
+    for el in m:
+        if el.tag == "note":
+            noted = True
+        elif el.tag == "attributes" and noted:
+            out |= {(int(c.get("number", "1")), c.findtext("sign")) for c in el.findall("clef")}
+    return out
+
+
 def _clefs_keys(part: ET.Element, m: int):
     """The clef of each staff and the key at the start of bar m, as the score has them."""
     clefs: dict[int, tuple] = {}
@@ -496,7 +583,7 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
     for e in sorted((e for e in events if e.heads), key=lambda e: e.x):
         top, bottom = system.staves[e.staff]
         sp = (bottom - top) / 4     # (this staff's own spacing: a page's staves differ a little)
-        clef = clefs.get(staff_no[e.staff])
+        clef = e.clef or clefs.get(staff_no[e.staff])
         middle = signs._middle(clef) if clef else None
         if middle is None:
             return False
@@ -539,17 +626,20 @@ def _pitches(events: list[Event], system: System, clefs: dict, key: int, staff_n
     return True
 
 
-def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool = True):
+def read_bar(book: Book, system: System, st, pi: int, part: ET.Element, length: Fraction, trust: bool = True,
+             only: int | None = None):
     """The part's bar under stack st read from the detector: [(staff number, voices)], or
-    None where it cannot be read so that it holds together."""
+    None where it cannot be read so that it holds together. `only`: that one of the
+    system's staves alone."""
     found = _found(book, system.sheet - 1)
     if found is None or not found.masks:
         return None
     il = system.interline
     glyphs = [g for g in found.signs if g[5] >= SURE]
-    ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi]
+    ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi and (only is None or k == only)]
     if not ks:
         return None
+    GUESSED[0] = False
     read = _read_signs(book, system, st, pi, part, length, trust, found, glyphs, ks, il)
     if read is None and FAINT < 1:
         # a head the detector was not sure of may be the one missing (a black head half under
@@ -593,21 +683,31 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
             events = [Event(k, x, [], (x - il / 2, top + il, x + il / 2, top + 1.5 * il, WHOLE_REST, 1.0), length)]
             empty.append(k)
         if not events:
-            return None   # (something it cannot read; or an empty staff: a bar rest not seen)
+            return None if events is None else _no("nothing seen on a staff")   # (or a bar rest not seen)
         allev += events
     if len(empty) == len(ks):
-        return None
+        return _no("every staff empty")
     timed = _timed(allev, length, il)
     if timed is None and _drop_a_dot(allev):
         timed = _timed(allev, length, il)
     if timed is None and FILLED_HALF:
         timed = _fill_a_half(allev, length, il)
+    if timed is None and UNMARKED_THREES:
+        threes = _beamed_threes(allev, il)
+        timed = _timed(allev, length, il) if threes else None
+        if timed is None:
+            _undo_threes(threes)
+        else:
+            GUESSED[0] = True   # (triplets no 3 marks: a guess, which leaves the bar's doubts standing)
     if timed is None:
-        return None
+        return _no("does not add up")
     out = [(staff_no[k], timed[k]) for k in ks]
     clefs, key, _ = _clefs_keys(part, st.measure)
+    changed = {(staff_no[e.staff], e.clef[0]) for e in allev if e.clef}
+    if changed and not changed <= _clef_changes(part.findall("measure")[st.measure]):
+        return _no("a clef change the score lacks")   # (the bars after would read in the old clef)
     if not _pitches(allev, system, clefs, key, staff_no, glyphs, il, st, found, seen, trust):
-        return None
+        return _no("no clef")
     return out
 
 
@@ -663,10 +763,17 @@ def bar_fits(book: Book, parts: int) -> tuple[dict[Fraction, int], int]:
                 if not allev or all(e.rest is not None for e in allev):
                     continue   # (a bar of rests fits any length)
                 tried += 1
+                plain = False
                 for length in LENGTHS:
                     trial = [copy.copy(e) for e in allev]
                     if _timed(trial, length, il) is not None or (_drop_a_dot(trial) and _timed(trial, length, il) is not None):
                         fits[length] = fits.get(length, 0) + 1
+                        plain = True
+                if not plain and UNMARKED_THREES:   # (a bar no length fits as printed: its threes made triplets)
+                    for length in LENGTHS:
+                        trial = [copy.copy(e) for e in allev]
+                        if _beamed_threes(trial, il) and _timed(trial, length, il) is not None:
+                            fits[length] = fits.get(length, 0) + 1
     return fits, tried
 
 
@@ -749,12 +856,13 @@ def _midi(step: str, alter: int, octave: int) -> int:
     return 12 * (octave + 1) + [0, 2, 4, 5, 7, 9, 11][signs.STEPS.index(step)] + alter
 
 
-def _as_read(m: ET.Element, div: int) -> set:
-    """The bar's notes as (onset, midi) pairs, chords and voices pooled (rests left out)."""
+def _as_read(m: ET.Element, div: int, staff: int | None = None) -> set:
+    """The bar's notes as (onset, midi) pairs, chords and voices pooled (rests left out);
+    `staff`: that staff's only."""
     out = set()
     for _, t, el in signs._walk_measure(m, div):
         p = el.find("pitch")
-        if p is not None and el.find("grace") is None:
+        if p is not None and el.find("grace") is None and (staff is None or el.findtext("staff", "1") == str(staff)):
             out.add((t, _midi(p.findtext("step"), int(float(p.findtext("alter") or 0)), int(p.findtext("octave")))))
     return out
 
@@ -776,9 +884,11 @@ def _ours(read) -> set:
 NOTE_ORDER = signs.NOTE_ORDER
 
 
-def _write(m: ET.Element, read, div: int, st, length: Fraction):
+def _write(m: ET.Element, read, div: int, st, length: Fraction, keep: set = frozenset()):
     """Put the reading in the bar in place of the reader's notes; what was on the reader's
-    notes at the same place (lyrics, slurs, ties, articulations) goes over."""
+    notes at the same place (lyrics, slurs, ties, articulations) goes over. `keep`: staves
+    whose notes stay as the reader had them."""
+    kept = _kept_runs(m, div, keep) if keep else []
     old = [el for el in m if el.tag == "note"]
     width = float(m.get("width") or 0) or None
     scale = width / (st.right - st.left) if width else None
@@ -810,8 +920,8 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
             t += Fraction(int(el.findtext("duration") or 0), 4 * div)
         elif el.tag == "barline" and el.get("location") == "right":
             keep_after.append(el)
-        elif t > 0 and el.tag == "direction":
-            later.append((t, el))
+        elif t > 0 and (el.tag == "direction" or (el.tag == "attributes" and CLEF_CHANGES)):
+            later.append((t, el))   # (a clef changing in the bar stays where it was, not at its start)
         else:
             keep_before.append(el)
     later.sort(key=lambda p: p[0])
@@ -916,6 +1026,23 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction):
                 for _, el in later:   # (past the voice's last note)
                     m.append(el)
                 later = []
+    if kept:   # (the other hand's notes as they were, each run from its own start)
+        taken = {n.findtext("voice") for n in m.iter("note")}
+        fresh = (str(v) for v in range(1, 99) if str(v) not in taken)
+        renamed = {}
+        for start, els, end in kept:
+            if cursor:
+                b = ET.SubElement(m, "backup")
+                ET.SubElement(b, "duration").text = str(int(cursor * 4 * div))
+            if start:
+                f = ET.SubElement(m, "forward")
+                ET.SubElement(f, "duration").text = str(int(start * 4 * div))
+            for el in els:
+                v = el.find("voice")
+                if v is not None and v.text in taken:
+                    v.text = renamed.setdefault(v.text, next(fresh))
+                m.append(el)
+            cursor = end
     for el in keep_after:
         m.append(el)
 
@@ -931,6 +1058,76 @@ def first_voice_of_bar(staff_no: int, read) -> bool:
     return staff_no == read[0][0]
 
 
+HAND_ALONE = os.environ.get("MUSICPDF_HAND_ALONE", "1") != "0"
+
+
+def _hands_alone(score: ET.Element, book: Book, system: System, st, pi: int, part: ET.Element, meter: Fraction,
+                 trust: bool) -> bool:
+    """A piano bar that cannot be read as a whole, each hand read alone: one hand the detector
+    reads (its voices filling the bar by themselves) goes in, the other kept as the reader had
+    it. One unreadable hand (a grace note, a clef change, a faint stem) cost the bar both."""
+    ks = [k for k, (p, _) in enumerate(system.staff_parts) if p == pi]
+    if len(ks) < 2:
+        return False
+    m = part.findall("measure")[st.measure]
+    _, _, div = _clefs_keys(part, st.measure)
+    if any(len(staff) > 1 for _, _, _, staff in _kept_runs(m, div, None)):
+        return False   # (a voice crossing from one hand's staff to the other's)
+    wrote = False
+    for k in ks:
+        try:
+            read = read_bar(book, system, st, pi, part, meter, trust, only=k)
+        except Exception:
+            read = None
+        if read is None:
+            continue
+        clefs, key, div = _clefs_keys(part, st.measure)
+        _octave_lines(read, part, st.measure, div)
+        if TIED_OVER:
+            _tied_over(read, part.findall("measure"), st.measure, div)
+        staff_no = read[0][0]
+        if _ours(read) == _as_read(m, div, staff_no):
+            continue
+        if any((e.length * 4 * div).denominator != 1 for _, vs in read for g in vs for e in g):
+            if any((e.length * 12 * div).denominator != 1 for _, vs in read for g in vs for e in g):
+                continue
+            _finer(score, 3)
+            clefs, key, div = _clefs_keys(part, st.measure)
+        others = {system.staff_parts[j][1] for j in ks if j != k}
+        _write(m, read, div, st, meter, keep=others)
+        wrote = True
+    return wrote
+
+
+def _kept_runs(m: ET.Element, div: int, staves: set | None) -> list[tuple]:
+    """The bar's runs of notes (from one backup to the next) on the given staves, as they
+    stand: (start, elements, end); staves None: every run, with the staves its notes are on."""
+    def dur(el):
+        return Fraction(int(el.findtext("duration") or 0), 4 * div)
+    runs, cur, t = [], None, Fraction(0)
+    for el in m:
+        if el.tag == "backup":
+            if cur is not None:
+                cur[2] = t
+                runs.append(cur)
+            cur = None
+            t -= dur(el)
+        elif el.tag in ("note", "forward"):
+            if cur is None:
+                cur = [t, [], t, set()]
+            cur[1].append(el)
+            if el.tag == "note":
+                cur[3].add(el.findtext("staff", "1"))
+            if el.tag == "forward" or (el.find("chord") is None and el.find("grace") is None):
+                t += dur(el)
+    if cur is not None:
+        cur[2] = t
+        runs.append(cur)
+    if staves is None:
+        return runs
+    return [(a, els, b) for a, els, b, staff in runs if staff and staff <= {str(n) for n in staves}]
+
+
 def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
           distrust: set[tuple[int, int]] = frozenset()) -> tuple[set, set]:
     """Read again from the detector the bars in doubt ((part, measure), as the reader
@@ -942,6 +1139,7 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
         return set(), set()
     parts = score.findall("part")
     done, same = set(), set()
+    book.partly = set()
     for system in book.systems:
         for st in system.stacks:
             for pi, part in enumerate(parts):
@@ -965,6 +1163,9 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                         _tied_over(read, ms, st.measure, div)
                 if read is not None and _ours(read) == _as_read(m, div):
                     same.add((pi, st.measure))
+                if read is None and HAND_ALONE and _hands_alone(
+                        score, book, system, st, pi, part, meter, (pi, st.measure) not in distrust):
+                    book.partly.add((pi, st.measure))   # (one hand read again: the other still the reader's, flagged)
                 if read is None or _ours(read) == _as_read(m, div):
                     continue
                 if any((e.length * 4 * div).denominator != 1 for _, vs in read for g in vs for e in g):
@@ -972,8 +1173,10 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                         continue
                     _finer(score, 3)       # (thirds of the score's divisions: a triplet)
                     clefs, key, div = _clefs_keys(part, st.measure)
+                guessed = GUESSED[0]
                 _write(m, read, div, st, meter)
-                done.add((pi, st.measure))
+                if not guessed:   # (a guessed reading goes in, its bar still flagged)
+                    done.add((pi, st.measure))
     return done, same
 
 

@@ -9,8 +9,8 @@ detector is in `LEARNED-READER.md`.
 ## How a page is read
 
 1. **Audiveris**, our fork (`/internal/forks/audiveris`, GitHub `Tennys0nmiles/musicPDF-omr`;
-   the app ships release `mp5` in `vendor/audiveris`, the harness uses
-   `/internal/sheets-test/harness/reader-mp7`). It finds staves, bars, clefs, keys,
+   the app ships release `mp10` in `vendor/audiveris`, the harness uses
+   `/internal/sheets-test/harness/reader-mp10`). It finds staves, bars, clefs, keys,
    heads (by templates), stems, beams, and its classifier names the other blobs
    (dots, accidentals, rests, tuplet digits…). It then assembles chords, voices and timing.
    `omr.py` runs it and loads its `.omr` (heads with grades and boxes) into a `Book`.
@@ -29,8 +29,10 @@ detector is in `LEARNED-READER.md`.
    and differs from Audiveris, its reading replaces Audiveris's. `MUSICPDF_REBAR`:
    `doubt` (default since c972316), `all` (every bar it can read), `0` (off).
    It still takes the layout from Audiveris (staves, parts, clefs, key, time, lyrics) and
-   gives up (`_no(reason)`) on: grace notes, clef changes inside a bar, two voices sharing
-   one stem line, heads of two shapes on a stem, some odd layouts. About 4 bars in 10.
+   gives up (`_no(reason)`, every give-up now names one) on: grace notes, a head whose stem
+   it cannot see, bars that do not add up, heads of two shapes on a stem, some odd layouts.
+   It reads a clef change inside a bar (the score must have it too), a piano bar one hand at
+   a time when both together fail, unmarked triplets, and a head two voices share.
 5. **Flags** (red bars in Review): low-grade heads, bars that do not add up, dropped
    heads, …, plus bars the re-reader read differently and bars with a staccato the
    detector does not see (`signs.made_up_marks`: Audiveris took the ink of something it
@@ -449,11 +451,64 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
      with neither note nor rest no longer flags (`FLAG_EMPTY=1` brings it back). All sets: 671 of
      963 wrong bars caught (70%, as before), false alarms 740 -> 672, half the flags right. 82
      wrong bars were never read, so cannot be flagged: of those read, 76% are caught.
-   - Left: a hand that can be read beside one that cannot (pol010 bar 13, shen bar 7: read that
-     hand alone); "8vb" under one chord, with no dashed line (the detector has no such class).
+   - Left: a hand that can be read beside one that cannot (pol010 bar 13, shen bar 7: done in
+     item 17, `HAND_ALONE`); "8vb" under one chord, with no dashed line (the detector has no such class).
    - Tools: `flags.sh TAG` runs every set from a snapshot and prints the flag tables (`flags.py`:
      bars by `xbars.py`, reasons recorded as the repairs run); `compare.py RUN_A RUN_B -v` the
      bars won and lost between two such runs. About 25 minutes a run, two sets at a time.
+17. **Old prints: triplets nobody marked, heads two voices share, one hand at a time**
+   (2026-12-17 evening). The old prints were the largest error source (371 of 963 wrong bars).
+   Two pages read no bar right. Four re-reader changes in `rebar.py`, each behind a switch (all on):
+   - `UNMARKED_THREES`: a run of eighths (or sixteenths, rests among them) whose count is a
+     multiple of three, cut into threes from its start, is made triplets when the bar does not
+     add up as printed, as long as no beam joins two of the threes. The meter test on a page
+     with no time signature (`bar_fits`) tries it too, for bars no length fits as printed.
+     pol001 (12 triplet eighths a bar over 4 quarters, no 3 printed, no time signature) 0 -> 10/20.
+     A bar read this way is a guess, so it stays flagged (`GUESSED`).
+   - `SHARED_HEAD`: a single head with a stem up from its right edge and one down from its
+     left, both ending at it, goes on both stems: a melody quarter and the first note of the
+     eighths under it. Its dot goes to the longer note only. pol003 0 -> 11/22.
+   - `HAND_ALONE`: a piano bar that cannot be read whole has each hand read alone. A hand
+     that reads goes in and the other hand's notes stay as read. Bars where a voice crosses
+     between the hands are skipped. Such bars stay flagged (`book.partly`).
+   - `CLEF_CHANGES`: a clef change inside the bar is read (the score must have the same
+     change; a C clef is still refused). It was 37 give-ups on old prints.
+   - Every give-up now names a reason (`_no`). `signs._drop_chord_notes` no longer crashes
+     when two chords share a head.
+   - **Bars right** (kept readings, `compare.py h6 ha7`): old prints 185 -> 229 (45 won, 1
+     lost), simulated Mutopia 390 -> 396 (7 won, 1 lost), simulated OpenScore 390 -> 394, real
+     photos 99 -> 100, the owner's second song 36 -> 37 of 41. Real scans, iPhone photos,
+     born-digital sets and the first song unchanged (real scans: one won, one lost); no set
+     lower. One hand plus clef changes alone came to 196 on old prints; triplets and shared
+     heads the other 33. Flags: 627 of 908 wrong bars caught (69%; of those read 76%, as
+     before), 1347 flags, 48% right. Leaving bars with a guess unflagged lost five caught bars
+     (three iPhone pages' bar 2, Gallagher p1 bar 17), hence `GUESSED` and `book.partly`.
+   - What the re-reader still gives up on, on old prints (part-bars): does not add up ~124,
+     stem not seen ~90, small heads (graces) ~47. The 200 bars `why.py` shows as "?" are not
+     give-ups: they are parts with no staff in that system (Audiveris split a piano page into
+     three parts: pol002, pol004, pol005, pol015).
+   - **Measured but not shipped:**
+     - *The detector's stems drawn into the cut.* Audiveris drops heads it finds no stem
+       for, and old prints' stems are 1-2 px of pale gray. On pol018 it found 561 head
+       candidates and 195 stems, and kept 185 of the 346 printed heads. Drawing the detector's stem
+       mask into the black-and-white image: old prints 185 -> 199 on the earlier repairs, but
+       it cost a clean photo a bar (a stem's end joined to a rest) and simulated scans one.
+       Drawn only where the cut has broken a stem, it is +4 on old prints over this item's
+       repairs (229 -> 233) and changes nothing else, at ~0.5 s a page: too little to ship.
+       Even with the stems drawn, heads merged into staff lines stay dropped (6 of 86 got a stem).
+     - *Ties and slurs cut at barlines.* On iPhone photos Audiveris drops a barline that a tie
+       crosses at the staff's edge, or a slur starts against: two bars become one and the
+       line's bars after it shift (r2 bars 17-19 on five photos, i2 bar 30 on three). Clearing
+       the detector's slur/tie-mask ink within 0.4 space of each detector barline, off the
+       staff lines: **+18 bars on the 12 photos where it happens, none lost**, cost negligible.
+       Not yet run on all sets (fresh reads, about 3 hours). The cause is in Audiveris's
+       `StaffProjector` (the chunk beside a peak lowers its grade; `relaxChunk` already
+       relaxes it when rescuing a barline). Relaxing it for a thin chunk in the fork is the other way to fix it.
+       **The best next step for photos.**
+     - Multi-bar rests on photos (q2 bars 1-2, j2 35-36, o2): `_multi_rests` handles all three
+       layouts; these misses come from the count or the H-bar's own barline being missed.
+   - Tools (in the session scratch, not the repo): fresh reads of kept page images with a
+     changed cut, scored per page; `why.py` now takes `REPO` to run a snapshot.
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

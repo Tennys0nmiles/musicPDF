@@ -115,6 +115,7 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
             doubt = {(pi, i) for pi, part in enumerate(score.findall("part")) for i in range(len(part.findall("measure")))}
         try:
             reread, agreed = rebar.solve(score, book, doubt, made_up)
+            guessed |= getattr(book, "partly", set())   # (one hand read again, the other not: flagged)
         except Exception as e:   # (a fault in re-reading costs the re-reading, not the score)
             if os.environ.get("MUSICPDF_STRICT") == "1":
                 raise

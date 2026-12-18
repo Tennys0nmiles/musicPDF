@@ -1046,7 +1046,10 @@ def _drop_chord_notes(part: ET.Element, pi: int, shapes: dict[tuple, list], book
         # _add_chord_notes, a head it read at the wrong pitch so put right)
         for i in range(len(heads_down)):
             if i not in matched:
-                book.heads.remove(heads_down[i])
+                # (two voices' chords at one place share the heads there: one may be gone)
+                k = next((k for k, hd in enumerate(book.heads) if hd is heads_down[i]), None)
+                if k is not None:
+                    del book.heads[k]
         bar = measures[m]
         first = next((n for n in notes if n.find("chord") is None), None)
         if first is None:

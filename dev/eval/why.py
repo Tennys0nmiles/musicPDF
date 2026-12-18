@@ -3,7 +3,7 @@ import os, sys, pickle
 import numpy as np
 from pathlib import Path
 from PIL import Image
-sys.path.insert(0, os.path.expanduser('~/projects/transposer'))
+sys.path.insert(0, os.environ.get('REPO', '/internal/offload/projects/transposer'))
 os.environ['MUSICPDF_REBAR'] = '0'
 import omr, fixup, rebar, signs
 d = Path(sys.argv[1])

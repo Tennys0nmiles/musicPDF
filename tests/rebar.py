@@ -159,6 +159,25 @@ def main():
                f"their times and lengths{'' if lengths else ' NOT'}"] = ok and lengths
         if read is not None:
             rebar._write(out.find("part").findall("measure")[st.measure], read, DIV, st, Fraction(1))
+    # one hand read alone (the other hand's staff kept as it stood): bar 2's right hand
+    st = system.stacks[1]
+    alone = rebar.read_bar(book, system, st, 0, part, Fraction(1), only=0)
+    orig = part.findall("measure")[st.measure]
+    m2 = out.find("part").findall("measure")[st.measure]
+    m2[:] = copy.deepcopy(orig)[:]
+    if alone is not None:
+        rebar._write(m2, alone, DIV, st, Fraction(1), keep={2})
+    ends, t = {}, Fraction(0)
+    for el in m2:
+        d = Fraction(int(el.findtext("duration") or 0), 4 * DIV)
+        if el.tag == "backup":
+            t -= d
+        elif el.tag in ("note", "forward") and el.find("chord") is None:
+            t += d
+            ends[(el.findtext("staff"), el.findtext("voice"))] = t
+    checks[f"one hand read alone, the other kept: {[s for s, _ in alone] if alone else None}, every voice to the bar's end"] = \
+        alone is not None and [s for s, _ in alone] == [1] and rebar._as_read(m2, DIV) == rebar._as_read(orig, DIV) \
+        and set(ends.values()) == {Fraction(1)}
     try:
         engrave.engrave_xml(ET.tostring(out))
         drawn = True
@@ -167,9 +186,27 @@ def main():
         drawn = False
     checks["the bars written back into the score, which still engraves"] = drawn
     timing(checks)
+    threes(checks)
     for name, ok in checks.items():
         print(("ok    " if ok else "FAIL  ") + name)
     sys.exit(0 if all(checks.values()) else 1)
+
+
+def threes(checks: dict):
+    """Triplets with no 3 printed: a rest and two beamed eighths, then three (their beam broken
+    in two by the mask), make two beats; six eighths under one beam are left alone."""
+    E8, head = Fraction(1, 8), (0, 0, 10, 8, rebar.BLACK, 0.9)
+
+    def ev(x, beams, rest=False):
+        return rebar.Event(0, x, [] if rest else [head], (x, 0, x + 8, 20, 0xE4E6, 0.9) if rest else None,
+                           E8, 0, None if rest else False, beams=frozenset(beams))
+    bar = [ev(10, (), True), ev(30, {1}), ev(50, {1}), ev(70, {2}), ev(90, {3}), ev(110, {3})]
+    changed = rebar._beamed_threes(bar, 20.0)
+    timed = rebar._timed(bar, Fraction(1, 2), 20.0) if changed else None
+    checks[f"unmarked triplets: a rest and two eighths, then three, as two beats ({len(changed)} made triplets, "
+           f"{'timed' if timed else 'not timed'})"] = len(changed) == 6 and timed is not None
+    one_beam = [ev(10 + 20 * i, {1}) for i in range(6)]
+    checks["... six eighths under one beam left alone"] = rebar._beamed_threes(one_beam, 20.0) == []
 
 
 def timing(checks: dict):
