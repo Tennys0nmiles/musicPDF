@@ -94,8 +94,8 @@ def _syllables(words):
         core = t.strip(HYPHENS)
         if not core or not re.search(r"[^\W\d_]", core):
             continue
-        before = t[0] in HYPHENS or (k > 0 and not words[k - 1][0].strip(HYPHENS))
-        after = t[-1] in HYPHENS or (k + 1 < len(words) and not words[k + 1][0].strip(HYPHENS))
+        before = t[0] in HYPHENS or (k > 0 and words[k - 1][0][-1:] in HYPHENS)
+        after = t[-1] in HYPHENS or (k + 1 < len(words) and words[k + 1][0][:1] in HYPHENS)
         letters = [x for x in ls[0] if x[0] not in HYPHENS] if ls and ls[0] else None
         out.append((core, a, b, {(False, False): "single", (False, True): "begin",
                                  (True, True): "middle", (True, False): "end"}[before, after], letters))
