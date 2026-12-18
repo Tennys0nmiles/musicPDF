@@ -424,6 +424,12 @@ things 21%, shifted 15% (the octave lines, now fixed), extra notes 9% (iPhone ph
 a pitch a step off 9%, bars cut otherwise 8% (old prints). Tchaikovsky op. 37 (49 of 103) is
 dense polyphony, three voices in a staff, not cross-staff sextuplets as first thought.
 
+The "notes extra" on the iPhone photos were bars joined: the same barline lost on every photo
+of a piece. It was found, then dropped for holding no note, the notes looked for only two
+spaces past the staff: a bar of high notes on ledger lines held none. Five spaces
+(`maskframe.MARK_REACH`): +56 bars, none lost, 6205 ours alone; iPhone 1322 and 1289 against
+1270 and 1269 shipped.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

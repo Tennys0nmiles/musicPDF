@@ -85,6 +85,7 @@ BRACES = os.environ.get('BRACES', '1') == '1'
 UNION = os.environ.get('UNION', '1') == '1'
 UNIFORM = os.environ.get('UNIFORM', '1') == '1'
 FIVE_LONGEST = os.environ.get('FIVE_LONGEST', '1') == '1'
+MARK_REACH = float(os.environ.get('MARK_REACH', '5'))   # (spaces past a line's staves a bar's notes may stand)
 
 
 def frame(found):
@@ -186,7 +187,9 @@ def frame(found):
         cols = [col for col in cols if np.mean(col) - left > 2 * sp]   # (the line's opening stroke)
         y0 = min(y_at(staves[k][0], left) for k in ks) - 2 * sp
         y1 = max(y_at(staves[k][1], left) for k in ks) + 2 * sp
-        marks = sorted(x for x, y in heads + rests if y0 <= y <= y1)
+        # (notes high or low on ledger lines count too: a bar of them is still a bar)
+        reach = (MARK_REACH - 2) * sp
+        marks = sorted(x for x, y in heads + rests if y0 - reach <= y <= y1 + reach)
         counts = sorted(x for x, y in numbers if y0 <= y <= y1)   # (a multi-bar rest's count, a time signature)
         if END:
             # (notes past the last barline found: the staff's end closes their bar, its barline
