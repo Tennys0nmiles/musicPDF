@@ -493,12 +493,18 @@ Then (6390 -> 6425, ships 6433):
   the C and G sharps cancelled): the naturals stepped over, each where one of the old
   key's signs stood; naturals alone, a change to no sharps or flats.
 Tchaikovsky 59 -> 68 of 103, pol002 8 -> 14, Mahler 68 -> 71 (both sets).
+- Heads of two shapes on one unbeamed stem, black all at one end and hollow at the other
+  (Satie: the melody's quarter on the stem of a half-note chord), sure of both: two notes,
+  each its own length (`SHAPES_APART`, our reader only; before, all took the surer shape).
+  Gymnopédie 43 -> 45, gym-plain 45 -> 47 of 47 (6425 -> 6429).
 
 Ours alone is now above Audiveris alone on every set it is measured against (Mutopia
-scans 387 against 378), and 8 bars behind what ships over all 7234. The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
-small, at 0.7 of the piano's spacing, and the detector, run at one scale a page, half sees
-its lines: the staff is not found), Tchaikovsky op. 37 (49 of 103), Rimsky-Korsakov (59 of
-94: unmarked triplets throughout, 2/4 with six eighths a bar).
+scans 387 against 378), and 4 bars behind what ships over all 7234 (6429 against 6433).
+Ahead of ships on the iPhone photos (+52, +20) and old prints (+54); behind on the
+born-digital sets, where ships reads the PDF's own symbols (set 3 -37, Mutopia -39,
+MuseScore -18, OpenScore -10), and the simulated scans (Mutopia -14, OpenScore -7).
+What is left is spread thin: a flag the detector
+misses where it touches the next stem, dense Strauss and Mahler bars.
 
 ### Done (2026-12-18): steps 1 and 2
 

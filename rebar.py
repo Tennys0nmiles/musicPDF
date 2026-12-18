@@ -413,6 +413,21 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         # first beam in the mask, so the beams beyond it were missed: 16ths read as 8ths)
         beams, ids = _beams_at(found, x, free - BEAM_PAST * il if up else free + BEAM_PAST * il, inward, il)
         levels = max(max(flags, default=0), beams)
+        if mixed and not levels and OWN and SHAPES_APART:
+            # (two voices on one stem: black heads all at one end of it, hollow at the other,
+            # a melody's quarter over a half-note chord: each its own note)
+            kinds = [h[4] for h in hs]   # (top to bottom)
+            cut = next((i for i in range(1, len(kinds)) if len(set(kinds[:i])) == 1 and len(set(kinds[i:])) == 1), None)
+            if cut is not None:
+                for part_ in (hs[:cut], hs[cut:]):
+                    if part_[0][4] not in HEAD_LENGTH or max(h[5] for h in part_) < 0.8:
+                        break   # (a shape the detector is unsure of: one misread, not two voices)
+                else:
+                    for part_ in ((hs[:cut], hs[cut:]) if up else (hs[cut:], hs[:cut]))[1:]:
+                        xs_ = sorted((h[0] + h[2]) / 2 for h in part_)
+                        events.append(Event(k, xs_[len(xs_) // 2], part_, None, HEAD_LENGTH[part_[0][4]], 0, up))
+                    hs = hs[:cut] if up else hs[cut:]
+                    mixed = False
         if mixed and not levels and OWN:
             # (a score of our own: the shape the detector is surer of, for all)
             shape = max({h[4] for h in hs}, key=lambda c: sum(h[5] for h in hs if h[4] == c))
@@ -656,6 +671,7 @@ def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list
 
 CROSSING = os.environ.get("MUSICPDF_CROSSING", "1") != "0"
 SIMILE = os.environ.get("MUSICPDF_SIMILE", "1") != "0"
+SHAPES_APART = os.environ.get("MUSICPDF_SHAPES_APART", "1") != "0"
 
 
 def _crossing(out: dict, length: Fraction) -> set | None:
