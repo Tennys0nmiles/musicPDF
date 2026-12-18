@@ -430,6 +430,12 @@ spaces past the staff: a bar of high notes on ledger lines held none. Five space
 (`maskframe.MARK_REACH`): +56 bars, none lost, 6205 ours alone; iPhone 1322 and 1289 against
 1270 and 1269 shipped.
 
+Shipped path with all of these (`compare.py s12-all s14-all`): +7 bars (OpenScore +5, Mutopia
++2), no set lower. Tried and kept off: a longer gap (3 spaces) for a stem through a head
+between the staves: Fauré 31 -> 41 of 48, but 15 bars lost over 12 other pieces (a treble
+stem down and a bass stem up joined), even with the gap required to lie between staves
+(`rebar.THROUGH_GAP`, 2.2).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

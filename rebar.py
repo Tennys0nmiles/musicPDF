@@ -98,7 +98,7 @@ REACH = float(os.environ.get("MUSICPDF_STEM_REACH", "1.0"))
 BEAM_PAST = float(os.environ.get("MUSICPDF_BEAM_PAST", "1.0"))
 
 
-def _joined(pieces: list, il: float, found=None, through_heads: bool = False) -> list:
+def _joined(pieces: list, il: float, found=None, between: list = ()) -> list:
     """Pieces of one stroke in a column joined: a stem the mask breaks where a chord's heads or
     a faint print interrupt it (old prints: 135 of 228 refused bars had a stem in pieces).
     On a born-digital page, whose strokes are exact, a gap of more than half a space only where
@@ -117,17 +117,19 @@ def _joined(pieces: list, il: float, found=None, through_heads: bool = False) ->
             or any(abs(hx - x) <= 1.2 * il and y0 + 0.25 * il < hy < y1 - 0.25 * il for hx, hy in heads)
 
     boxes = [g for g in getattr(found, "signs", ()) if signs.HEADS[0] <= g[4] <= signs.HEADS[1] and g[5] >= 0.5] \
-        if through_heads else []
+        if between else []
 
     def head_in(x, y0, y1):
-        # (a chord's head in the gap, as tall as it: a stem through another staff's chord)
-        return any(min(abs(g[0] - x), abs(g[2] - x)) <= 0.3 * il and g[1] < y1 and g[3] > y0 for g in boxes)
+        # (a stem through another staff's chord: the gap, between two staves (`between`: the
+        # spans from one staff's bottom line to the next one's top), holds a head beside it)
+        return any(y1 > b and y0 < t for b, t in between) and \
+            any(min(abs(g[0] - x), abs(g[2] - x)) <= 0.3 * il and g[1] < y1 and g[3] > y0 for g in boxes)
 
     for x, top, bottom in sorted(pieces, key=lambda p: (p[1], p[0])):
         for i, (ox, otop, obottom) in enumerate(out):
             if abs(ox - x) <= 0.3 * il and bottom > obottom and (
                     top - obottom <= 1.2 * il and bridged((ox + x) / 2, obottom, top)
-                    or top - obottom <= 2.2 * il and head_in((ox + x) / 2, obottom, top)):
+                    or top - obottom <= THROUGH_GAP * il and head_in((ox + x) / 2, obottom, top)):
                 w0, w1 = obottom - otop, bottom - top
                 out[i] = ((ox * w0 + x * w1) / max(w0 + w1, 1e-9), otop, bottom)
                 break
@@ -142,6 +144,7 @@ HOLLOW = os.environ.get("MUSICPDF_HOLLOW", "1") != "0"
 FAINT = float(os.environ.get("MUSICPDF_FAINT_HEADS", "0.35"))   # (the surest a head may fail to be and still be tried; 1: off)
 TWO_WAY = os.environ.get("MUSICPDF_TWO_WAY", "1") != "0"
 CROSS_STEMS = os.environ.get("MUSICPDF_CROSS_STEMS", "1") != "0"
+THROUGH_GAP = float(os.environ.get("MUSICPDF_THROUGH_GAP", "2.2"))   # (spaces of stem a head between two staves may hide)
 OWN_SIDE = os.environ.get("MUSICPDF_OWN_SIDE", "1") != "0"
 PUSHED = os.environ.get("MUSICPDF_PUSHED", "1") != "0"
 BEAM_APART = os.environ.get("MUSICPDF_BEAM_APART", "1") != "0"
@@ -301,7 +304,8 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         # those that reach this staff kept)
         y0, y1 = min(t for t, _ in system.staves) - reach, max(b for _, b in system.staves) + reach
         stems = _components(found.masks["stem"], found.cell, (st.left, y0, st.right, y1))
-        stems = _joined(stems, il, found, through_heads=True) if JOIN_STEMS else stems
+        between = [(system.staves[i][1], system.staves[i + 1][0]) for i in range(len(system.staves) - 1)]
+        stems = _joined(stems, il, found, between) if JOIN_STEMS else stems
         stems = [s for s in stems if s[2] >= top - reach and s[1] <= bottom + reach]
     else:
         stems = _components(found.masks["stem"], found.cell, (st.left, top - reach, st.right, bottom + reach))
