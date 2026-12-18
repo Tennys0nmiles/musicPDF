@@ -479,8 +479,23 @@ Then the Mutopia sets, judged by ear (6302 -> 6390 ours alone, of 7234; ships 64
 - A key changed at a barline inside a line (set 3's double bars), shown on two staves at
   least: real03-03 38 -> 41, real03-08 23 -> 27.
 
-Ours alone now matches Audiveris alone on the Mutopia scans (377 against 378) and is
-above it everywhere else it is measured. The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
+Then (6390 -> 6425, ships 6433):
+- A line that crosses from hand to hand and back (Tchaikovsky's arpeggios: bass, treble,
+  bass, treble) fills the bar as voices of the staves, each starting where the one before
+  ends on the other staff (`rebar._crossing`; before, one handover only, the other staff
+  filling the bar). Required to be beamed across: pol002 lost what it won (an old print's
+  line handed over unbeamed), so not.
+- Triplets "simile" (the 3 printed over the first groups only): every note and rest of the
+  marked ones' value; with none marked in the bar, the bar's shortest beamed value. A
+  fallback, dearer than the other triplet readings by more than a close call (Strauss
+  lost two bars where it tied with them).
+- A key change in the line printed with naturals first (Tchaikovsky: A major to E minor,
+  the C and G sharps cancelled): the naturals stepped over, each where one of the old
+  key's signs stood; naturals alone, a change to no sharps or flats.
+Tchaikovsky 59 -> 68 of 103, pol002 8 -> 14, Mahler 68 -> 71 (both sets).
+
+Ours alone is now above Audiveris alone on every set it is measured against (Mutopia
+scans 387 against 378), and 8 bars behind what ships over all 7234. The Mutopia sets are the gap: arioso 0 of 48 (its cello staff is printed
 small, at 0.7 of the piano's spacing, and the detector, run at one scale a page, half sees
 its lines: the staff is not found), Tchaikovsky op. 37 (49 of 103), Rimsky-Korsakov (59 of
 94: unmarked triplets throughout, 2/4 with six eighths a bar).

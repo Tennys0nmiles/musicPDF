@@ -638,6 +638,7 @@ def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list
             return None
         voices.sort(key=lambda v: (v[0].onset != 0 or v[-1].onset + v[-1].length != length, v[0].onset))
         out[staff] = voices
+    chain = _crossing(out, length) if CROSSING and partial else None
     for staff in partial:
         # a line that crosses from one hand's staff to the other's: this staff has its notes
         # only up to (or from) where the line leaves the other, which has a voice filling the bar
@@ -646,8 +647,32 @@ def _try(cols: list[list[Event]], join: set, length: Fraction) -> dict[int, list
         if not HANDOVER or (0, length) not in span or not any(
                 (a == 0 and any(x == b for x, _ in span)) or (b == length and any(y == a for _, y in span))
                 for a, b in [(v[0].onset, v[-1].onset + v[-1].length) for v in out[staff]]):
-            return None
+            # (or one that crosses back and forth: voices of the staves, end to start, from
+            # the bar's start to its end, some of them this staff's)
+            if chain is None or staff not in chain:
+                return None
     return out
+
+
+CROSSING = os.environ.get("MUSICPDF_CROSSING", "1") != "0"
+SIMILE = os.environ.get("MUSICPDF_SIMILE", "1") != "0"
+
+
+def _crossing(out: dict, length: Fraction) -> set | None:
+    """The staves of a line through the bar that passes from staff to staff: voices of two
+    staves or more, each starting where the one before ends on the other staff, from the
+    bar's start to its end (none filling it alone). None if there is none."""
+    vs = [(v[0].onset, v[-1].onset + v[-1].length, s) for s, voices in out.items() for v in voices]
+    def walk(t, used, last):   # (each step on another staff than the step before)
+        if t == length:
+            return used
+        for a, b, s in vs:
+            if a == t and b > t and s != last and (a, b) != (0, length):
+                got = walk(b, used | {s}, s)
+                if got is not None and len(got) > 1:
+                    return got
+        return None
+    return walk(Fraction(0), frozenset(), None)
 
 
 BEAM_VOICES = os.environ.get("MUSICPDF_BEAM_VOICES", "1") != "0"
@@ -847,6 +872,19 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
         out.append((1.0, True, "bar3", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
                                                 if e.tup == 1 and not (e.rest is not None and e.staff in alone)],
                     "bar of triplets"))
+        # (the 3 printed over the first groups only, the rest "simile": every note and rest
+        # of the value the marked ones have, in the bar)
+        # (none marked in the bar: the 3 printed in a bar before; the bar's shortest beamed notes)
+        # (a fallback: dearer than the other ways triplets are read by more than a close call,
+        # so that it is taken only where none of them fits)
+        valued = {e.base for e in events if e.tup == Fraction(2, 3)}
+        cost = 1.1
+        if not valued and any(e.beams for e in events):
+            valued, cost = {min(e.base for e in events if e.beams)}, 1.5
+        if SIMILE and valued and any(e.tup == 1 and e.base in valued for e in events):
+            out.append((cost, True, "simile", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
+                                                      if e.tup == 1 and e.base in valued and not (e.rest is not None and e.staff in alone)],
+                        "triplets simile"))
     if getattr(found, "exact", False):
         # (a born-digital page's signs are what was printed: no dot, beam or head misread;
         # only what a printer leaves out, triplets unmarked, or which voice a dot is)

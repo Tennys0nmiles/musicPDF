@@ -59,13 +59,31 @@ CLEF_SHIFT = {('G', 2): 0, ('F', 4): 2, ('C', 3): 1, ('F', 3): 4, ('C', 1): -2, 
 KEY_PLACED = os.environ.get('OWN_KEY_PLACED', '1') != '0'
 
 
-def key_of(found, top, bottom, after, il, clef=None, seen=True, notes_own=False):
+def key_of(found, top, bottom, after, il, clef=None, seen=True, notes_own=False, old=0):
     """The key signature after the clef: a run of sharps or of flats, each where the key puts
     it (a sharp elsewhere is a note's). Where the clef was not seen, the key may start a clef's
     width further on."""
+    cancelled = False
+    shift = CLEF_SHIFT.get(tuple(clef[:2])) if clef and KEY_PLACED else None
+    if notes_own and old and shift is not None:
+        # (a key changed in the line: the old one's signs cancelled first, a run of naturals;
+        # the new key's after them)
+        nats = sorted((g for g in line_start(found, top, bottom, after, il, (signs.NATURAL,)) if g[0] >= after - 0.3 * il), key=lambda g: g[0])
+        end, places = after, list(KEY_PLACES[signs.SHARP if old > 0 else signs.FLAT][:abs(old)])
+        for g in nats:
+            at = (signs._pitch_y(g, il) - top) / (il / 2) - shift
+            near = [q for q in places if abs(at - q) <= 0.8]
+            if not near:
+                break   # (not where one of the old key's signs stood)
+            places.remove(near[0])
+            if g[0] - end > (3 if end == after else 1.5) * il or any(
+                    signs.HEADS[0] <= h[4] <= signs.HEADS[1] and h[5] >= 0.5 and 0 <= h[0] - g[2] < 1.2 * il
+                    and abs((h[1] + h[3]) / 2 - signs._pitch_y(g, il)) < 0.3 * il for h in found.signs):
+                break
+            end, cancelled = g[2], True
+        after = end
     accs = [g for g in line_start(found, top, bottom, after, il, (signs.SHARP, signs.FLAT)) if g[0] >= after - 0.3 * il]
     accs.sort(key=lambda g: g[0])
-    shift = CLEF_SHIFT.get(tuple(clef[:2])) if clef and KEY_PLACED else None
     run = []
     for g in accs:
         if run and (g[4] != run[-1][4] or g[0] - run[-1][2] > 1.5 * il):
@@ -73,7 +91,7 @@ def key_of(found, top, bottom, after, il, clef=None, seen=True, notes_own=False)
         if not run and g[0] - after > (3 if seen else 5.5) * il:
             break
         if notes_own and any(signs.HEADS[0] <= h[4] <= signs.HEADS[1] and h[5] >= 0.5 and 0 <= h[0] - g[2] < 1.2 * il
-                             and abs((h[1] + h[3]) / 2 - signs._pitch_y(g, il)) < 0.6 * il for h in found.signs):
+                             and abs((h[1] + h[3]) / 2 - signs._pitch_y(g, il)) < 0.3 * il for h in found.signs):
             break   # (a note's accidental)
         if notes_own and shift is None:
             break   # (a key in the line read only where the clef says where its signs stand)
@@ -83,7 +101,7 @@ def key_of(found, top, bottom, after, il, clef=None, seen=True, notes_own=False)
                 break   # (not where the key's next sign stands: a note's accidental, or nothing)
         run.append(g)
     if not run:
-        return 0, after
+        return (0 if cancelled else None) if notes_own else 0, after
     return (len(run) if run[0][4] == signs.SHARP else -len(run)), run[-1][2]
 
 
@@ -244,8 +262,8 @@ def read_page(d: Path):
                 # it, each where the key puts it, none a note's own: just before its head)
                 clef_here = got[0] if got else clefs_now.get(sy.staff_parts[k]) or seen_clefs.get(sy.staff_parts[k])
                 for st in sy.stacks[1:]:
-                    k2, end = key_of(found, top, bottom, st.left, il, clef_here, True, notes_own=True)
-                    if k2:
+                    k2, end = key_of(found, top, bottom, st.left, il, clef_here, True, notes_own=True, old=key)
+                    if k2 is not None:
                         line_keys.setdefault(id(st), []).append(k2)
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
@@ -324,7 +342,7 @@ def read_page(d: Path):
                             ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
                 else:
                     new = {sn: cl for (sid, p_, sn), cl in later_clefs.items() if sid == id(st) and p_ == pi}
-                    if later_keys.get((id(st), pi)) and later_keys[(id(st), pi)] != keys_now.get(pi, 0):
+                    if later_keys.get((id(st), pi)) is not None and later_keys[(id(st), pi)] != keys_now.get(pi, 0):
                         keys_now[pi] = later_keys[(id(st), pi)]
                         at = m.find('attributes')
                         at = ET.SubElement(m, 'attributes') if at is None else at
