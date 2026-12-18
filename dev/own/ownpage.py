@@ -25,6 +25,7 @@ OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 EXACT = os.environ.get('OWN_EXACT', '0') == '1'
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
+UNSEEN_START = os.environ.get('OWN_UNSEEN_START', '1') != '0'
 sys.path.insert(0, str(HERE))
 import ties
 WHYS = []
@@ -320,7 +321,9 @@ def read_page(d: Path):
                     # shows none, and its naturals the detector may miss as well)
                     last = keys_now.get(pi, 0)
                     kind = signs.SHARP if last > 0 else signs.FLAT
-                    keys_now[pi] = a['key'] or (last if last and kind in a.get('weak', ()) else 0)
+                    keys_now[pi] = a['key'] or (last if last and (kind in a.get('weak', ()) or UNSEEN_START and not a['clefs']) else 0)
+                    # (or where the line's clef was not seen either: its start unreadable, a
+                    # photo's washed out, its key unread rather than gone)
                     ET.SubElement(ET.SubElement(at, 'key'), 'fifths').text = str(keys_now[pi])
                     if a['time']:
                         meter = a['time'][1]
