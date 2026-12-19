@@ -24,6 +24,7 @@ REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and ending
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
 OCTAVE_WORDS = os.environ.get('OWN_OCTAVE_WORDS', '1') != '0'   # (the PDF's words seen by octaves.find)
+PICKUP = os.environ.get('OWN_PICKUP', '1') != '0'   # (a first bar that holds together short of its time: a pickup)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
 UNSEEN_START = os.environ.get('OWN_UNSEEN_START', '1') != '0'
@@ -380,7 +381,7 @@ def read(pages: list, text=None, progress=None):
                 for part in parts:
                     ET.SubElement(part, 'measure', number=str(number + 1))
                 number += 1
-    read, line_notes = 0, {}
+    read, line_notes, pickups = 0, {}, {}
     rebar.OWN = True
     for si, sy in enumerate(book.systems):
         if progress:
@@ -397,6 +398,16 @@ def read(pages: list, text=None, progress=None):
                 except Exception as e:
                     r = None
                     rebar.WHY.append(f'{type(e).__name__}: {e}'[:60])
+                if PICKUP and st.measure == 0 and r is not None and rebar.LOOSELY[0]:
+                    # (the piece's first bar, its voices all ending together short of the time:
+                    # read again as long as that, a pickup if so it holds together)
+                    ends = {e.onset + e.length for _, voices in r for v in voices if v for e in v[-1:]}
+                    if len(ends) == 1 and 0 < min(ends) < length:
+                        own = min(ends)
+                        r2 = rebar.read_bar(book, sy, st, pi, part, own, False)
+                        if r2 is not None and not rebar.LOOSELY[0] and not rebar.GUESSED[0]:
+                            r, length = r2, own
+                            pickups[pi] = (own, sum(len(voices) for _, voices in r))
                 if r is None:
                     WHYS.append(rebar.WHY[0] if rebar.WHY else '?')
                     UNSURE.add(st.measure)
@@ -443,6 +454,16 @@ def read(pages: list, text=None, progress=None):
                                 ET.SubElement(g, 'accidental').text = printed
                             ET.SubElement(g, 'staff').text = str(sn)
                             m.insert(list(m).index(to), g)
+    if len({own for own, _ in pickups.values()}) == 1 and sum(n for _, n in pickups.values()) > 1 and all(
+            pi in pickups for pi, part in enumerate(parts)
+            if any(n.find('pitch') is not None for n in part.find('measure').iter('note'))):
+        # (every part sounding in it read its first bar as the same pickup, two voices or more
+        # ending together, a misread full bar seldom: numbered 0, the
+        # next bar 1, as Audiveris writes one and fixup reads it)
+        for part in parts:
+            for k, m in enumerate(part.findall('measure')):
+                m.set('number', str(k))
+            part.find('measure').set('implicit', 'yes')
     if OCTAVES:
         # (an octave line, 8va or 15ma, found on the page as the shipped path finds it: the
         # notes under it, on the staff below it, sound an octave or two above where they stand)
