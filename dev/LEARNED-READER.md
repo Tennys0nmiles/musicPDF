@@ -592,8 +592,10 @@ titles 2/12 both. Lyrics: OpenScore 91% (ships 89), set 3 100% (98), scanned lie
    staff. Now the marks are written as octaves.apply writes them: 114 through the app. Its
    6 still wrong are our reader's timing (syncopations; bars 78, 80 read as triplets).
    Rerun flown.sh on all sets (snapshot own24): any piece with an octave line gains.
-2. o23n against o23: if the app's second re-read adds nothing for our book, skip it for
-   `book.own` (half the time).
+2. o23n against o23, measured: without the app's second re-read the notes are the same
+   (6464 right against 6462) but flags go 429 -> 3065, 40% of right bars flagged (fixup's
+   flags lean on the re-read agreeing). Keep it, or give our book its own quieter flag
+   rule before skipping it.
 3. Mutopia (mut5 -33 by MIDI) and the scanned lieder's dynamics (42% vs 73%).
 4. Flags: our reader catches 41% of wrong bars against 63%; the unsure bars alone are
    too few. Look at which wrong bars go unflagged (`flags.py show` per reason).
