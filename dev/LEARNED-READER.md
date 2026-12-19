@@ -608,6 +608,39 @@ textscore.py RUN, lyrscore.py RUN, ownr.sh (ownpage alone), ffmain.sh FULL_SHA (
 on green CI; give the full sha). Snapshots in /internal/sheets-test/work/snap (own23 = this
 commit's code). Detector cache FOUND_CACHE=/mnt/data/claude-cache/musicpdf-found.
 
+### Picked up (2026-12-18, late): steps 1 and 5 measured; the held-out set says not yet
+
+Through the app, all 13 development sets (7210 bars; flags runs o24, o25, o26): 6462 ->
+6506 with the octave marks (Feeling Good +35, old prints +9) -> 6508 with the PDF's words
+kept while finding octave lines (58a6391: `octaves.find` checks a dashed line's label
+against the text layer, and our reader had blanked `book.text` for it, so a "dim. - - -"
+read "15" moved Debussy's bass two octaves up) -> **6518** with a first bar read as a
+pickup (3798893, `OWN_PICKUP`: Chopin 28-22 and four more marked as Audiveris marks
+them). What ships: 6459. `tests/smoke.py` with `MUSICPDF_READER=own`: passes, 6 s
+(Audiveris 13 s).
+
+**Held-out set, scored once** (`flags.py run` on its kept readings, REBAR=all, own26 =
+3798893; pieces both read; Mutopia by MIDI), ours / what ships:
+
+| subset | bars | ours | ships |
+|---|---|---|---|
+| OpenScore clean | 650 | 600 | 584 |
+| OpenScore scan | 617 | 556 | 492 |
+| OpenScore photo (8 kept) | 267 | 243 | 216 |
+| Mutopia clean | 995 | 680 | 828 |
+| Mutopia scan | 1013 | 679 | 761 |
+| Mutopia photo | 956 | 626 | 657 |
+| all | 4498 | 3384 | 3538 |
+
+Songs +107, piano pieces -261. The development Mutopia sets are within 27 bars of what
+ships, so the held-out pieces hold something they lack; it may not be looked for on the
+held-out pieces. Next: a larger development set of Mutopia piano pieces (none of the
+held-out ones), its gap to what ships found and closed there, then the held-out set
+scored again. Until then our reader stays off by default. Leftover gaps on development
+pieces: Chopin 28-22 (two voices in the left hand, beams across the staves), Tchaikovsky
+op. 37 no. 1 (sextuplets unmarked after the first bars, across the staves, a head shared
+with a flagged bass eighth: one piece's idiom, left), Strauss's Cacilie.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
