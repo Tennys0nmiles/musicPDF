@@ -186,7 +186,11 @@ def read(pages: list, text=None, progress=None):
         for i, g in enumerate(pages):
             if progress:
                 progress(0.6 * i / len(pages), f"Reading the music: page {i + 1} of {len(pages)}")
-            book._found[i] = (pdfread.found(book, i) if text is not None else None) or detector.page(g, None)
+            f = pdfread.found(book, i) if text is not None else None
+            if f is not None:
+                f.printed = True   # (the PDF's own signs: a head's shape as printed, whatever exact says)
+                f.curves = pdfread._shapes(book)[i].curves   # (and its ties and slurs, each whole)
+            book._found[i] = f or detector.page(g, None)
     finally:   # (each page's reading keeps its own: found.exact)
         pdfread.ONE_OF_TWINS, pdfread.EXACT = saved
     for i, g in enumerate(pages):

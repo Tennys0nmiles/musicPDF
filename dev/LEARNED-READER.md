@@ -725,6 +725,99 @@ clean 814/828, scan 804/761, photo 748/657). +12 for ours since fc119a9 against 
 development set: most of this round's fixes were cases the held-out pieces have few of.
 Clean Mutopia PDFs are still the one subset where what ships is ahead (-14).
 
+### Every bar Audiveris gets right (2026-12-19, morning)
+
+The owner's steer, again: ours should get at least every bar Audiveris gets right, by doing
+what Audiveris does where ours is worse, not by small rules. So the method changed: list
+every bar what ships has right and ours wrong, on every development set
+(`ourworse.py OURS SHIPS`: 275 bars at o46/ships46, against 787 both have wrong), sort them
+by cause, open a spread of each cause's bars on the page, and fix the cause once for
+every piece. What each was, and the fix:
+
+- **A tie a slur touches** (arioso, Tchaikovsky op. 37 no. 2): on a born-digital page our
+  reader drew the PDF's curves into a mask and took arcs back out of it, where a tie and a
+  slur that cross are one blob. The PDF's own curves, each whole, are the arcs now
+  (`ties.PDF_CURVES`; `found.curves` from `pdfshapes`).
+- **A tie from a head two voices share** (Alkan, arioso, Plaintes): of two heads of the tied
+  pitch before the arc, the pair was chosen by height alone, both alike, so the first; the
+  arc then jumped the second, and was a slur. Now by how far each head is off the arc's end
+  along it too (`ties.NEAREST_PAIR`); and a copy of either end's head (another voice's) is no
+  note between (`ties.OWN_HEAD`).
+- **A tie that stops short on a scan** (Tchaikovsky op. 37 no. 2 and no. 8): the arc thins out
+  before its note; reached up to two and a half spaces on (`ties.SHORT_END`).
+- **Ties lost when the re-reader re-times a note** (Tchaikovsky op. 37 no. 2 bar 104): the
+  re-reader kept the reader's ties by time in the bar, and a note it put right was at
+  another time. Now the k-th note of its pitch on its staff, where both readings have as many
+  (`rebar.BY_RANK`).
+- **A flag given to two stems** (MuseScore set, set 3: a quarter or half read an eighth): a
+  flag went to every stem whose end was near it, so an eighth's flag, stem up, also made the
+  next note (stem down, its head by the flag) an eighth. Each flag now goes to the one stem
+  it hangs off: its left edge at the stem, its top at an up stem's top or its foot at a
+  down stem's foot (`rebar.ONE_STEM_A_FLAG`).
+- **A 3 over a beam that crosses the staves** (Strauss, Bach's ricercare, Tchaikovsky op. 37
+  no. 1, a minuet): each staff took the run of its own notes nearest the 3, often the wrong
+  three (the ricercare's four 3s took overlapping runs and the bar fell apart). Now a number
+  over a beamed group goes to that group, on whichever staves its notes stand, with a rest
+  beside it where the bracket takes one; a number left with no notes takes its staff's run
+  as before (`rebar.BEAM_TUPLETS`, `TUPLET_RESTS`); only the part nearest it (a 3 under a
+  voice's staff, over the piano's, is the piano's).
+- **A PDF's 6 (and 2, 5, 7) never read**: only an italic 3 was taken from the PDF's text
+  (`signs.ALL_TUPLET_DIGITS`: Handel's sextuplets).
+- **A beamed run crossing between the hands** (Minuit, Rimsky-Korsakov op. 11 no. 3,
+  Pilm): one voice across the staves, each staff's share written with the other's time left
+  (`rebar.CROSS_BEAMS`); a half note sharing the beam's first stem (Minuit's bass under its
+  arpeggios) is a half and the beam's note (`rebar.HALF_ON_BEAM`, born-digital pages, not
+  where another staff's head stands on the line between: two stems one over the other).
+- **A voice that pauses** (Rimsky-Korsakov op. 11 no. 1's middle voice under triplets): a
+  voice may skip time where another voice of its staff sounds all through, stems its way, as
+  printed in piano music, only where the voices do not chain otherwise (`rebar.PAUSES`).
+
+- **A double whole note** (Rimsky-Korsakov): read, two wholes long (`rebar.BREVES`).
+- **Quarters thrown out as grace notes in a bar of whole notes** (Rimsky-Korsakov): the small-
+  head test took the bar's median head width, and a whole note's head is 1.4 times a quarter's.
+  Each head is now measured against its own shape's printed width (`rebar.BY_SHAPE_WIDTH`).
+- **Unmarked sextuplets passed between the hands** (Tchaikovsky op. 37 no. 1: a 16th rest, then
+  five 16ths from the bass up into the treble, every beat): each beat's run across the staves,
+  with the rest of its value that leads into it, chained into one voice (`rebar.CROSS_CHAINS`).
+- **Tuplets must be whole** (`rebar.WHOLE_TUPLETS`): each run of a voice's tuplet notes starts and
+  ends where a plain note could, or holds a whole group and passes on to another voice (a marked
+  triplet, then the first note of the next, which the other hand finishes). This stops the
+  "bar of triplets" guess making a lone quarter a triplet.
+- **Pauses only as a last resort** (`rebar.PAUSES`): a voice may skip time only when no reading of
+  the bar fits without it; tried inside every reading, it let straight sixteenths through.
+- **Two notes of one beam never start together** (`rebar.BEAM_COLUMNS`): a stem down from the
+  staff above and the next stem up from the one below put their heads within a space of each
+  other (Tchaikovsky op. 37 no. 8, bars 50, 52, 179).
+- **A dot after a second's pushed head** (`rebar.DOTS_PAST_SECOND`): the dots of a chord with a
+  second stand after the pushed head; a note's dot out there is its own where its head is nearer.
+- **A 16th after a dotted eighth over triplet eighths** (Strauss): the two stand 0.6 of a space
+  apart, which the columns took as one time. Where nothing fits, the staves' notes that far
+  apart are tried as two times (`rebar.SPLIT_COLUMNS`). Strauss song 45 -> 50 of 56 (ships 47).
+- `ties.SHORT_END` is for scans only now: on a PDF the curve ends where it is drawn (it had made
+  false ties in set 3 and Minuit).
+
+Tried and dropped: a tie's end anywhere along a head it is under (Chopin +3, Tchaikovsky -6:
+slurs from under a head became ties).
+
+Measuring got faster too: `lanes.py` cuts each set into chunks of four pieces and keeps
+seven lanes busy (a lane starts only with 2.5 GB free), both routes in one pass: about 25
+minutes for all 15 sets, both routes, where it was over 45.
+
+**Measured through the app (13 sets, 7210 bars; mu2 and mu2s, 1949 bars each):** o46 (state of
+f9f48bd) ours 6548, ships 6461. o50 +6, o52 +25, o53 +9, o55 +9 (its four losses since fixed):
+ours about 6597 against ships about 6460; mu2 1789 against 1754, mu2s 1755 against 1705 (o55).
+Ships-right-ours-wrong bars: 275 at o46, 213 at o53. **Not yet measured on all sets**: the
+switches from BREVES on in the list above (own56 to own59); each was checked on its bars and on
+whole pieces (Tchaikovsky op. 37 no. 1: 74 -> 79 of 103, ships 75; Strauss 45 -> 50 of 56, ships
+47; Minuit back to 21 of 32, ships 18), and the reader, rebar and signs tests pass. The next step is
+a full two-route run (`lanes.py`) on this commit, then the remaining list: Minuit's bars 20, 24,
+25, 28 (scans, loose), the allemande, Chopin op. 28 no. 22, the scans' ties.
+
+**A per-bar fallback, measured, not built** (`hybridest.py`): ours, with what ships taken
+for each bar ours flags itself (531 of 11108 bars), would read 10158 bars right, against
+10058 ours alone and 9920 what ships (o50/ships50), the best of the three on 11 of 15 sets.
+It needs Audiveris run beside ours (what ships runs now), so it is the owner's call.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

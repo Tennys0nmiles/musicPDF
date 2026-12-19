@@ -45,18 +45,23 @@ KEEP_BENT_KEYS = os.environ.get("MUSICPDF_KEEP_BENT_KEYS", "1") != "0"
 
 
 def _tuplet_threes(book: Book, page: int) -> list[tuple]:
-    """A triplet's 3 as a PDF sets it, in text: an italic "3" standing alone (a fingering is
-    upright; a 3 in a number or a word has neighbours), as the sign the re-reader reads."""
+    """A tuplet's number as a PDF sets it, in text: an italic digit standing alone (a
+    fingering is upright; a digit in a number or a word has neighbours), as the sign the
+    re-reader reads: a 3 a triplet, a 6 a sextuplet, and the others (2, 4, 5, 7) as well."""
     chars = getattr(book.text, "chars", {}).get(page, []) if book.text else []
     out = []
+    digits = "234567" if ALL_TUPLET_DIGITS else "3"
     for c in chars:
-        if c[4] != "3" or len(c) < 9 or not c[8]:
+        if c[4] not in digits or len(c) < 9 or not c[8]:
             continue
         w = c[2] - c[0]
         if not any(o is not c and o[1] < c[3] and c[1] < o[3] and -w < o[0] - c[2] < w * 1.5 or
                    o is not c and o[1] < c[3] and c[1] < o[3] and -w < c[0] - o[2] < w * 1.5 for o in chars):
-            out.append((c[0], c[1], c[2], c[3], 0xE883, 1.0))
+            out.append((c[0], c[1], c[2], c[3], 0xE880 + int(c[4]), 1.0))
     return out
+
+
+ALL_TUPLET_DIGITS = os.environ.get("MUSICPDF_ALL_TUPLET_DIGITS", "1") != "0"
 
 
 def _music(book: Book) -> dict[int, list[tuple]]:
