@@ -552,10 +552,12 @@ def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
     chain into voices, each starting where one before it ends (stems the same way first);
     every voice must fill the bar."""
     for e in events:   # a whole rest alone in its staff fills the bar, whatever the time
-        if e.rest is not None and e.rest[4] == WHOLE_REST and sum(f.staff == e.staff for f in events) == 1:
+        if _bar_rest(e, events, length):
             e.base, e.dots = length, 0
-            if BAR_REST:   # (printed in the bar's middle, counted from its start)
-                e.x = min(f.x for f in events)
+            if BAR_REST:   # (printed in the bar's middle, counted from its start: with the first note)
+                e.x = min((f.x for f in events if f is not e), default=e.x) if REST_FIRST else min(f.x for f in events)
+    if SECOND_BESIDE:
+        _beside_seconds(events, il)
     cols: list[list[Event]] = []
     for e in sorted(events, key=lambda e: e.x):
         if cols and e.x - cols[-1][0].x < il:
@@ -610,9 +612,9 @@ def _loose(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
     ending later, when the last does), each staff's events chained into voices, however
     many and however long. Never None."""
     for e in events:
-        if e.rest is not None and e.rest[4] == WHOLE_REST and sum(f.staff == e.staff for f in events) == 1:
+        if _bar_rest(e, events, length):
             e.base, e.dots = length, 0
-            e.x = min(f.x for f in events)
+            e.x = min((f.x for f in events if f is not e), default=e.x) if REST_FIRST else min(f.x for f in events)
     cols: list[list[Event]] = []
     for e in sorted(events, key=lambda e: e.x):
         if cols and e.x - cols[-1][0].x < il:
@@ -847,6 +849,30 @@ PAIRS = 12      # (the cheapest corrections tried two at a time, when no one alo
 CLOSE = 0.25    # (two readings this near in cost, and unlike: neither is taken)
 
 
+def _beside_seconds(events: list[Event], il: float):
+    """Two voices of a staff a step apart, stems apart: the one stemmed down is printed a head
+    to the right, its head against the other's; it starts with it (Tchaikovsky's D and G under
+    an E a sixteenth of the left hand on). Its place taken as the other's."""
+    for e in events:
+        if not e.heads or e.up is not False:
+            continue   # (the voice stemmed down is the one set aside, never the one up)
+        for f in events:
+            if f is e or not f.heads or f.staff != e.staff or f.up is not True or not f.x < e.x:
+                continue
+            if any(abs(((h[1] + h[3]) - (g[1] + g[3])) / 2) <= 0.75 * il and abs(h[0] - g[2]) <= 0.35 * il
+                   and h[0] > (g[0] + g[2]) / 2 for h in e.heads for g in f.heads):
+                e.x = f.x
+                break
+
+
+def _bar_rest(e, events, length) -> bool:
+    """A whole rest that is a bar's rest: alone in its staff, or (a bar shorter than a whole
+    note) one voice's, beside another's notes: Tchaikovsky's left hand resting under a 2/4 bar."""
+    if e.rest is None or e.rest[4] != WHOLE_REST:
+        return False
+    return sum(f.staff == e.staff for f in events) == 1 or (VOICE_REST and length < 1)
+
+
 def _corrections(events: list[Event], il: float, found) -> list[tuple]:
     """What in a bar may have been misread, each as (cost, a guess?, what it changes, how):
     the cost a rough count of how unlikely the misreading is. Missing ink (a dot or beam not
@@ -914,6 +940,12 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
             out.append((cost, True, "simile", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
                                                       if e.tup == 1 and e.base in valued and not (e.rest is not None and e.staff in alone)],
                         "triplets simile"))
+    if NOT_THREE:
+        # (a 3 read over notes that is no triplet's: a fingering, Chopin's 3 under a 5, taken
+        # for one in a scan; each marked group in turn as plain notes)
+        for grp in sorted({e.group for e in events if e.tup != 1 and 0 < e.group < 100}):
+            out.append((1.2, True, ("plain", grp), lambda grp=grp: [setattr(e, "tup", Fraction(1)) for e in events
+                                                              if e.group == grp], "no triplet"))
     if getattr(found, "exact", False):
         # (a born-digital page's signs are what was printed: no dot, beam or head misread;
         # only what a printer leaves out, triplets unmarked, or which voice a dot is)
@@ -985,6 +1017,11 @@ def _undo_threes(changed: list[Event]):
         e.tup, e.group = Fraction(1), 0
 
 
+NOT_THREE = os.environ.get("MUSICPDF_REBAR_NOT_THREE", "1") != "0"   # (a misread 3: a marked group tried as plain notes)
+REST_FIRST = os.environ.get("MUSICPDF_REBAR_REST_FIRST", "1") != "0"   # (a bar rest left of every note: still with the first)
+SECOND_BESIDE = os.environ.get("MUSICPDF_REBAR_SECOND_BESIDE", "1") != "0"   # (a voice a step from another's head, beside it: started with it)
+VOICE_REST = os.environ.get("MUSICPDF_REBAR_VOICE_REST", "1") != "0"   # (a whole rest by another voice's notes, a bar short of a whole: the bar's)
+BY_TIME = os.environ.get("MUSICPDF_REBAR_BY_TIME", "1") != "0"   # (a reading without places: what goes over found by time)
 CLEF_CHANGES = os.environ.get("MUSICPDF_CLEF_CHANGES", "1") != "0"
 
 
@@ -1419,12 +1456,23 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction, keep: set = froz
                 best = (d, n)
         return best[1] if best else None
 
+    # (a reading of our own has no places: its notes known by their time in the bar instead)
+    at_time: dict = {}
+
+    def old_when(staff_no, onset):
+        return at_time.get((str(staff_no), onset), [])
+
     # (other elements keep their time in the bar: those at its start first, the rest
     # (directions) before the first voice's note at or after their time)
     keep_before, keep_after, later, t = [], [], [], Fraction(0)
+    start = t
     for el in list(m):
         m.remove(el)
         if el.tag == "note":
+            if el.find("grace") is None:
+                if el.find("chord") is None:
+                    start = t   # (a chord's other notes at its first's time)
+                at_time.setdefault((el.findtext("staff", "1"), start), []).append(el)
             if el.find("chord") is None and el.find("grace") is None:
                 t += Fraction(int(el.findtext("duration") or 0), 4 * div)
         elif el.tag == "backup":
@@ -1471,6 +1519,9 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction, keep: set = froz
                 head = e.heads[0][0] if e.heads else e.rest[0]
                 dx = default_x(head)
                 ref = old_at(staff_no, dx) if dx is not None else None
+                by_time = BY_TIME and dx is None and not any(o.get("default-x") for o in old)
+                if by_time:
+                    ref = next((o for o in old_when(staff_no, e.onset) if o.find("chord") is None), None)
                 for i, note in enumerate(e.notes if e.heads else [None]):
                     n = ET.SubElement(m, "note")
                     if dx is not None:
@@ -1508,7 +1559,8 @@ def _write(m: ET.Element, read, div: int, st, length: Fraction, keep: set = froz
                             for el in ref.findall(tag):
                                 n.append(copy.deepcopy(el))
                     if ref is not None and note is not None:
-                        same = next((o for o in old if o.findtext("staff", "1") == str(staff_no) and o.get("default-x") == ref.get("default-x")
+                        same = next((o for o in (old_when(staff_no, e.onset) if by_time else old)
+                                     if o.findtext("staff", "1") == str(staff_no) and o.get("default-x") == ref.get("default-x")
                                      and o.findtext("pitch/step") == note[0] and o.findtext("pitch/octave") == str(note[2])), None)
                         src = same if same is not None else (ref if i == 0 else None)
                         if src is not None:

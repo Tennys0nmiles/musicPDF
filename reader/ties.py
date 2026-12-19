@@ -15,11 +15,14 @@ JOIN = os.environ.get('OWN_TIE_JOIN', '1') != '0'
 VOICED = os.environ.get('OWN_TIE_VOICED', '1') != '0'
 INTO_HEAD = os.environ.get('OWN_TIE_INTO_HEAD', '1') != '0'   # (an arc's end inside its head, to the middle)
 LINE_END_VOICE = os.environ.get('OWN_TIE_LINE_END', '1') != '0'   # (a tie on at a line's end: its voice's last note)
+NEAREST_END = os.environ.get('OWN_TIE_NEAREST_END', '1') != '0'   # (a tie leaving the line: from the head it starts by)
+CHAINED = os.environ.get('OWN_TIE_CHAINED', '1') != '0'   # (a joined arc making no tie: its pieces each)
 STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
 
-def arcs(found, il: float) -> list[tuple]:
-    """The mask's arcs: (x0, y at the left end, x1, y at the right end, height), page px."""
+def arcs(found, il: float, parts: bool = False) -> list[tuple]:
+    """The mask's arcs: (x0, y at the left end, x1, y at the right end, height), page px; with
+    parts, each as (arc, the pieces it was joined from)."""
     m = found.masks.get('slurTie') if found is not None and found.masks else None
     if m is None:
         return []
@@ -41,9 +44,14 @@ def arcs(found, il: float) -> list[tuple]:
         if near:
             o = min(near, key=lambda o: q[0] - o[2] + abs(q[1] - o[3]))
             o[2], o[3], o[4], o[5] = q[2], q[3], min(o[4], q[4]), max(o[5], q[5])
+            o[6].append(q)
             continue
-        out.append(list(q))
-    return [(a, y0, b, y1, hi - lo) for a, y0, b, y1, lo, hi in out if b - a >= 0.7 * il]
+        out.append(list(q) + [[q]])
+    arc = lambda a, y0, b, y1, lo, hi, *_: (a, y0, b, y1, hi - lo)
+    if parts:
+        return [(arc(*o), [arc(*q) for q in o[6] if q[2] - q[0] >= 0.7 * il] if len(o[6]) > 1 else [])
+                for o in out if o[2] - o[0] >= 0.7 * il]
+    return [arc(*o) for o in out if o[2] - o[0] >= 0.7 * il]
 
 
 def _into(x, il: float) -> float:
@@ -113,43 +121,65 @@ def tie(lines: list[dict]) -> int:
                 _tie(a, b[2])
                 made += 1
         hanging = {}
-        for ax0, ay0, ax1, ay1, h in arcs(ln['found'], il):
-            # (an arc starts by its head, or past the note's dot; its ends curve off the head's
-            # middle by up to a space and a half, over or under it)
-            # (or from inside its head, up to its middle: a PDF's tie leaves the head there)
-            left = [x for x in notes if -_into(x, il) <= ax0 - x[1][2] <= 2.8 * il and abs((x[1][1] + x[1][3]) / 2 - ay0) < 1.6 * il]
-            if not left:
-                continue
-            right = [x for x in notes if -_into(x, il) <= x[1][0] - ax1 <= 1.5 * il and abs((x[1][1] + x[1][3]) / 2 - ay1) < 1.6 * il]
-            pairs = [(abs((a[1][1] + a[1][3]) / 2 - ay0) + abs((b[1][1] + b[1][3]) / 2 - ay1), a, b) for a in left for b in right
-                     if a[0] == b[0] and b[1][0] > a[1][2] and _same(a[2], b[2]) and b[3] > a[3]]
-            if pairs:
-                _, a, b = min(pairs, key=lambda p: p[0])
-                # (the next note of that pitch on the staff: an arc past it is a slur; and the
-                # next of its voice: an arc over another of its notes, from a chord to the same
-                # chord with a note between, is a slur. Of each voice a shared head is in)
-                between = [x for x in notes if x[0] == a[0] and a[3] < x[3] < b[3]]
-                voices = {x[2].findtext('voice') for x in notes if x[0] == a[0] and x[1] == a[1]}
-                if not any(_pitch(x[2]) == _pitch(a[2]) for x in between) and not (
-                        VOICED and all(any(x[2].findtext('voice') == v for x in between) for v in voices)):
-                    _tie(a[2], b[2])
-                    made += 1
-                    # (a head two voices share is one key: each voice's copy is tied too)
-                    for x in notes:
-                        if x[0] == a[0] and x[2] is not a[2] and x[1] == a[1]:
-                            _mark(x[2], 'start')
-                        if x[0] == b[0] and x[2] is not b[2] and x[1] == b[1]:
-                            _tie(a[2], x[2])
-                continue
-            if not right and ax1 > ln['right'] - 1.5 * il:
-                a = min(left, key=lambda x: abs((x[1][1] + x[1][3]) / 2 - ay0))
-                if LINE_END_VOICE:
-                    # (no later note on its staff of its pitch or of its voice: another voice may
-                    # go on past it, Handel's sixteenths under a tied quarter)
-                    later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]
-                             and (_pitch(x[2]) == _pitch(a[2]) or x[2].findtext('voice') == a[2].findtext('voice'))]
-                else:
-                    later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]]   # (its staff's last note)
-                if not later:
-                    hanging[(a[0], _pitch(a[2]))] = a[2]
+        todo = list(arcs(ln['found'], il, parts=True)) if CHAINED else [(a, []) for a in arcs(ln['found'], il)]
+        while todo:
+            (ax0, ay0, ax1, ay1, h), pieces = todo.pop(0)
+            if pieces:
+                # (an arc joined from pieces making no tie whole: each piece on its own; two
+                # ties in a chain meet under the middle head, a PDF's drawn under its bottom)
+                if not _one(ln, notes, il, (ax0, ay0, ax1, ay1), hanging, try_only=True):
+                    todo[:0] = [(q, []) for q in pieces]
+                    continue
+            made += _one(ln, notes, il, (ax0, ay0, ax1, ay1), hanging)
     return made
+
+
+def _one(ln, notes, il, arc, hanging, try_only=False) -> int:
+    """The tie one arc makes, 1 or 0; a tie left hanging at the line's end noted in hanging.
+    With try_only, whether it makes one or hangs, nothing marked."""
+    ax0, ay0, ax1, ay1 = arc
+    # (an arc starts by its head, or past the note's dot; its ends curve off the head's
+    # middle by up to a space and a half, over or under it)
+    # (or from inside its head, up to its middle: a PDF's tie leaves the head there)
+    left = [x for x in notes if -_into(x, il) <= ax0 - x[1][2] <= 2.8 * il and abs((x[1][1] + x[1][3]) / 2 - ay0) < 1.6 * il]
+    if not left:
+        return 0
+    right = [x for x in notes if -_into(x, il) <= x[1][0] - ax1 <= 1.5 * il and abs((x[1][1] + x[1][3]) / 2 - ay1) < 1.6 * il]
+    pairs = [(abs((a[1][1] + a[1][3]) / 2 - ay0) + abs((b[1][1] + b[1][3]) / 2 - ay1), a, b) for a in left for b in right
+             if a[0] == b[0] and b[1][0] > a[1][2] and _same(a[2], b[2]) and b[3] > a[3]]
+    if pairs:
+        _, a, b = min(pairs, key=lambda p: p[0])
+        # (the next note of that pitch on the staff: an arc past it is a slur; and the
+        # next of its voice: an arc over another of its notes, from a chord to the same
+        # chord with a note between, is a slur. Of each voice a shared head is in)
+        between = [x for x in notes if x[0] == a[0] and a[3] < x[3] < b[3]]
+        voices = {x[2].findtext('voice') for x in notes if x[0] == a[0] and x[1] == a[1]}
+        if any(_pitch(x[2]) == _pitch(a[2]) for x in between) or (
+                VOICED and all(any(x[2].findtext('voice') == v for x in between) for v in voices)):
+            return 0
+        if try_only:
+            return 1
+        _tie(a[2], b[2])
+        # (a head two voices share is one key: each voice's copy is tied too)
+        for x in notes:
+            if x[0] == a[0] and x[2] is not a[2] and x[1] == a[1]:
+                _mark(x[2], 'start')
+            if x[0] == b[0] and x[2] is not b[2] and x[1] == b[1]:
+                _tie(a[2], x[2])
+        return 1
+    if not right and ax1 > ln['right'] - 1.5 * il:
+        # (the note it leaves: by its height, and by how close its head ends to the arc's start,
+        # the arc between two heights; Rimsky's G after an F a step below)
+        a = min(left, key=lambda x: abs((x[1][1] + x[1][3]) / 2 - ay0) + (abs(ax0 - x[1][2]) if NEAREST_END else 0))
+        if LINE_END_VOICE:
+            # (no later note on its staff of its pitch or of its voice: another voice may
+            # go on past it, Handel's sixteenths under a tied quarter)
+            later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]
+                     and (_pitch(x[2]) == _pitch(a[2]) or x[2].findtext('voice') == a[2].findtext('voice'))]
+        else:
+            later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]]   # (its staff's last note)
+        if not later:
+            if try_only:
+                return 1
+            hanging[(a[0], _pitch(a[2]))] = a[2]
+    return 0

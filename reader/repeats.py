@@ -8,10 +8,13 @@ end (a tuplet's bracket is short, its hooks a fraction of a space). Endings are 
 the order they come, a run of brackets bar after bar counting 1, 2, ...: their printed
 numbers are not read.
 """
+import os
 import numpy as np
 
 REPEAT_DOTS = (0xE043, 0xE044)
 
+
+WHOLE_LINE = os.environ.get('OWN_REPEAT_WHOLE_LINE', '1') != '0'   # (a repeat's way told by the line's notes)
 
 def find(book, pages, heads_rests) -> dict:
     """{(system index, stack index): {'forward', 'backward', 'ending': (number, 'start'),
@@ -69,8 +72,11 @@ def _repeats(sy, signs, il, heads_rests):
         for j, st in enumerate(sy.stacks):
             if not st.left - 0.5 * il <= x <= st.right + 0.5 * il:
                 continue
+            # (the notes of the whole line: a staff empty in the bar, its dots past the bar's
+            # middle behind the line's clef and key, is no repeat back)
+            lo, hi = (sy.staves[0][0] - 4 * il, sy.staves[-1][1] + 4 * il) if WHOLE_LINE else (t - 4 * il, b + 4 * il)
             xs = [(g[0] + g[2]) / 2 for g in signs if heads_rests(g[4]) and g[5] >= 0.5
-                  and st.left <= (g[0] + g[2]) / 2 <= st.right and t - 4 * il < (g[1] + g[3]) / 2 < b + 4 * il]
+                  and st.left <= (g[0] + g[2]) / 2 <= st.right and lo < (g[1] + g[3]) / 2 < hi]
             if not any(v > x for v in xs) and x > (st.left + st.right) / 2:
                 hits.add((j, 'backward'))
             elif not any(v < x for v in xs):

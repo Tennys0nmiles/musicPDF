@@ -688,6 +688,37 @@ ahead overall (only clean Mutopia PDFs still -18). Flags as before: ours raise f
 catch far fewer of the wrong bars; precision higher). Making our reader the default is
 the owner's call; flag recall is what to improve before it.
 
+**Then (2026-12-19, small hours), the new set's remaining gap:**
+
+- Two ties in a chain meet under the middle head, where a PDF draws them, and the mask
+  joins them into one arc from the first note to the third, a slur over the second
+  (`ties.CHAINED`: a joined arc making no tie tried as its pieces).
+- The re-reader, taking a bar over, kept the reader's ties by its notes' places, and ours
+  write none: the ties lost (`rebar.BY_TIME`: matched by time in the bar then).
+- A whole rest of one voice, beside another's notes, in a bar shorter than a whole note,
+  is that voice's bar rest (`rebar.VOICE_REST`); a bar rest standing left of every note
+  starts with the first (`rebar.REST_FIRST`).
+- Two voices a step apart: the one stemmed down is set a head to the right and starts
+  with the other (`rebar.SECOND_BESIDE`; only that way round: a sixteenth up after a
+  voice's eighth down, close, is later).
+- The bar after a repeat sign, short (the second half's upbeat in a dance), is read as
+  long as it is (`OWN_SECTION_PICKUP`); a repeat's way told by the notes of the whole line,
+  not its staff's (`repeats.WHOLE_LINE`: dots behind the line's clef and key on an empty
+  staff read as a repeat back).
+- A clef after the line's key, before its first note, is the first bar's
+  (`OWN_FIRST_BAR_CLEF`); a key changed in the line is placed by the clef then
+  (`OWN_KEY_IN_CLEF`, Rimsky-Korsakov's five sharps after a clef change).
+- A tie leaving the line from the head it starts by, not only the nearest in height
+  (`ties.NEAREST_END`).
+- A 3 read over notes may be no triplet's (`rebar.NOT_THREE`, a correction: a scan's
+  fingering, Chopin's 3 under a 5).
+
+Through the app: mu2 1717 -> 1767 of 1949 (what ships, current code: 1751), mu2s 1689 ->
+1731 (1697); the 13 sets before 6521 -> 6548 of 7210 (what ships 6461, +2 from the
+re-reader's changes: ships38 -> ships46, nothing lost). One bar lost, set 3's real03-06 bar
+16: the line's last C natural tied over to the next line's C as printed, the answer a C
+sharp struck.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

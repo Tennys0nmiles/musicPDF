@@ -28,6 +28,9 @@ TIME_AFTER_KEY = os.environ.get('OWN_TIME_AFTER_KEY', '1') != '0'   # (a time ch
 CLEFS_IN_ORDER = os.environ.get('OWN_CLEFS_IN_ORDER', '1') != '0'   # (a bar's last clef holds at the next)
 KEEP_KEY = os.environ.get('OWN_KEEP_KEY', '1') != '0'   # (staves tied on a line's key: the key before)
 C_LINES = os.environ.get('OWN_C_LINES', '1') != '0'   # (a C clef on any line)
+SECTION_PICKUP = os.environ.get('OWN_SECTION_PICKUP', '1') != '0'   # (the bar after a repeat sign short too: an upbeat)
+FIRST_BAR_CLEF = os.environ.get('OWN_FIRST_BAR_CLEF', '1') != '0'   # (a clef before the line's first note, after its key: the first bar's)
+KEY_IN_CLEF = os.environ.get('OWN_KEY_IN_CLEF', '1') != '0'   # (a key changed in the line placed by the clef then)
 PICKUP = os.environ.get('OWN_PICKUP', '1') != '0'   # (a first bar that holds together short of its time: a pickup)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
@@ -305,6 +308,10 @@ def read(pages: list, text=None, progress=None):
                 # it, each where the key puts it, none a note's own: just before its head)
                 clef_here = got[0] if got else clefs_now.get(sy.staff_parts[k]) or seen_clefs.get(sy.staff_parts[k])
                 for st in sy.stacks[1:]:
+                    # (in the clef then: one changed earlier in the line, Rimsky-Korsakov's right
+                    # hand back in treble by the double bar where five sharps come in)
+                    if KEY_IN_CLEF and later_clefs.get((id(st), pi, sn)):
+                        clef_here = later_clefs[(id(st), pi, sn)]
                     k2, end = key_of(found, top, bottom, st.left, il, clef_here, True, notes_own=True, old=key)
                     if k2 is not None:
                         line_keys.setdefault(id(st), []).append(k2)
@@ -387,7 +394,10 @@ def read(pages: list, text=None, progress=None):
                     if nst > 1:
                         ET.SubElement(at, 'staves').text = str(nst)
                     for sn in range(1, nst + 1):
-                        cl = a['clefs'].get(sn) or clefs_now.get((pi, sn)) or (('G', 2, 0) if sn == 1 else ('F', 4, 0))
+                        # (a clef after the line's key, before its first note: the bar's, Rimsky-
+                        # Korsakov's left hand gone up to treble at once)
+                        cl = FIRST_BAR_CLEF and later_clefs.get((id(st), pi, sn)) or a['clefs'].get(sn) or clefs_now.get((pi, sn)) \
+                            or (('G', 2, 0) if sn == 1 else ('F', 4, 0))
                         clefs_now[(pi, sn)] = cl
                         ce = ET.SubElement(at, 'clef', number=str(sn))
                         ET.SubElement(ce, 'sign').text = cl[0]
@@ -424,10 +434,15 @@ def read(pages: list, text=None, progress=None):
                 number += 1
     read, line_notes, pickups = 0, {}, {}
     rebar.OWN = True
+    found_repeats = None
+    if REPEATS:
+        from reader import repeats
+        is_note = lambda c: signs.HEADS[0] <= c <= signs.HEADS[1] or c in rebar.RESTS
+        found_repeats = repeats.find(book, pages, is_note)
     for si, sy in enumerate(book.systems):
         if progress:
             progress(0.6 + 0.4 * si / len(book.systems), f"Reading the music: line {si + 1} of {len(book.systems)}")
-        for st in sy.stacks:
+        for j, st in enumerate(sy.stacks):
             for pi, part in enumerate(parts):
                 if not any(p_ == pi for p_, _ in sy.staff_parts) or id(st) in multi:
                     continue
@@ -439,16 +454,22 @@ def read(pages: list, text=None, progress=None):
                 except Exception as e:
                     r = None
                     rebar.WHY.append(f'{type(e).__name__}: {e}'[:60])
-                if PICKUP and st.measure == 0 and r is not None and rebar.LOOSELY[0]:
+                section = SECTION_PICKUP and st.measure > 0 and (found_repeats or {}).get((si, j), {}).get('forward')
+                if PICKUP and (st.measure == 0 or section) and r is not None and rebar.LOOSELY[0]:
                     # (the piece's first bar, its voices all ending together short of the time:
-                    # read again as long as that, a pickup if so it holds together)
-                    ends = {e.onset + e.length for _, voices in r for v in voices if v for e in v[-1:]}
+                    # read again as long as that, a pickup if so it holds together; so too the
+                    # first bar after a repeat sign, the second half's upbeat in a dance)
+                    # (a staff's bar rest, or none there, fills whatever the bar is: not counted)
+                    rest = lambda v: len(v) == 1 and not v[0].heads and v[0].rest is not None and v[0].rest[4] == rebar.WHOLE_REST
+                    # (each voice's own length: laid out loose, one may start after a bar rest's end)
+                    ends = {sum(e.length for e in v) for _, voices in r for v in voices if v and not rest(v)}
                     if len(ends) == 1 and 0 < min(ends) < length:
                         own = min(ends)
                         r2 = rebar.read_bar(book, sy, st, pi, part, own, False)
                         if r2 is not None and not rebar.LOOSELY[0] and not rebar.GUESSED[0]:
                             r, length = r2, own
-                            pickups[pi] = (own, sum(len(voices) for _, voices in r))
+                            if st.measure == 0:
+                                pickups[pi] = (own, sum(not rest(v) for _, voices in r for v in voices))
                 if r is None:
                     WHYS.append(rebar.WHY[0] if rebar.WHY else '?')
                     UNSURE.add(st.measure)
@@ -578,9 +599,7 @@ def read(pages: list, text=None, progress=None):
         print(f'   texts not read: {e!r}', file=sys.stderr)
     if REPEATS:
         # (repeats and endings, so the score plays as printed: reader/repeats.py)
-        from reader import repeats
-        is_note = lambda c: signs.HEADS[0] <= c <= signs.HEADS[1] or c in rebar.RESTS
-        for (si, j), r in repeats.find(book, pages, is_note).items():
+        for (si, j), r in found_repeats.items():
             st = book.systems[si].stacks[j]
             for part in parts:
                 ms = part.findall('measure')
