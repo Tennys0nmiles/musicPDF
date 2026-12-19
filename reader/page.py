@@ -24,6 +24,8 @@ REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and ending
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
 OCTAVE_WORDS = os.environ.get('OWN_OCTAVE_WORDS', '1') != '0'   # (the PDF's words seen by octaves.find)
+TIME_AFTER_KEY = os.environ.get('OWN_TIME_AFTER_KEY', '1') != '0'   # (a time change looked for after a key change)
+C_LINES = os.environ.get('OWN_C_LINES', '1') != '0'   # (a C clef on any line)
 PICKUP = os.environ.get('OWN_PICKUP', '1') != '0'   # (a first bar that holds together short of its time: a pickup)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
@@ -48,9 +50,39 @@ def clef_of(found, top, bottom, x0, il):
         return None
     g = max(cs, key=lambda g: g[5])
     sign, line, octave = signs.CLEFS[g[4]]
-    if line is None:   # (a C clef: tenor where it stands high, else alto, the two in use)
-        line = 4 if ((g[1] + g[3]) / 2 - top) / il < 1.6 else 3
+    if line is None:   # (a C clef: on the line through its middle, as signs._clef reads one:
+        # soprano and mezzo too, Bach in his clefs; tenor or alto only read Contrapunctus I's
+        # soprano a fifth low)
+        if C_LINES and g[3] - g[1] >= 3.3 * il:
+            # (a whole clef's box, four spaces tall: one the detector half saw, in a photo's
+            # shadow, has its middle elsewhere, and is read as tenor or alto as before)
+            # (measured from the staff's lines where the clef stands: on a curved photo the
+            # line's ends sit off its middle by half a space, and an alto clef read as mezzo)
+            dy = _staff_shift(found, top, g[0], g[2], il)
+            line = max(1, min(5, round((bottom + dy - (g[1] + g[3]) / 2) / il) + 1))
+        else:
+            line = 4 if ((g[1] + g[3]) / 2 - top) / il < 1.6 else 3
     return (sign, line, octave), g[2]
+
+
+def _staff_shift(found, top, x0, x1, il):
+    """How far the staff's five lines stand below `top` by x0..x1 (page px): the shift that best
+    lays five lines a space apart on the detector's staff-line mask there; 0 without one."""
+    m = found.masks.get('staffLine') if getattr(found, 'masks', None) else None
+    if m is None:
+        return 0.0
+    c = found.cell
+    xa, xb = max(0, int((x0 - 2 * il) * c)), int((x1 + il) * c)
+    ya = max(0, int((top - 1.5 * il) * c))
+    prof = m[ya:int((top + 5.5 * il) * c), xa:xb].sum(1)
+    if xb <= xa or not prof.size or prof.max() == 0:
+        return 0.0
+    def fit(dy):
+        rows = [int(round((top + (k + dy) * il) * c)) - ya for k in range(5)]
+        return sum(prof[max(0, r - 1):r + 2].max() if 0 <= r < len(prof) else 0 for r in rows)
+    shifts = [d / 20 for d in range(-14, 15)]   # (within 0.7 of a space: a whole space lays four lines too)
+    best = max(shifts, key=lambda d: (fit(d), -abs(d)))
+    return best * il
 
 
 # where a key signature's sharps and flats stand, in order, in half-spaces under the top line
@@ -264,10 +296,7 @@ def read(pages: list, text=None, progress=None):
             weak = line_start(found, top, bottom, after - 0.3 * il, il, (signs.SHARP, signs.FLAT), 0.15)
             weak = [g for g in weak if g[0] - after < 3 * il]
             tm = time_of(found, top, bottom, after, il)
-            for st in sy.stacks[1:]:   # (a time signature changing later in the line)
-                t2 = time_of(found, top, bottom, st.left, il)
-                if t2:
-                    later_times[id(st)] = t2
+            key_ends = {}
             if KEYS_LATER:
                 # (a key changing at a barline in the line: a run of sharps or flats just after
                 # it, each where the key puts it, none a note's own: just before its head)
@@ -276,6 +305,12 @@ def read(pages: list, text=None, progress=None):
                     k2, end = key_of(found, top, bottom, st.left, il, clef_here, True, notes_own=True, old=key)
                     if k2 is not None:
                         line_keys.setdefault(id(st), []).append(k2)
+                        key_ends[id(st)] = end
+            for st in sy.stacks[1:]:   # (a time signature changing later in the line: after the
+                # key, where that changes too: Alkan's cut time after three naturals and a flat)
+                t2 = time_of(found, top, bottom, key_ends.get(id(st), st.left) if TIME_AFTER_KEY else st.left, il)
+                if t2:
+                    later_times[id(st)] = t2
             a = first_attrs.setdefault(pi, {'clefs': {}, 'key': None, 'time': None})
             if got:
                 a['clefs'][sn] = got[0]
