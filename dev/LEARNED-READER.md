@@ -586,8 +586,12 @@ titles 2/12 both. Lyrics: OpenScore 91% (ships 89), set 3 100% (98), scanned lie
 (76), MuseScore 62% (96: Feeling Good's bars, below).
 
 **Next, in order:**
-1. Feeling Good (ms): 114/120 from ownpage alone, 79 through the app: a fixup step harms
-   it (try MUSICPDF_REBAR=0 from o23n; then bisect fixup's steps on that piece).
+1. Feeling Good (ms), 114/120 alone and 79 through the app: FIXED (OWN_OCTAVE_MARKS). Our
+   reader moved the notes under an 8va up but wrote no octave-shift marks; the app's second
+   re-read restores an 8va from those marks only, so it read 35 bars back down from the
+   staff. Now the marks are written as octaves.apply writes them: 114 through the app. Its
+   6 still wrong are our reader's timing (syncopations; bars 78, 80 read as triplets).
+   Rerun flown.sh on all sets (snapshot own24): any piece with an octave line gains.
 2. o23n against o23: if the app's second re-read adds nothing for our book, skip it for
    `book.own` (half the time).
 3. Mutopia (mut5 -33 by MIDI) and the scanned lieder's dynamics (42% vs 73%).

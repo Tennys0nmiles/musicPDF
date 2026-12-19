@@ -22,6 +22,7 @@ TIES = os.environ.get('OWN_TIES', '1') != '0'
 LYRICS = os.environ.get('OWN_LYRICS', '1') != '0'   # (a song's words: reader/words.py)
 REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and endings written: reader/repeats.py)
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
+OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
 UNSEEN_START = os.environ.get('OWN_UNSEEN_START', '1') != '0'
@@ -448,9 +449,38 @@ def read(pages: list, text=None, progress=None):
         pdf_text, book.text = getattr(book, 'text', None), None
         for o in octaves.find(book):
             sy = book.systems[o.system]
-            for key, h, n, _ in line_notes.get(id(sy), []):
+            moved = []
+            for key, h, n, at in line_notes.get(id(sy), []):
                 if key == sy.staff_parts[o.staff] and o.x0 <= (h[0] + h[2]) / 2 <= o.x1 and n.find('pitch/octave') is not None:
                     n.find('pitch/octave').text = str(int(n.findtext('pitch/octave')) + (2 if o.size == 15 else 1))
+                    moved.append((at, key, n))
+            if moved and OCTAVE_MARKS:
+                # (and the line itself, as the shipped path writes it: start before the first note
+                # moved, stop after the last. The re-reader moves a bar it reads again by these
+                # marks; without them it took Feeling Good's 35 bars under an 8va back down)
+                (pi, sn) = moved[0][1]
+                ms = parts[pi].findall('measure')
+                for kind, (at, _, n) in (('start', min(moved, key=lambda t: t[0])), ('stop', max(moved, key=lambda t: t[0]))):
+                    m = ms[at[0]]
+                    kids = list(m)
+                    if n not in kids:
+                        continue
+                    idx = kids.index(n)
+                    if kind == 'start':
+                        while idx > 0 and kids[idx].find('chord') is not None:
+                            idx -= 1
+                    else:
+                        while idx + 1 < len(kids) and kids[idx + 1].tag == 'note' and kids[idx + 1].find('chord') is not None:
+                            idx += 1
+                        idx += 1
+                    d = ET.Element('direction', placement='above')
+                    ET.SubElement(ET.SubElement(d, 'direction-type'), 'octave-shift',
+                                  type='down' if kind == 'start' else 'stop', size=str(o.size))
+                    ET.SubElement(d, 'staff').text = str(sn)
+                    m.insert(idx, d)
+        if OCTAVE_MARKS:
+            for part in parts:
+                octaves._join_continued(part)
         book.text = pdf_text   # (the PDF's words, for the lyrics)
     if TIES:
         ties.tie([{'found': book._found[sy.sheet - 1], 'il': float(np.median([(b - t) / 4 for t, b in sy.staves])),
