@@ -23,6 +23,9 @@ LYRICS = os.environ.get('OWN_LYRICS', '1') != '0'   # (a song's words: reader/wo
 REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and endings written: reader/repeats.py)
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
+LINE_BREAKS = os.environ.get('OWN_LINE_BREAKS', '1') != '0'   # (each line's first bar marked new-system or new-page)
+SLOTS = os.environ.get('OWN_SLOTS', '1') != '0'   # (each bar's note columns, for signs.py's checks)
+HEADS_KEPT = os.environ.get('OWN_HEADS_KEPT', '1') != '0'   # (the heads our notes stand on, in book.heads, for fixup's checks)
 OCTAVE_WORDS = os.environ.get('OWN_OCTAVE_WORDS', '1') != '0'   # (the PDF's words seen by octaves.find)
 TIME_AFTER_KEY = os.environ.get('OWN_TIME_AFTER_KEY', '1') != '0'   # (a time change looked for after a key change)
 CLEFS_IN_ORDER = os.environ.get('OWN_CLEFS_IN_ORDER', '1') != '0'   # (a bar's last clef holds at the next)
@@ -369,11 +372,16 @@ def read(pages: list, text=None, progress=None):
                     break
             guess = (best.numerator * (4 // best.denominator if best.denominator < 4 else 1), max(best.denominator, 4))
             print('   no time signature; bar lengths that fit:', {str(f): n for f, n in sorted(fits.items(), key=lambda x: -x[1])[:4]})
+    sheet = None
     for sy, first_attrs in zip(book.systems, attrs):
         for j, st in enumerate(sy.stacks):
             st.measure = number
             for pi, part in enumerate(parts):
                 m = ET.SubElement(part, 'measure', number=str(number + 1))
+                if j == 0 and number and LINE_BREAKS:
+                    # (a line's first bar marked so, as Audiveris marks it: fixup's key vote and
+                    # the engraver find the lines by it)
+                    ET.SubElement(m, 'print', {'new-page' if sy.sheet != sheet else 'new-system': 'yes'})
                 if j == 0:
                     a = first_attrs.get(pi, {'clefs': {}, 'key': 0, 'time': None})
                     at = ET.SubElement(m, 'attributes')
@@ -431,6 +439,7 @@ def read(pages: list, text=None, progress=None):
                             ET.SubElement(ce, 'line').text = str(cl[1])
                             if cl[2]:
                                 ET.SubElement(ce, 'clef-octave-change').text = str(cl[2])
+            sheet = sy.sheet
             number += 1
             for _ in range(multi.get(id(st), 1) - 1):   # (the rest's further bars, empty)
                 for part in parts:
@@ -628,4 +637,28 @@ def read(pages: list, text=None, progress=None):
                         ET.SubElement(bl, 'ending', number=r['ending_number'], type=r['ending_stop'])
                     if r.get('backward'):
                         ET.SubElement(bl, 'repeat', direction='backward')
+    if SLOTS:
+        # (each bar's note columns, (x, time in the bar), as Audiveris's reading gives them:
+        # signs.py finds where a line's clef, key and time end by them, and with none it
+        # checked nothing on our pages)
+        for sy in book.systems:
+            cols = {}
+            for _, h, n, at in line_notes.get(id(sy), []):
+                if h is not None:
+                    cols.setdefault(at, []).append((h[0] + h[2]) / 2)
+            for st in sy.stacks:
+                st.slots = sorted((int(round(min(xs))), t) for (mi, t), xs in cols.items() if mi == st.measure)
+    if HEADS_KEPT:
+        # (the heads our notes stand on, listed as Audiveris's reading lists its own: fixup's
+        # checks against the page's heads, a head no note took, a note on no printed head,
+        # need them; with none listed every head on the page was unread)
+        for sy in book.systems:
+            for (pi, sn), h, n, at in line_notes.get(id(sy), []):
+                if h is None or (pi, sn) not in sy.staff_parts:
+                    continue
+                top, bottom = sy.staves[sy.staff_parts.index((pi, sn))]
+                sp = (bottom - top) / 4
+                pos = round(((h[1] + h[3]) / 2 - top) / (sp / 2)) - 4
+                book.heads.append(omr.Head(sy.sheet, at[0], pi, sn, pos, float(h[5]) if len(h) > 5 else 1.0,
+                                           (int(h[0]), int(h[1]), int(h[2] - h[0]), int(h[3] - h[1])), at[1]))
     return ET.tostring(root), book, number, read
