@@ -719,6 +719,12 @@ re-reader's changes: ships38 -> ships46, nothing lost). One bar lost, set 3's re
 16: the line's last C natural tied over to the next line's C as printed, the answer a C
 sharp struck.
 
+**Held-out set, scored a last time** (f9f48bd, both routes at that code; scores only): ours
+3767 / what ships 3540 of 4498 (OpenScore clean 602/585, scan 556/493, photo 243/216; Mutopia
+clean 814/828, scan 804/761, photo 748/657). +12 for ours since fc119a9 against +50 on the
+development set: most of this round's fixes were cases the held-out pieces have few of.
+Clean Mutopia PDFs are still the one subset where what ships is ahead (-14).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
