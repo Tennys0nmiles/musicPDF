@@ -23,6 +23,7 @@ LYRICS = os.environ.get('OWN_LYRICS', '1') != '0'   # (a song's words: reader/wo
 REPEATS = os.environ.get('OWN_REPEATS', '1') != '0'   # (repeat signs and endings written: reader/repeats.py)
 OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
+OCTAVE_WORDS = os.environ.get('OWN_OCTAVE_WORDS', '1') != '0'   # (the PDF's words seen by octaves.find)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
 UNSEEN_START = os.environ.get('OWN_UNSEEN_START', '1') != '0'
@@ -446,7 +447,11 @@ def read(pages: list, text=None, progress=None):
         # (an octave line, 8va or 15ma, found on the page as the shipped path finds it: the
         # notes under it, on the staff below it, sound an octave or two above where they stand)
         import octaves
-        pdf_text, book.text = getattr(book, 'text', None), None
+        pdf_text = getattr(book, 'text', None)
+        if not OCTAVE_WORDS:
+            book.text = None
+        # (with the PDF's words kept, octaves.find drops a dashed line led by one: "dim. - - -",
+        # which its OCR read "15", moved Debussy's bass two octaves up)
         for o in octaves.find(book):
             sy = book.systems[o.system]
             moved = []
