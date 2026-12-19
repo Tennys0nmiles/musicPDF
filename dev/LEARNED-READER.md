@@ -641,6 +641,35 @@ pieces: Chopin 28-22 (two voices in the left hand, beams across the staves), Tch
 op. 37 no. 1 (sextuplets unmarked after the first bars, across the staves, a head shared
 with a flagged bass eighth: one piece's idiom, left), Strauss's Cacilie.
 
+### The piano gap on a new development set (2026-12-18, night)
+
+28 Mutopia piano and harpsichord pieces none of the held-out set's (`/internal/sheets-test/mutopia2`,
+from the saved piano listings), clean (`kept/sets/mu2`) and as scans (`mu2s`, degrade.py
+scan), the shipped Audiveris's (vendor mp10) readings kept (`harness/binx.py` with KEEP),
+answers by MIDI (`kept/sets/mid-mu2.txt`). At first ours 1568 / what ships 1750 of 1949
+(scans 1551 / 1697): the held-out gap again. Its causes, each a whole piece or a run of bars:
+
+- A C clef read tenor or alto only (`OWN_C_LINES`): Bach's Contrapunctus I in his clefs,
+  the soprano a fifth low. Now on the line through its middle, the staff measured where the
+  clef stands (`_staff_shift`), when the box is a whole clef's height (a half-seen one in a
+  photo's shadow had read an alto clef as mezzo).
+- A time change after a key change at a barline (`OWN_TIME_AFTER_KEY`): looked for 4
+  spaces past the barline, behind three naturals and a flat; Alkan's cut time missed.
+- A line broken in two, 4 open-score staves over the 2 of the keyboard reduction
+  (`frame.TIE_LARGER`): the page's usual line size, sizes 4, 2 and 6 once each, was a tie.
+- A tie leaving a line's end only from the staff's last note (`ties.LINE_END_VOICE`): now
+  from its voice's last, another voice going on past it.
+- An arc's end inside its head up to the middle (`ties.INTO_HEAD`): a PDF's tie.
+- A bar's two clefs taken in any order (`OWN_CLEFS_IN_ORDER`): Chopin's left hand in treble
+  after the beat, back in bass by the barline; the later one holds at the next bar.
+- A line's key on a tie between its staves taken as the one with more signs (`OWN_KEEP_KEY`):
+  a first note's G sharp after F and C sharps; now the key the line before had.
+
+After: ours 1717 / 1750, scans 1689 / 1697; the 13 sets before +3 (old prints -2, OpenScore +5). What is left
+is spread: unmarked sextuplets, a chord a sixteenth late, a few missed ties and accidentals.
+Tools: `$S/tools/vs.py RUN_A RUN_B SET` (per piece), `kinds.py` (the bars lost, by kind),
+`tiemask.py`, `keydbg.py`, `clefdbg.py`, `stacks.py` (S = /tmp/claude-1000/s/851646074963/scratchpad).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

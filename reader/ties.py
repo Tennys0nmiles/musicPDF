@@ -13,6 +13,8 @@ from scipy import ndimage
 import os
 JOIN = os.environ.get('OWN_TIE_JOIN', '1') != '0'
 VOICED = os.environ.get('OWN_TIE_VOICED', '1') != '0'
+INTO_HEAD = os.environ.get('OWN_TIE_INTO_HEAD', '1') != '0'   # (an arc's end inside its head, to the middle)
+LINE_END_VOICE = os.environ.get('OWN_TIE_LINE_END', '1') != '0'   # (a tie on at a line's end: its voice's last note)
 STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
 
@@ -42,6 +44,11 @@ def arcs(found, il: float) -> list[tuple]:
             continue
         out.append(list(q))
     return [(a, y0, b, y1, hi - lo) for a, y0, b, y1, lo, hi in out if b - a >= 0.7 * il]
+
+
+def _into(x, il: float) -> float:
+    """How far an arc's end may reach into a head: 0.8 of a space, or to the head's middle."""
+    return max(0.8 * il, (x[1][2] - x[1][0]) / 2 + 0.2 * il) if INTO_HEAD else 0.8 * il
 
 
 def _pitch(n):
@@ -109,10 +116,11 @@ def tie(lines: list[dict]) -> int:
         for ax0, ay0, ax1, ay1, h in arcs(ln['found'], il):
             # (an arc starts by its head, or past the note's dot; its ends curve off the head's
             # middle by up to a space and a half, over or under it)
-            left = [x for x in notes if -0.8 * il <= ax0 - x[1][2] <= 2.8 * il and abs((x[1][1] + x[1][3]) / 2 - ay0) < 1.6 * il]
+            # (or from inside its head, up to its middle: a PDF's tie leaves the head there)
+            left = [x for x in notes if -_into(x, il) <= ax0 - x[1][2] <= 2.8 * il and abs((x[1][1] + x[1][3]) / 2 - ay0) < 1.6 * il]
             if not left:
                 continue
-            right = [x for x in notes if -0.8 * il <= x[1][0] - ax1 <= 1.5 * il and abs((x[1][1] + x[1][3]) / 2 - ay1) < 1.6 * il]
+            right = [x for x in notes if -_into(x, il) <= x[1][0] - ax1 <= 1.5 * il and abs((x[1][1] + x[1][3]) / 2 - ay1) < 1.6 * il]
             pairs = [(abs((a[1][1] + a[1][3]) / 2 - ay0) + abs((b[1][1] + b[1][3]) / 2 - ay1), a, b) for a in left for b in right
                      if a[0] == b[0] and b[1][0] > a[1][2] and _same(a[2], b[2]) and b[3] > a[3]]
             if pairs:
@@ -135,6 +143,13 @@ def tie(lines: list[dict]) -> int:
                 continue
             if not right and ax1 > ln['right'] - 1.5 * il:
                 a = min(left, key=lambda x: abs((x[1][1] + x[1][3]) / 2 - ay0))
-                if not any(x[0] == a[0] and x[1][0] > a[1][2] for x in notes):   # (its staff's last note)
+                if LINE_END_VOICE:
+                    # (no later note on its staff of its pitch or of its voice: another voice may
+                    # go on past it, Handel's sixteenths under a tied quarter)
+                    later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]
+                             and (_pitch(x[2]) == _pitch(a[2]) or x[2].findtext('voice') == a[2].findtext('voice'))]
+                else:
+                    later = [x for x in notes if x[0] == a[0] and x[1][0] > a[1][2]]   # (its staff's last note)
+                if not later:
                     hanging[(a[0], _pitch(a[2]))] = a[2]
     return made

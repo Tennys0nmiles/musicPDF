@@ -10,6 +10,7 @@ from scipy import ndimage
 
 INK_LINES = os.environ.get("OWN_INK_LINES", "1") != "0"
 ALIGNED = os.environ.get("OWN_ALIGNED", "1") != "0"
+TIE_LARGER = os.environ.get("OWN_TIE_LARGER", "1") != "0"   # (the usual line size: of sizes as common, the larger)
 
 
 def _follow(gray, y, xa, xb, thin, gap):
@@ -242,7 +243,9 @@ def frame(found, gray=None):
         # piano's with the words between)
         groups = sorted(systems.values())
         sizes = [len(g) for g in groups]
-        n = max(set(sizes), key=sizes.count) if sizes else 1
+        # (the commonest size; of sizes as common, the larger: a page with a line of six, one
+        # of four and one of two has lines of six, the others one broken in two)
+        n = max(set(sizes), key=lambda z: (sizes.count(z), z) if TIE_LARGER else sizes.count(z)) if sizes else 1
         xs_of = lambda g: sorted(b[0] for b, o in zip(bars, on) if set(o) & set(g))
         merged = []
         for g in groups:

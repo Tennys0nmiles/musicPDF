@@ -25,6 +25,8 @@ OCTAVES = os.environ.get('OWN_OCTAVES', '1') != '0'
 OCTAVE_MARKS = os.environ.get('OWN_OCTAVE_MARKS', '1') != '0'   # (an octave line's start and stop written)
 OCTAVE_WORDS = os.environ.get('OWN_OCTAVE_WORDS', '1') != '0'   # (the PDF's words seen by octaves.find)
 TIME_AFTER_KEY = os.environ.get('OWN_TIME_AFTER_KEY', '1') != '0'   # (a time change looked for after a key change)
+CLEFS_IN_ORDER = os.environ.get('OWN_CLEFS_IN_ORDER', '1') != '0'   # (a bar's last clef holds at the next)
+KEEP_KEY = os.environ.get('OWN_KEEP_KEY', '1') != '0'   # (staves tied on a line's key: the key before)
 C_LINES = os.environ.get('OWN_C_LINES', '1') != '0'   # (a C clef on any line)
 PICKUP = os.environ.get('OWN_PICKUP', '1') != '0'   # (a first bar that holds together short of its time: a pickup)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
@@ -277,8 +279,9 @@ def read(pages: list, text=None, progress=None):
             after = got[1] if got else x0
             # a clef later in the line holds from where it stands until the next (at the bar
             # after it when it stands past the bar's notes, a courtesy clef; in the bar, its
-            # notes after it are read in it)
-            for g in found.signs:
+            # notes after it are read in it). Left to right: of two in a bar, the later holds at
+            # the next (Chopin's left hand, in treble after the beat and back in bass by the bar line)
+            for g in (sorted(found.signs, key=lambda g: g[0]) if CLEFS_IN_ORDER else found.signs):
                 xc = (g[0] + g[2]) / 2
                 if g[4] not in signs.CLEFS or g[5] < rebar.SURE or g[0] < after + il \
                         or not top - 1.5 * il <= (g[1] + g[3]) / 2 <= bottom + 1.5 * il:
@@ -334,7 +337,10 @@ def read(pages: list, text=None, progress=None):
         # a key missed on a staff being likelier than one made up; a sharp seen on one staff
         # of three is a misreading)
         if len(keys) > 1 and len(set(keys)) > 1:
-            best = max(set(keys), key=lambda k_: (keys.count(k_), abs(k_)))
+            # (and before that, on a tie, the key the line before had: a first note's sharp where
+            # the key's next would stand, Tchaikovsky's G sharp after F and C sharps, is no change)
+            before = {a_.get('key') for a_ in attrs[-2].values()} if KEEP_KEY and len(attrs) > 1 else set()
+            best = max(set(keys), key=lambda k_: (keys.count(k_), k_ in before, abs(k_)))
             for a in first_attrs.values():
                 a['key'] = best
     if not any(a['time'] for fa in attrs for a in fa.values()):
