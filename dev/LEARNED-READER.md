@@ -670,6 +670,24 @@ is spread: unmarked sextuplets, a chord a sixteenth late, a few missed ties and 
 Tools: `$S/tools/vs.py RUN_A RUN_B SET` (per piece), `kinds.py` (the bars lost, by kind),
 `tiemask.py`, `keydbg.py`, `clefdbg.py`, `stacks.py` (S = /tmp/claude-1000/s/851646074963/scratchpad).
 
+**Held-out set scored again** (own36 = fc119a9, same kept readings; what ships as before,
+its code unchanged): ours / what ships
+
+| subset | bars | ours (3798893) | ours (fc119a9) | ships |
+|---|---|---|---|---|
+| OpenScore clean | 650 | 600 | 600 | 584 |
+| OpenScore scan | 617 | 556 | 556 | 492 |
+| OpenScore photo (8 kept) | 267 | 243 | 243 | 216 |
+| Mutopia clean | 995 | 680 | 810 | 828 |
+| Mutopia scan | 1013 | 679 | 801 | 761 |
+| Mutopia photo | 956 | 626 | 745 | 657 |
+| all | 4498 | 3384 | **3755** | 3538 |
+
+The piano gap found on the new development set was the held-out set's too. Ours is now
+ahead overall (only clean Mutopia PDFs still -18). Flags as before: ours raise fewer (ours
+catch far fewer of the wrong bars; precision higher). Making our reader the default is
+the owner's call; flag recall is what to improve before it.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
