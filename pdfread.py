@@ -39,7 +39,7 @@ EXACT = os.environ.get("MUSICPDF_PDF_EXACT", "1") != "0"   # (0: read as a detec
 # to the detector, one head with two stems. Read as two, a chord's head, the voices were not
 # parted. Our own reader with no Audiveris: +54 bars on the born-digital sets (Rimsky-Korsakov
 # 32 -> 82). The shipped path, which starts from Audiveris's notes: Mutopia 426 -> 424, so
-# off there for now (dev/own/ownpage.py sets it). MUSICPDF_PDF_ONE_OF_TWINS=1/0 overrides.
+# off there for now (our own reader, reader/page.py, sets it while it reads). MUSICPDF_PDF_ONE_OF_TWINS=1/0 overrides.
 ONE_OF_TWINS = os.environ.get("MUSICPDF_PDF_ONE_OF_TWINS", "0") == "1"
 
 

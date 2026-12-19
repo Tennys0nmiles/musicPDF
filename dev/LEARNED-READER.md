@@ -323,7 +323,7 @@ what Audiveris reads that ours did not read at all is read:
   a head with no stem seen gets the usual one (up from a low head); a stem's two head
   shapes take the surer one; a 3 with no notes it fits, or a sign we do not know, is
   passed over; the key's signs ahead of the first head where they do not follow the clef;
-- **ties** (`dev/own/ties.py`), from the detector's tie-and-slur mask: an arc from a head
+- **ties** (`reader/ties.py`, then `dev/own/ties.py`), from the detector's tie-and-slur mask: an arc from a head
   (or past its dot) to the next head of that pitch on the staff, its ends up to a space and
   a half off the heads' middles; one left at a line's end goes on to that pitch at the next
   line's start; the note tied on takes the first's alteration. An arc to a note with an
@@ -533,7 +533,7 @@ the PDF route left out or doubled, and the measuring itself.
 - Older LilyPond's time-signature digits (feta-alphabet, `pdftext.ALPHABET_DIGITS`).
 
 Then (e079d20 and after):
-- **Repeats and endings** (`dev/own/repeats.py`): our reader wrote none, and 20 of the 86
+- **Repeats and endings** (`reader/repeats.py`, then `dev/own/repeats.py`): our reader wrote none, and 20 of the 86
   pieces have them. Marks right / extra / missed against the keys' MusicXML: PDF's signs
   46/0/0, detector's 44/2/2, Audiveris 45/3/1. Only the MIDI-judged set can show it in bars
   (the others' keys are not unfolded): arioso 5 -> 14 from the detector, menuet +2.
@@ -550,6 +550,57 @@ Then (e079d20 and after):
 least as well as the detector's, and ships unchanged. Still behind on Mutopia: Chopin 28-22
 (25 against 31), arioso (10 against 14), pilm, minuit, ries; neither the detector's signs
 nor its masks alone bring them level (a mix of small differences).
+
+### Replacing Audiveris: where it stands (2026-12-18, evening; HANDOFF)
+
+The plan, five steps: (1) the PDF's own signs the best input: done (above). (2) Rhythm in
+dense music (cross-staff chords...): 43 bars behind on born-digital, 32 of them bars our
+reader marks unsure; spread thin, left for later. (3) Words: lyrics done (reader/words.py,
+on main 3ec3f27); titles, words and dynamics new (reader/texts.py). (4) Our reader in the
+app: done behind a switch. (5) Measure every set, then decide on removing Audiveris/Java.
+
+**What is where now.** Our reader is the package `reader/`: `page.py` (`read(pages, text,
+progress)`, ownpage's reading moved here unchanged), `frame.py` (maskframe's frame; its
+switches renamed OWN_STEMS, OWN_END...), `ties.py`, `words.py`, `repeats.py`, `texts.py`.
+`dev/own/ownpage.py` is the dev runner around it (read_page(d), UNSURE, WHYS, LAST), so
+ownc.py and the tallies work as before. In the app: `MUSICPDF_READER=own` makes
+`musicpdf.process` call `omr.run_own` (rasterize, then `omr.read_own(pages, pdf, workdir)`):
+a born-digital PDF's pages from its own signs, every other page from the detector; the book
+goes on through chords.detect and fixup.fix as Audiveris's does. Our unsure bars go into
+book.partly (flagged); fixup skips its octave step for our book (`book.own`: we apply them).
+Our reader also leaves `book._signs`/`_heads_seen`: without them signs._music empties
+book._found and reads every page again (the detector twice on scans; on PDF pages other
+switches: -11 bars on OpenScore).
+
+**Measured through the app** (`dev/eval/flags.py run` with `MUSICPDF_READER=own`, the
+detector's pages cached; runs `flags/o23`, rebar all; `flags/o23n`, MUSICPDF_REBAR=0, was
+still running): 13 sets, 7210 bars: **ours 6462 right, what ships 6459**. Flags: ours 429,
+72% on a wrong bar, 2% of right bars flagged, 41% of wrong bars caught; ships 890, 54%,
+6%, 63%. Per set ours/ships: gp1 1322/1270, gp2 1291/1269, set3 957/969, ms 669/710,
+os5 433/443, mut5 393/426 (MIDI), devmu 397/409 (MIDI), devos 389/397, old 304/265,
+photo 112/105, scan 107/109, shen 38/37, song 50/50.
+Words (`textscore.py`), ours / ships: OpenScore words 66%/44%, dynamics 71%/75%; set 3
+dynamics 96%/68%, titles 27/27 both; MuseScore words 98%/100%, titles 34/34 both; scans gp
+words 28%/26%, dynamics 42%/42%; scanned lieder (devos) words 25%/30%, dynamics 42%/73%,
+titles 2/12 both. Lyrics: OpenScore 91% (ships 89), set 3 100% (98), scanned lieder 67%
+(76), MuseScore 62% (96: Feeling Good's bars, below).
+
+**Next, in order:**
+1. Feeling Good (ms): 114/120 from ownpage alone, 79 through the app: a fixup step harms
+   it (try MUSICPDF_REBAR=0 from o23n; then bisect fixup's steps on that piece).
+2. o23n against o23: if the app's second re-read adds nothing for our book, skip it for
+   `book.own` (half the time).
+3. Mutopia (mut5 -33 by MIDI) and the scanned lieder's dynamics (42% vs 73%).
+4. Flags: our reader catches 41% of wrong bars against 63%; the unsure bars alone are
+   too few. Look at which wrong bars go unflagged (`flags.py show` per reason).
+5. An end-to-end check (`MUSICPDF_READER=own .venv/bin/python tests/smoke.py`, real
+   detector, no cache) and the held-out set once, then the owner decides on the default.
+
+Tools (scratch, the session's): `/tmp/claude-1000/s/802239685526/scratchpad/` flown.sh
+(TAG SET [VAR=VAL]: flags run with our reader, snapshot $SNAP), flownall.sh, showflags.sh RUN,
+textscore.py RUN, lyrscore.py RUN, ownr.sh (ownpage alone), ffmain.sh FULL_SHA (moves main
+on green CI; give the full sha). Snapshots in /internal/sheets-test/work/snap (own23 = this
+commit's code). Detector cache FOUND_CACHE=/mnt/data/claude-cache/musicpdf-found.
 
 ### Done (2026-12-18): steps 1 and 2
 

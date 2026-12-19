@@ -47,7 +47,7 @@ jobs:
       - name: Fixup marks
         shell: cmd
         run: .venv\Scripts\python.exe tests\fixup.py
-      - name: Our reader's repeats and words
+      - name: Our reader's repeats, words and dynamics
         shell: cmd
         run: .venv\Scripts\python.exe tests\repeats.py
       - name: Editing, saved scores, rhythm

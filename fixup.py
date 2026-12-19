@@ -67,8 +67,9 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
         import pdfshapes
         pdfshapes.fix_beams(score, book)   # (born-digital: note lengths as the PDF's beams give them)
     used = _fix_glued_accidentals(score, book)
-    octaves.apply(score, book, octaves.find(book),
-                  lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
+    if not getattr(book, "own", False):   # (our own reader sets the notes under an octave line as it reads)
+        octaves.apply(score, book, octaves.find(book),
+                      lambda system, k: system.staff_parts[k] if k < len(system.staff_parts) else None)
     _key_labels(score, book)
     _text_to_played_part(score)
     pickup = os.environ.get("MUSICPDF_PICKUP", "1") != "0" and _agreed_pickup(score)

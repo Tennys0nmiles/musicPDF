@@ -100,7 +100,8 @@ def process(src: Path, opts: Options, progress=None, keep: Path | None = None, a
             xml, flagged, n = src, [], 0
         else:
             stage("prepare")(0, "Preparing the pages")
-            book = omr.run(src, tmp, stage("omr"))
+            read = omr.run_own if os.environ.get("MUSICPDF_READER") == "own" else omr.run
+            book = read(src, tmp, stage("omr"))
             stage("chords")(0, "Reading chord names")
             found = chords.detect(book, stage("chords"))
             tree, flagged = fixup.fix(book, found)

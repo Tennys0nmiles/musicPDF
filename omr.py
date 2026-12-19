@@ -381,6 +381,35 @@ def run(pdf: Path, workdir: Path, progress=None) -> Book:
     return book
 
 
+def run_own(pdf: Path, workdir: Path, progress=None) -> Book:
+    """omr.run with our own reader in Audiveris's place (reader/page.py; MUSICPDF_READER=own)."""
+    pages = [erase_fretboards(g, DPI)[0] for g in rasterize(pdf, workdir)]
+    return read_own(pages, pdf, workdir, progress)
+
+
+def read_own(pages: list, pdf: Path, workdir: Path, progress=None) -> Book:
+    """The pages read by our own reader, a born-digital PDF's from its own signs and strokes:
+    the book as Audiveris's reading makes it for what follows (score.mxl in workdir, its
+    frame, parts and the detector's pages), the bars our reader could not read or guessed at
+    in book.partly, to be flagged."""
+    from reader import page
+    pages = [g if g.ndim == 2 else np.array(Image.fromarray(g).convert("L")) for g in pages]
+    try:
+        text = pdftext.PdfText(pdf, DPI) or None
+    except Exception:   # (no usable text layer: every page from the detector)
+        text = None
+    xml, book, _, _ = page.read(pages, text, progress)
+    book.mxl = workdir / "score.mxl"
+    with zipfile.ZipFile(book.mxl, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/container.xml", '<?xml version="1.0" encoding="UTF-8"?><container>'
+                   '<rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>')
+        z.writestr("score.musicxml", xml)
+    parts = {pi for sy in book.systems for pi, _ in sy.staff_parts}
+    book.partly |= {(pi, m) for m in page.UNSURE for pi in parts}
+    book.own = True
+    return book
+
+
 def _audiveris(imgs: list, workdir: Path, font, progress=None):
     """Run Audiveris on the page images (as one TIFF); RuntimeError if it fails."""
     tif = workdir / "score.tif"

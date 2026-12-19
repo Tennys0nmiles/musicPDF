@@ -31,6 +31,7 @@ def add(book, pages, line_notes, parts) -> int:
                     lead = n
                 first[id(n)] = lead if lead is not None else n
     placed = 0
+    book.lyric_rows = []
     for si, sy in enumerate(book.systems):
         notes = line_notes.get(id(sy), [])
         if not notes or not sy.staff_parts:
@@ -53,7 +54,7 @@ def add(book, pages, line_notes, parts) -> int:
             if band[3] - band[1] < 1.5 * il:
                 continue
             verse = 0
-            for words, italic in _lines(book, pages, sy.sheet - 1, band, il):
+            for words, italic, rows in _lines(book, pages, sy.sheet - 1, band, il):
                 words = _parted(words, heads, il)
                 hits = [(w, _nearest(heads, w, il)) for w in words]
                 if os.environ.get("OWN_WORDS_TRACE"):
@@ -61,6 +62,7 @@ def add(book, pages, line_notes, parts) -> int:
                 if len(words) < (4 if italic else 2) or sum(h is not None for _, h in hits) < max(2, 0.7 * len(words)):
                     continue
                 verse += 1
+                book.lyric_rows.append((sy.sheet, rows[0], rows[1]))   # (for reader/texts.py: no title or dynamics in it)
                 for (text, a, b_, kind), hit in hits:
                     if hit is None:
                         continue
@@ -133,7 +135,7 @@ def _parted(words, heads, il):
 
 
 def _lines(book, pages, page, band, il):
-    """The band's lines of words, top to bottom."""
+    """The band's lines of words, top to bottom: (words, in italics, (top, bottom))."""
     x0, y0, x1, y1 = band
     text = getattr(book, "text", None)
     if text is not None and text.chars.get(page):
@@ -156,7 +158,8 @@ def _lines(book, pages, page, band, il):
             run = _runs(letters)
             words = [(t, a, b, ls) for t, a, b, italic, ls in run]
             # (italic: a translation sung to the same notes, or performance words, "cresc.")
-            out.append((_syllables(words), sum(w[3] for w in run) > len(run) / 2))
+            out.append((_syllables(words), sum(w[3] for w in run) > len(run) / 2,
+                        (min(c[1] for c in letters), max(c[3] for c in letters))))
         return out
     return _ocr_lines(book, pages, page, band, il)
 
@@ -231,7 +234,7 @@ def _ocr_lines(book, pages, page, band, il):
                 kind = {(False, False): "single", (False, True): "begin", (True, True): "middle",
                         (True, False): "end"}[text[:1] in HYPHENS, text[-1:] in HYPHENS]
                 words.append((core, a, b, kind))
-            out.append((words, False))
+            out.append((words, False, (box[1], box[3])))
     return out
 
 

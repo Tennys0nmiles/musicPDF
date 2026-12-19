@@ -24,8 +24,12 @@ def run(keep: Path, out: Path, args: list[str]):
     import numpy as np
     from PIL import Image
     import xml.etree.ElementTree as ET
+    import tempfile
     import omr, fixup, signs, rebar, rhythm, columns
     from musicpdf import Options, process
+    if os.environ.get('MUSICPDF_READER') == 'own':
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'own'))
+        import foundcache  # noqa: F401  (the detector's pages cached: FOUND_CACHE)
     out.mkdir(parents=True, exist_ok=True)
     cur: dict[str, set] = {}
     marked: list = []   # (bar elements flagged for a reason of their own, until their places are known)
@@ -95,13 +99,16 @@ def run(keep: Path, out: Path, args: list[str]):
         d = keep / pdf.stem
         cur.clear(), marked.clear()
         try:
-            old = pickle.load(open(d / 'book.pkl', 'rb'))
             pages = [np.array(Image.open(p)) for p in sorted(d.glob('page-*.png'))]
-            book = omr.load(d / 'score.mxl', d / 'score.omr', pages)
-            book.text = old.text
-            if os.environ.get('TEXT'):
-                import pdftext
-                book.text = pdftext.PdfText(pdf, omr.DPI) or None
+            if os.environ.get('MUSICPDF_READER') == 'own':   # (our own reader, from the same pages)
+                book = omr.read_own(pages, pdf, Path(tempfile.mkdtemp()))
+            else:
+                old = pickle.load(open(d / 'book.pkl', 'rb'))
+                book = omr.load(d / 'score.mxl', d / 'score.omr', pages)
+                book.text = old.text
+                if os.environ.get('TEXT'):
+                    import pdftext
+                    book.text = pdftext.PdfText(pdf, omr.DPI) or None
             omr.run = lambda *a, _b=book, **k: _b
             r = process(pdf, Options(semitones=0))
             flagged, last = list(r.flagged), None
