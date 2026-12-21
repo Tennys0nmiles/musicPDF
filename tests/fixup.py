@@ -364,6 +364,20 @@ checks[f"a pickup of two beats in every voice known for one ({got})"] = got == (
 got = numbered(16), numbered(4)
 checks[f"a full first bar numbered 1, a pickup 0 ({got})"] = got == ([("1", None), ("2", None)], [("0", "yes"), ("1", None)])
 
+# Our own reader's bars it could not read (a staff left empty, a voice short) are the ones
+# read again: a full bar, a bar with the left hand empty, a short one, an empty one.
+sc = ET.fromstring("""<score-partwise><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>
+<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup>
+<note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note></measure>
+<measure number="2"><note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note></measure>
+<measure number="3"><note><pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note><backup><duration>1</duration></backup>
+<note><rest/><duration>2</duration><voice>5</voice><staff>2</staff></note></measure>
+<measure number="4"/>
+</part></score-partwise>""")
+got = sorted(fixup._unfilled(sc) | fixup._empty_hands(sc))
+checks[f"our reader's bars read again: a staff empty, a voice short, none read ({got})"] = got == [(0, 1), (0, 2), (0, 3)]
+
 for name, ok in checks.items():
     print(("ok    " if ok else "FAIL  ") + name)
 sys.exit(0 if all(checks.values()) else 1)

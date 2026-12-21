@@ -168,6 +168,30 @@ DROP = "mp-drop"
 PRINTED_DOT = "mp-dot"   # on a note found in print whose chord's dot is printed: "1"   # a bar to take out once the repairs that count bars as the reader did are done
 
 
+def fix_own(score: ET.Element, book: Book) -> None:
+    """fix() for our own reader's score (book.own). Our reader reads clefs, pitches,
+    accidentals, dots and rests from the detector these checks look at, and each of fix()'s
+    corrections of them alone made bars wrong on its reading (15 sets, 2026-12-21: pitches
+    by the detector's steps 91 bars, clefs by heads 52, accidentals 20; dots, rests, times
+    and heads added to chords none either way). Kept: a line's key read short of its signs
+    put right (old prints' faded sharps and flats), and chord notes the print does not hold
+    dropped or held ones added (one bar). The heads the detector is sure of that no note
+    took are noted (book.unread_heads), to flag their bars."""
+    music = _music(book)
+    if not music or not book.systems or any(not music.get(s.sheet - 1) for s in book.systems):
+        return
+    clefs, keys, times = _printed(book, music)
+    if clefs is None:
+        return
+    for pi, part in enumerate(score.findall("part")):
+        _fix_part(part, {}, keys.get(pi))
+    book.unread_heads = unread_heads(score, book, add=False)
+    printed, dots, shapes = _printed_notes(book, music)
+    for pi, part in enumerate(score.findall("part")):
+        _drop_chord_notes(part, pi, shapes, book, music)
+        _add_chord_notes(part, pi, shapes, book)
+
+
 def _time_bars(score: ET.Element, book: Book, in_time: list) -> set[int]:
     """Bars that hold nothing but a time signature read as notes. The reader can take a C
     or a cut C for a whole note, and when a barline follows (a repeat's start) it makes a
@@ -1516,7 +1540,7 @@ def _detector_place(found, g, top: float, bottom: float, il: float):
     return pos
 
 
-def unread_heads(score: ET.Element, book: Book) -> set[tuple[int, int]]:
+def unread_heads(score: ET.Element, book: Book, add: bool = True) -> set[tuple[int, int]]:
     """(part, measure) where the detector is sure of a head (full size) on which the reader has
     none: a note dropped. A head on the stem of a chord the reader has, of the chord's kind
     (black, half, whole), is put in that chord. The bars where heads stay unread are returned
@@ -1567,7 +1591,7 @@ def unread_heads(score: ET.Element, book: Book) -> set[tuple[int, int]]:
             if exact:
                 near = [a for a in accs if abs(_pitch_y(a, sp) - y) < 0.4 * sp and -0.3 * sp <= g[0] - a[2] <= 4 * sp]
                 alter = ALTERS[max(near, key=lambda a: a[2])[4]] if near else None
-            if not _add_to_chord(parts[pi], pi, staff, st.measure, g, x, system, k, found, theirs, sp, pos, alter):
+            if not add or not _add_to_chord(parts[pi], pi, staff, st.measure, g, x, system, k, found, theirs, sp, pos, alter):
                 out.add((pi, st.measure))
     return out
 

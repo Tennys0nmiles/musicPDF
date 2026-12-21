@@ -36,6 +36,8 @@ def load_xml(mxl) -> ET.ElementTree:
 
 def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     """Return the repaired score and the (1-based) numbers of measures still flagged."""
+    if getattr(book, "own", False) and os.environ.get("OWN_FIXUP", "1") != "0":
+        return fix_own(book, chords)
     tree = load_xml(book.mxl)
     score = tree.getroot()
     _scale_durations(score)
@@ -223,6 +225,92 @@ def fix(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
     if os.environ.get("MUSICPDF_MULTI_RESTS", "1") != "0":
         for m, n in sorted(_multi_rests(score, book), reverse=True):
             flagged = {f + n if f > m + 1 else f for f in flagged}
+    if os.environ.get("MUSICPDF_JOIN_PARTS", "1") != "0":
+        _join_split_parts(score)
+    return tree, sorted(flagged)
+
+
+def fix_own(book: Book, chords: list[Chord]) -> tuple[ET.ElementTree, list[int]]:
+    """fix() for our own reader's score (reader/page.py, book.own). It reads notes, rhythm,
+    clefs, ties, octave lines, repeats, bars of rest, words, dynamics and lyrics itself, from
+    the same detector fix()'s repairs look at, so those repairs, made for Audiveris's readings,
+    are not made here: on ours they put few bars right and some wrong (the signs' corrections,
+    the rhythm repairs) that a second reading of every bar then put back; bars of rest were
+    written out twice, and the credits' clean-up dropped titles our reader had found.
+    On 15 sets (11109 bars, 2026-12-21; fix() as of 6e9375e): our reader alone 854 wrong bars;
+    fix() 826, and 124 bars the answer has no place for; this 821 and 14, no set worse.
+    Titles right 109 of 181 (fix() 92), words 397 of 893 (386); dynamics and lyrics as fix().
+    Flags: 260 of the wrong bars, 89 right bars (fix(): 206 and 195).
+    Kept: keys read short of their signs put right and voted by line, chord notes checked
+    against the print, bars our reader could not read read again, key labels, tempo marks and
+    repeat counts, chord names, voices packed for MuseScore, the flags. OWN_FIXUP=0: fix()."""
+    tree = load_xml(book.mxl)
+    score = tree.getroot()
+    _scale_durations(score)
+    _mark_short_bars(score)
+    signs.fix_own(score, book)   # (keys put right, chord notes checked, the heads no note took noted)
+    accidentals = signs.unread_accidentals(score, book)
+    unprinted = signs.unprinted_pitches(score, book)
+    if os.environ.get("OWN_REREAD", "1") != "0":
+        # Bars our reader left unfilled, or with a staff empty (it could not read them), read
+        # again with what the rest of the score now holds: 4 bars put right (15 sets), as
+        # many as reading every bar again.
+        import rebar
+        made_up = accidentals | getattr(book, "unread_heads", set()) | unprinted | signs.made_up_marks(score, book)
+        # (the re-reader takes the reader's heads for a second reading's, to tell which staff
+        # a head is on: our reader's own heads are no second reading)
+        heads, book.heads = getattr(book, "heads", None), []
+        try:
+            rebar.solve(score, book, _unfilled(score) | _empty_hands(score), made_up)
+        except Exception as e:   # (a fault in re-reading costs the re-reading, not the score)
+            if os.environ.get("MUSICPDF_STRICT") == "1":
+                raise
+            print(f"musicPDF: re-reading bars stopped: {e!r}", file=sys.stderr)
+        finally:
+            book.heads = heads
+    _add_tempo(score, book)
+    _repeat_counts(score)
+    _key_labels(score, book)
+    if os.environ.get("MUSICPDF_KEY_VOTE", "1") != "0":
+        _vote_keys(score)
+    _set_harmony(score, chords)
+    # Flagged: a bar with a head the detector is sure of that no note took (72% of such bars
+    # wrong), voices packed (97%), or the wrong length (88%); an accidental printed that no note
+    # took (28%) and a note on no printed head (45%) only together, and staves only ending
+    # short with one of them. (Our reader's own unsure bars: 11%, not flagged.)
+    packed = set()
+    for pi, part in enumerate(score.findall("part")):
+        for i, m in enumerate(part.findall("measure")):
+            if _pack_voices(m):
+                packed.add((pi, i))
+
+    def at(bars):
+        return {x[1] if isinstance(x, tuple) else x for x in bars or ()}
+    strong = at(packed) | at(getattr(book, "unread_heads", set()))
+    weak = (at(accidentals), at(unprinted))
+    flagged = set()
+    for pi, part in enumerate(score.findall("part")):
+        state = {"div": 1, "time": Fraction(3, 4)}
+        measures = part.findall("measure")
+        usual = None if any(m.find("attributes/time") is not None for m in measures) else _usual_length(measures)
+        for i, m in enumerate(measures):
+            expected = _measure_len(m, state)
+            if "meter" not in state:
+                expected = int(usual * state["div"]) if usual and 0 < i < len(measures) - 1 else None
+            weakness = sum(i in w for w in weak)
+            doubted = i in strong or weakness >= 2
+            if not doubted and expected is not None and _short_only(m, expected):
+                if _flag(m, None, weakness >= 1):
+                    flagged.add(i + 1)
+                continue
+            if _flag(m, expected, doubted):
+                flagged.add(i + 1)
+    flagged = drop_marked(score, flagged, book)
+    for m in score.iter("measure"):
+        m.attrib.pop(SHORT, None)
+    _even_bars(score)
+    if os.environ.get("MUSICPDF_FULL_FIRST", "1") != "0":
+        _full_first_bar(score)
     if os.environ.get("MUSICPDF_JOIN_PARTS", "1") != "0":
         _join_split_parts(score)
     return tree, sorted(flagged)
@@ -609,6 +697,19 @@ def _vote_keys(score: ET.Element) -> None:
                         notes.append((i, t, el))
                         rekey.add(id(el))
         signs._repitch(notes, {}, rekey, keyed)
+
+
+def _empty_hands(score: ET.Element) -> set[tuple[int, int]]:
+    """(part, measure) pairs where a staff holds no note or rest at all (the reader could not
+    read it) while another staff of the bar does."""
+    out = set()
+    for pi, part in enumerate(score.findall("part")):
+        staves = int(part.findtext("measure/attributes/staves") or 1)
+        for i, m in enumerate(part.findall("measure")):
+            held = {n.findtext("staff") or "1" for n in m.findall("note")}
+            if held and len(held) < staves or not held:
+                out.add((pi, i))
+    return out
 
 
 def _unfilled(score: ET.Element) -> set[tuple[int, int]]:
