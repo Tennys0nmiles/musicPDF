@@ -818,6 +818,134 @@ for each bar ours flags itself (531 of 11108 bars), would read 10158 bars right,
 10058 ours alone and 9920 what ships (o50/ships50), the best of the three on 11 of 15 sets.
 It needs Audiveris run beside ours (what ships runs now), so it is the owner's call.
 
+### Every bar Audiveris gets right, continued (2026-12-20)
+
+The full run on 9d1d831 (o60) put ours ahead of ships on every development set, and lost
+some bars on the way. Each lost bar was opened on its page and traced to a cause. Each cause
+was fixed once for every piece. Then the next cause on the list of bars ships reads right and
+ours wrong was taken up.
+
+- **A hollow head on a beam is black** (`rebar.BEAM_WINS`, scans only): the scan shows a head
+  hollow, on a stem that a shared beam reaches. That note was read as a half note with its
+  beams dropped, so the run's first note never rejoined its group. Now the beam decides, as in
+  Audiveris: the head is black, and as long as its beams make it. Minuit on the scans: 13 -> 20
+  of 32 (ships 17).
+- **A bar closing a repeat, short by the upbeat** (the allemande, bar 9): the reader took a
+  pickup at a forward repeat, but not the bar that closes the repeat, which is short by as
+  much. Three switches, all needed (allemande 18 -> 20 of 20):
+  - A closing bar that does not add up is read at the meter less the upbeat (`OWN_CLOSING` in
+    `reader/page.py`).
+  - fixup marks it short only where a bar across the repeat sign makes up the rest
+    (`MUSICPDF_SHORT_HALVES`).
+  - The re-reader keeps that mark (`rebar.SHORT_BARS`).
+- **`:||:` drawn as one wide stroke** (Bach BWV 1006a, simulated scan): the thick and thin lines
+  merged into a stroke 1.67 spaces wide, over the 1.5-space cap, and the barline was lost. A
+  stroke 1.5 to 3 spaces wide is now split into its full-height column runs (`OWN_WIDE_BARS` in
+  `reader/frame.py`). Result: 34 bars, as ships, with the repeats written.
+- **Tuplets on another voice's grid** (`rebar.GRID_TUPLETS`; Rimsky-Korsakov op. 11 no. 1 had
+  lost 55 bars at o60): WHOLE_TUPLETS threw out a triplet quarter that starts on the middle head
+  of a beamed triplet in another voice.
+  - A run may now start on another voice's tuplet note.
+  - It may also start where another voice's last note ends, that voice's beam going no
+    further: the figure handed over (Tchaikovsky op. 37 no. 1, bar 44).
+  - It may end where another run starts, or inside one.
+  - It may not start in another voice's gap (Strauss, bar 2: a 16th after a dotted eighth,
+    over triplets).
+
+  Rimsky op. 11 no. 1: 82 -> 93 of 94.
+- **A bar of triplets with its beat rests plain** (`rebar.BEAT_RESTS`, cost 1.3): the "bar of
+  triplets" guess made Rimsky's quarter rest a triplet rest. A variant now leaves rests of a beat
+  or more plain. It costs more, so it reads only bars that nothing else reads.
+- **A beam is added only where a beam-mate has it** (`rebar.BEAM_MATES`): "beam added" made
+  32nds of bars 24 and 32 in Rimsky-Korsakov op. 11 no. 3, where "dot dropped" was the right
+  fix.
+  - On a printed page, a beamed note is never given a beam that no note of its beam has.
+  - A scan can lose a beam along a whole group (pol009 bar 14, pol018 bar 20). There the
+    correction costs 0.8 more, above "dot dropped" and past the 0.25 tie margin.
+- **A chord split between the hands is not a passing run** (`rebar.CROSS_PASSING_ONLY`):
+  CROSS_CHAINS chained Chopin op. 28 no. 17's split chords into one voice (bars 4, 12 and 36 on
+  the simulated scans).
+- **Two beams merged into one run** (`rebar.BEAM_HEIGHTS`, old prints): a scan joins two beams and
+  the gap between them into one run, and that run counted as one beam (pol000).
+  - Runs are now counted by height against the page's single beam: the commonest run height,
+    where that is a plausible beam thickness.
+  - Each count also has a floor in spaces: two beams with their gap stand at least 1.1 spaces
+    high, three at least 1.9, four at least 2.7.
+  - Without the floor, a slanted single beam counted as two: 4 bars lost on the owner's song
+    and 4 on pol014.
+- **A dot past a second, a step off only** (`DOTS_PAST_SECOND`): a unison of a black and a hollow
+  head side by side took the other note's dot (menuet II, bar 9).
+  - Tried: counting a head to the right as a second only if it is the higher note. But two
+    voices a second apart put the upper voice on the left, stem up, so Tchaikovsky op. 37
+    no. 8 lost 3 bars on each set. Dropped.
+  - pol014 bar 21 stays wrong: a cramped print's next note, a step down and to the right,
+    looks exactly like such a second.
+- **Columns split only on a printed page** (`SPLIT_COLUMNS`): on a scan, notes 0.6 of a space
+  apart are not the engraver's spacing (pol018 bar 16).
+- **A PDF tie stops short only before accidentals** (`ties.SHORT_END`): on a PDF a curve ends
+  where it is drawn, except where the next chord's accidentals stand in its way. Chopin op. 28
+  no. 22 bar 12 is back, and set 3's two false ties stay away. On a scan, an arc with a head
+  within a space of its end reached that head, so it is a slur, not a short tie.
+
+- **A column by its last note too** (`rebar.NEAR_COLUMNS`): a column took a note only within a
+  space of its first one. Where a voice's note is pushed left of a chord (the owner's song 2,
+  bar 18: a lower voice's quarter beside the upper voice's eighth chord), the other staff's
+  note under the chord, a pixel from it, fell out of the column and was timed a step later.
+  The bar never read plain, and the guess it took instead replaced Audiveris's right bar on
+  the shipped route. Now a note within half a space of a column's last note is in that
+  column too: the song reads 38 -> 40 of 41 (bars 7 and 18), on the shipped route 36 -> 37.
+
+- **A note tied on once, and into once** (`ties.ONCE`): of the 40 bars ships has right and ours
+  wrong by an extra note, most were a tie missed and the note struck again. One cause: two
+  short ties stacked between two chords (Rameau's Sauvages, bars 16, 48, 80). Each arc took the
+  pair of heads nearest it, both the upper notes, so the second arc tied those again and the
+  lower notes were struck again. A pair already tied is no longer a candidate, so the second
+  arc takes the next pair. Sauvages +3, Rachmaninov's prelude op. 23 no. 10 +3.
+- **A tie broken at a barline** (`ties.BAR_HANG`, scans mostly): a scan's tie that crosses a
+  barline, over a time signature there, came out of the mask in pieces with nothing whole from
+  note to note (Alkan op. 31 no. 2, bars 72 and 74). A piece that leaves its voice's last note,
+  runs past the bar's other notes on the staff and ends at nothing goes on to that pitch at the
+  next bar's first time, a few spaces on, as a tie hanging at a line's end goes to the next
+  line's start.
+- **A note between two lines goes to the staff its ledger lines lead to** (`rebar.LEDGERS_ACROSS`):
+  a voice line's staff and the piano's below it were framed as two lines, and a high note on
+  four ledger lines over the piano staff, midway between, was 3 px nearer the voice's staff. The
+  voice took it too, so the note was written twice (the same bar wrong in all five photos of
+  one song). The ledger rule already settled this between two staves of one line; it now also
+  does between lines.
+
+Measured on every set against round 55 (commit 9d1d831), bars right of 11108:
+
+| set | ours, 55 | ours, now | ships, 55 | ships, now |
+|---|---|---|---|---|
+| Mutopia scans (mu2s) | 1755 | 1784 | 1705 | 1712 |
+| Mutopia PDFs (mu2) | 1789 | 1813 | 1754 | 1757 |
+| iPhone photos 1 | 1322 | 1329 | 1270 | 1271 |
+| iPhone photos 2 | 1291 | 1298 | 1269 | 1270 |
+| set 3 (PDFs) | 959 | 962 | 969 | 969 |
+| MuseScore PDFs | 712 | 714 | 710 | 710 |
+| old prints | 314 | 321 | 268 | 274 |
+| Mutopia PDFs (mut5) | 437 | 461 | 426 | 431 |
+| Mutopia scans (devmu) | 420 | 450 | 407 | 424 |
+| OpenScore PDFs | 445 | 451 | 443 | 444 |
+| OpenScore scans | 390 | 390 | 397 | 397 |
+| real photos | 112 | 112 | 105 | 105 |
+| real scans | 107 | 108 | 109 | 109 |
+| the owner's song 2 | 38 | 40 | 37 | 37 |
+| the owner's song 1 | 50 | 50 | 50 | 50 |
+| **all** | **10141** | **10283** | **9919** | **9960** |
+
+No set is lower on either route. One piece is: contrapunctusI on the ships route, scanned, -1.
+Bars the ships route has right and ours wrong went from 213 (round 53) to 140 (round 67) to
+116. Of those, 40 are the same notes at other times, spread over many pieces with no shared
+cause; 24 are an extra note, most a tie still missed (a tie between two chords with a second
+in them is shorter on a scan than the 0.7 of a space an arc must be: 0.55 wins one bar of 14
+pieces and loses none, too little to change it); 20 are several things at once.
+
+Tried and dropped: weighing dots by where each head's dot would sit (lost 2 bars of op. 37
+no. 8), and making the right-hand head of a second the higher one for its dot (in two voices
+the upper voice's head sits left: lost 3).
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page

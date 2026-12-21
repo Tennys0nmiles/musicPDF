@@ -1118,25 +1118,52 @@ def _mark_short_bars(score: ET.Element) -> None:
             row.append((m, list(ends.values()), meter, beat, "meter" in state))
         rows.append(row)
     n = min(len(r) for r in rows)
+
+    def has(j, path):
+        return 0 <= j < n and any(r[j][0].find(path) is not None for r in rows)
+
+    def agreed(i):
+        # (the bar's own length, where the reader made it the same in every part: most of its
+        # voices end there, and every sounding part has one ending there; else None)
+        sounding = [h for h in (r[i] for r in rows) if any(x.find("pitch") is not None for x in h[0].iter("note"))]
+        if not sounding:
+            return None   # (a part silent here, as a part printed on later pages only, has no say)
+        ends = [e for h in sounding for e in h[1]]   # (every voice's end: most agree, a misread one not)
+        own = max(set(ends), key=ends.count) if ends else 0
+        if ends.count(own) * 3 < len(ends) * 2 or any(own not in h[1] for h in sounding):
+            return None
+        return own
+
+    owns = [agreed(i) for i in range(n)]
     for i in range(n):
         here = [r[i] for r in rows]
         sounding = [h for h in here if any(x.find("pitch") is not None for x in h[0].iter("note"))]
-        if not sounding:
-            continue   # (a part silent here, as a part printed on later pages only, has no say)
+        if not sounding or owns[i] is None:
+            continue
         m0, _, meter, beat, known = sounding[0]
-        ends = [e for h in sounding for e in h[1]]   # (every voice's end: most agree, a misread one not)
-        own = max(set(ends), key=ends.count) if ends else 0
-        if not known or m0.get("implicit") == "yes" or not 0 < own < meter or (own / beat).denominator != 1:
+        own = owns[i]
+        if not known or m0.get("implicit") == "yes" or not 0 < own < meter:
             continue
-        if ends.count(own) * 3 < len(ends) * 2 or any(own not in h[1] for h in sounding):
-            continue
-        def has(j, path):
-            return 0 <= j < n and any(r[j][0].find(path) is not None for r in rows)
         if not (has(i, "barline/ending") or has(i, "barline/repeat") or has(i - 1, "barline/repeat[@direction='backward']")
                 or has(i + 1, "barline/repeat[@direction='forward']")):
             continue
+        if (own / beat).denominator != 1:
+            # (part of a beat: taken where the bar across the repeat sign is its other part, the
+            # two one bar: a sixteenth's upbeat after the sign, fifteen sixteenths before it)
+            across = []
+            if has(i, "barline/repeat[@direction='backward']") or has(i + 1, "barline/repeat[@direction='forward']"):
+                across.append(i + 1)
+            if has(i, "barline/repeat[@direction='backward']"):   # (and the bar it goes back to: the section's upbeat)
+                across.append(next((j for j in range(i, -1, -1) if has(j, "barline/repeat[@direction='forward']")), 0))
+            if has(i - 1, "barline/repeat[@direction='backward']") or has(i, "barline/repeat[@direction='forward']"):
+                across.append(i - 1)
+            if not SHORT_HALVES or not any(0 <= j < n and owns[j] is not None and own + owns[j] == meter for j in across):
+                continue
         for h in here:
             h[0].set(SHORT, str(own))
+
+
+SHORT_HALVES = os.environ.get("MUSICPDF_SHORT_HALVES", "1") != "0"   # (a short bar part of a beat, its other part across the sign)
 
 
 def _voices(m: ET.Element, by_staff: bool = True) -> dict[tuple, list[tuple[int, ET.Element]]]:

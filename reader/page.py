@@ -32,6 +32,7 @@ SECTION_PICKUP = os.environ.get('OWN_SECTION_PICKUP', '1') != '0'   # (the bar a
 FIRST_BAR_CLEF = os.environ.get('OWN_FIRST_BAR_CLEF', '1') != '0'   # (a clef before the line's first note, after its key: the first bar's)
 KEY_IN_CLEF = os.environ.get('OWN_KEY_IN_CLEF', '1') != '0'   # (a key changed in the line placed by the clef then)
 PICKUP = os.environ.get('OWN_PICKUP', '1') != '0'   # (a first bar that holds together short of its time: a pickup)
+CLOSING = os.environ.get('OWN_CLOSING', '1') != '0'   # (the bar a repeat sign closes: the time less the section's upbeat)
 BRACED = os.environ.get('OWN_BRACED', '1') != '0'
 KEYS_LATER = os.environ.get('OWN_KEYS_LATER', '1') != '0'
 UNSEEN_START = os.environ.get('OWN_UNSEEN_START', '1') != '0'
@@ -437,6 +438,7 @@ def read(pages: list, text=None, progress=None):
                     ET.SubElement(part, 'measure', number=str(number + 1))
                 number += 1
     read, line_notes, pickups = 0, {}, {}
+    upbeat = {}   # (part -> the last upbeat read short: the piece's first bar's, or a section's after its repeat sign)
     rebar.OWN = True
     found_repeats = None
     if REPEATS:
@@ -458,7 +460,18 @@ def read(pages: list, text=None, progress=None):
                 except Exception as e:
                     r = None
                     rebar.WHY.append(f'{type(e).__name__}: {e}'[:60])
+                was = (rebar.LOOSELY[0], rebar.GUESSED[0])
                 section = SECTION_PICKUP and st.measure > 0 and (found_repeats or {}).get((si, j), {}).get('forward')
+                closing = CLOSING and st.measure > 0 and not section and (found_repeats or {}).get((si, j), {}).get('backward')
+                if closing and pi in upbeat and (r is None or rebar.LOOSELY[0] or rebar.GUESSED[0]) and 0 < length - upbeat[pi] < length:
+                    # (the bar a repeat sign closes, not holding together at the time: as long as
+                    # the time less the section's upbeat, the two one bar when played through)
+                    own = length - upbeat[pi]
+                    r2 = rebar.read_bar(book, sy, st, pi, part, own, False)
+                    if r2 is not None and not rebar.LOOSELY[0] and not rebar.GUESSED[0]:
+                        r, length = r2, own
+                    else:   # (the flags as the first reading left them)
+                        rebar.LOOSELY[0], rebar.GUESSED[0] = (r is not None and was[0]), (r is not None and was[1])
                 if PICKUP and (st.measure == 0 or section) and r is not None and rebar.LOOSELY[0]:
                     # (the piece's first bar, its voices all ending together short of the time:
                     # read again as long as that, a pickup if so it holds together; so too the
@@ -472,6 +485,7 @@ def read(pages: list, text=None, progress=None):
                         r2 = rebar.read_bar(book, sy, st, pi, part, own, False)
                         if r2 is not None and not rebar.LOOSELY[0] and not rebar.GUESSED[0]:
                             r, length = r2, own
+                            upbeat[pi] = own
                             if st.measure == 0:
                                 pickups[pi] = (own, sum(not rest(v) for _, voices in r for v in voices))
                 if r is None:

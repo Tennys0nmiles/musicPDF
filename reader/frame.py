@@ -11,6 +11,7 @@ from scipy import ndimage
 INK_LINES = os.environ.get("OWN_INK_LINES", "1") != "0"
 ALIGNED = os.environ.get("OWN_ALIGNED", "1") != "0"
 TIE_LARGER = os.environ.get("OWN_TIE_LARGER", "1") != "0"   # (the usual line size: of sizes as common, the larger)
+WIDE_BARS = os.environ.get("OWN_WIDE_BARS", "1") != "0"   # (a stroke of two thick lines run together: each a barline)
 
 
 def _follow(gray, y, xa, xb, thin, gap):
@@ -158,12 +159,19 @@ def frame(found, gray=None):
     bar = found.masks['barline']
     lab, n = ndimage.label(ndimage.binary_closing(bar, structure=np.ones((max(3, int(0.6 * sp)), 1))))
     bars = []   # (x, y0, y1) of each barline stroke
-    for sl in ndimage.find_objects(lab):
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
             continue
         h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
         if h >= 2.5 * sp and w <= 1.5 * sp:
             bars.append(((sl[1].start + sl[1].stop) / 2, sl[0].start, sl[0].stop))
+        elif WIDE_BARS and h >= 2.5 * sp and w <= 3 * sp:
+            # (two thick lines run together, a repeat sign both ways (:||:): each line the
+            # height of the stroke a barline, where they are no wider than lines)
+            full = np.r_[0, ((lab[sl] == i).sum(axis=0) >= 0.8 * h).astype(np.int8), 0]
+            runs = list(zip(np.flatnonzero(np.diff(full) == 1), np.flatnonzero(np.diff(full) == -1)))
+            if 1 <= len(runs) <= 3 and all(b - a <= sp for a, b in runs):
+                bars += [(sl[1].start + (a + b) / 2, sl[0].start, sl[0].stop) for a, b in runs]
     staves.sort(key=lambda s: y_at(s[0], (s[2] + s[3]) / 2))
     # (a barline the detector drew as a stem: one that starts on a staff's top line and ends on
     # a staff's bottom line, no head at either end)

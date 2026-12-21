@@ -75,6 +75,7 @@ class Event:
     clef: tuple | None = None        # a clef changed earlier in the bar: (sign, line, octave)
     flag_right: float | None = None  # a stem up's flag: where it ends on the right (its dot clears it)
     hollow_beams: int = 0            # beams seen at a hollow head's stem, set aside (a hollow head has none)
+    hollow_ids: frozenset = frozenset()   # (and which beams they were)
     shared_dots: tuple = ()          # dots by heads it shares with a longer note, given to that note: (dots, that note)
 
     @property
@@ -164,6 +165,7 @@ TIPS = os.environ.get("MUSICPDF_TIPS", "1") != "0"
 # one's do, not the nearer (real03-03, gen01-06: a chord low under the treble on four ledger
 # lines). MUSICPDF_BETWEEN_LEDGERS
 BETWEEN_LEDGERS = os.environ.get("MUSICPDF_BETWEEN_LEDGERS", "1") != "0"
+LEDGERS_ACROSS = os.environ.get("MUSICPDF_LEDGERS_ACROSS", "1") != "0"   # (so too between two lines' staves)
 FAR_HEADS = os.environ.get("MUSICPDF_FAR_HEADS", "1") != "0"
 CROSS_TUPLETS = os.environ.get("MUSICPDF_CROSS_TUPLETS", "1") != "0"
 THROUGH_GAP = float(os.environ.get("MUSICPDF_THROUGH_GAP", "2.2"))   # (spaces of stem a head between two staves may hide)
@@ -171,6 +173,8 @@ OWN_SIDE = os.environ.get("MUSICPDF_OWN_SIDE", "1") != "0"
 PUSHED = os.environ.get("MUSICPDF_PUSHED", "1") != "0"
 BEAM_APART = os.environ.get("MUSICPDF_BEAM_APART", "1") != "0"
 BEAM_COLUMNS = os.environ.get("MUSICPDF_REBAR_BEAM_COLUMNS", "1") != "0"
+BEAM_WINS = os.environ.get("MUSICPDF_REBAR_BEAM_WINS", "1") != "0"   # (a scan's hollow head on a shared beam: the beam's note)
+SHORT_BARS = os.environ.get("MUSICPDF_REBAR_SHORT_BARS", "1") != "0"   # (a bar short by a repeat read at its own length)
 DOTS_PAST_SECOND = os.environ.get("MUSICPDF_REBAR_DOTS_PAST_SECOND", "1") != "0"   # (a dot after a second's pushed head)
 
 
@@ -190,7 +194,9 @@ STEM_GAPS = os.environ.get("MUSICPDF_STEM_GAPS", "1") != "0"
 BETWEEN_RESTS = os.environ.get("MUSICPDF_BETWEEN_RESTS", "1") != "0"
 SHORTER_DOT = os.environ.get("MUSICPDF_SHORTER_DOT", "1") != "0"
 KNOWN_NEAREST = os.environ.get("MUSICPDF_KNOWN_NEAREST", "1") != "0"   # (the reader's staff for a head checked against nearer systems too)
-EXACT_FIXES = ("runs of triplets", "bar of triplets", "dot on the shorter note")
+EXACT_FIXES = ("runs of triplets", "bar of triplets", "bar of triplets, beat rests plain", "dot on the shorter note")
+BEAT_RESTS = os.environ.get("MUSICPDF_REBAR_BEAT_RESTS", "1") != "0"   # (a bar of triplets with its beat rests plain)
+BEAM_MATES = os.environ.get("MUSICPDF_REBAR_BEAM_MATES", "1") != "0"   # (a beam added to a beamed note only where a mate has more)
 
 
 NEAREST_LINE = os.environ.get("MUSICPDF_NEAREST_LINE", "1") != "0"
@@ -248,6 +254,9 @@ def _beams_at(found, x: float, y_from: float, y_to: float, il: float) -> tuple[i
     beam, cell = found.masks["beam"], found.cell
     if not hasattr(found, "beam_labels"):
         found.beam_labels = ndimage.label(beam)[0]
+    unit = _beam_unit(found) if BEAM_HEIGHTS else None
+    if unit is not None and not 0.25 * il * cell <= unit <= 0.8 * il * cell:
+        unit = None   # (no single beam's height: the page's beams not measured)
     best, ids = 0, set()
     lo, hi = sorted((y_from, y_to))
     for dx in (-0.5, -0.3, 0.3, 0.5):
@@ -255,9 +264,35 @@ def _beams_at(found, x: float, y_from: float, y_to: float, il: float) -> tuple[i
         if col < 0 or col >= beam.shape[1]:
             continue
         run = beam[max(0, int(lo * cell)):int(hi * cell) + 1, col]
-        best = max(best, int(np.count_nonzero(np.diff(np.concatenate([[0], run.astype(np.int8), [0]])) == 1)))
+        d = np.diff(np.concatenate([[0], run.astype(np.int8), [0]]))
+        if unit is None:
+            best = max(best, int(np.count_nonzero(d == 1)))
+        else:
+            # (beams run together, a print's two as one black band: as many as its height holds)
+            # (by the page's one beam and by a space: two beams and the gap between them stand a
+            # space high at the least; a beam alone, slanting or blurred, up to most of one)
+            sp = il * cell
+            best = max(best, sum(1 + (h >= max(1.8 * unit, 1.1 * sp)) + (h >= max(2.75 * unit, 1.9 * sp)) + (h >= max(3.7 * unit, 2.7 * sp))
+                                 for h in np.flatnonzero(d == -1) - np.flatnonzero(d == 1)))
         ids |= set(found.beam_labels[max(0, int(lo * cell)):int(hi * cell) + 1, col].tolist()) - {0}
     return best, frozenset(ids)
+
+
+BEAM_HEIGHTS = os.environ.get("MUSICPDF_REBAR_BEAM_HEIGHTS", "1") != "0"   # (beams run together counted by height)
+
+
+def _beam_unit(found) -> int | None:
+    """The height of one beam on the page, in mask cells: the commonest height of the beam
+    mask's runs down a column (most beams are one alone; as Audiveris measures its beam
+    thickness). None with no beams."""
+    if not hasattr(found, "beam_unit"):
+        beam = found.masks["beam"].astype(np.int8)
+        pad = np.zeros((1, beam.shape[1]), np.int8)
+        d = np.diff(np.vstack([pad, beam, pad]), axis=0).T   # (per column, down it)
+        heights = np.argwhere(d == -1)[:, 1] - np.argwhere(d == 1)[:, 1]
+        heights = heights[heights >= 2]
+        found.beam_unit = int(np.bincount(heights).argmax()) if len(heights) >= 20 else None
+    return found.beam_unit
 
 
 WHY: list | None = None   # (set to a list to hear why bars are not read)
@@ -309,8 +344,14 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         # from it to this staff: lines sit close, and a note four ledger lines below one can
         # stand nearer the next)
         top_, bottom_ = system.staves[k]
-        if not any(_off(yc, t, b) < _off(yc, top_, bottom_) for t, b in elsewhere):
-            return True
+        off = _off(yc, top_, bottom_)
+        if not any(_off(yc, t, b) < off for t, b in elsewhere):
+            # (nearer this staff, and still the other line's where its ledger lines lead to that
+            # line's staff, nearly as near, and none to this one: a high note on four ledger
+            # lines over the next line's staff, midway between the lines)
+            return not (LEDGERS_ACROSS and signs.HEADS[0] <= g[4] <= signs.HEADS[1] and off > 2 * il
+                        and not _ledgers_to(found, g, top_, bottom_, il)
+                        and any(_off(yc, t, b) < off + 2 * il and _ledgers_to(found, g, t, b, il) for t, b in elsewhere))
         return signs.HEADS[0] <= g[4] <= signs.HEADS[1] and _ledgers_to(found, g, top_, bottom_, il)
 
     def rest_mine(g):
@@ -493,8 +534,9 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
             events.append(Event(k, xs_[len(xs_) // 2], hs, None, HEAD_LENGTH[HALF], 0, up))
             events[-1].on_beam = True
         hollow_beams = 0
+        hollow_ids = frozenset()
         if hs[0][4] != BLACK and HOLLOW and not flags and not shared:
-            hollow_beams = levels          # (kept: the head may be a black one read hollow)
+            hollow_beams, hollow_ids = levels, (ids if beams else frozenset())   # (kept: the head may be a black one read hollow)
             levels, ids = 0, frozenset()   # (a hollow head has no beam: a hairpin or slur by its stem's end)
         if hs[0][4] != BLACK and levels and OWN:
             hs = [(*h[:4], BLACK, *h[5:]) for h in hs]   # (a flag or beam on a hollow head: a black one read hollow)
@@ -508,7 +550,7 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
             xs = [c for c in xs if (c < x) == up] or xs
         events.append(Event(k, xs[len(xs) // 2], hs, None, base, 0, up, beams=ids if beams and levels else frozenset(),
                             flag_right=max(g[2] for g in flag_glyphs) if up and flag_glyphs and not beams else None,
-                            hollow_beams=hollow_beams))
+                            hollow_beams=hollow_beams, hollow_ids=hollow_ids))
     wholes = sorted((h for h in heads if h[4] in (WHOLE, BREVE)), key=lambda h: h[0])
     for h in wholes:   # whole notes (or double wholes) standing together are a chord
         same = next((e for e in events if e.up is None and e.heads and e.heads[0][4] == h[4] and abs(e.x - (h[0] + h[2]) / 2) < 0.6 * il), None)
@@ -541,8 +583,12 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
         ys = [(g[1] + g[3]) / 2 for g in (own or [e.rest])]
         # (a head a step off, pushed aside past this one, a second: the dots of both stand
         # after it, one column; one out there is this note's where its head is the nearer)
+        # (a step off: not one of the same pitch, a unison of a black and a hollow head side by
+        # side, whose dot is the one it follows. Up or down: two voices a second apart put the
+        # upper on the left, stem up, the lower on the right, stem down, their stems one line;
+        # a cramped print's next note, a step down and right, looks the same: pol014 bar 21)
         beside = [h for h in heads if all(h is not g for g in e.heads) and h[0] <= right + 0.3 * il and h[2] > right
-                  and any(abs((h[1] + h[3]) / 2 - y) <= 0.75 * il for y in ys)] if DOTS_PAST_SECOND and own else []
+                  and any(0.25 * il <= abs((h[1] + h[3]) / 2 - y) <= 0.75 * il for y in ys)] if DOTS_PAST_SECOND and own else []
         reach = max([right] + [h[2] for h in beside])
 
         def nearer(d):
@@ -598,6 +644,23 @@ def _events(system: System, st, k: int, found, glyphs: list, il: float, staff_at
             or not any(abs(h[1] - g[1]) < 0.3 * il and abs(h[0] - g[0]) < 0.6 * il for f in halves for g in f.heads for h in e.heads)]
 
 
+def _columns(events: list[Event], il: float) -> list[list[Event]]:
+    """The events one above the other, left to right: within a space of a column's first
+    event (two notes of one beam never), or by its last, as good as under it: a column led by
+    a voice's note pushed left of a chord still takes the other staff's note under the chord."""
+    cols: list[list[Event]] = []
+    for e in sorted(events, key=lambda e: e.x):
+        if cols and (e.x - cols[-1][0].x < il or NEAR_COLUMNS and e.x - cols[-1][-1].x < 0.5 * il) \
+                and not _beam_next(e, cols[-1], il):
+            cols[-1].append(e)
+        else:
+            cols.append([e])
+    return cols
+
+
+NEAR_COLUMNS = os.environ.get("MUSICPDF_REBAR_NEAR_COLUMNS", "1") != "0"   # (a note by a column's last one is in it)
+
+
 def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[list[Event]]] | None:
     """Onsets from where the events stand, then voices: {staff: [voice, ...]}, or None when
     they do not hold together.
@@ -613,12 +676,7 @@ def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
                 e.x = min((f.x for f in events if f is not e), default=e.x) if REST_FIRST else min(f.x for f in events)
     if SECOND_BESIDE:
         _beside_seconds(events, il)
-    cols: list[list[Event]] = []
-    for e in sorted(events, key=lambda e: e.x):
-        if cols and e.x - cols[-1][0].x < il and not _beam_next(e, cols[-1], il):
-            cols[-1].append(e)
-        else:
-            cols.append([e])
+    cols = _columns(events, il)
     # a chord a step from a note it starts with is printed beside it, not under it: such
     # columns are tried as one too (the fewest joined that holds together)
     def pos(h, e):
@@ -651,12 +709,16 @@ def _timed(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
             got = _try(cols, set(join), length)
             if got is not None:
                 return got
-    apart = _split_columns(cols, il) if SPLIT_COLUMNS else None
+    apart = _split_columns(cols, il) if SPLIT_COLUMNS and EXACT_PLACES[0] else None
     if apart is not None:
         # (none holds together: the staves' notes a little apart taken as at two times, a
-        # sixteenth after a dotted eighth over triplet eighths, the engraver's spacing)
+        # sixteenth after a dotted eighth over triplet eighths, the engraver's spacing; on a
+        # born-digital page only, its places exact: a print's or scan's are off by as much)
         return _try(apart, set(), length)
     return None
+
+
+EXACT_PLACES = [True]   # (set as a bar is read: its page born-digital, every sign where the engraver set it)
 
 
 SPLIT_COLUMNS = os.environ.get("MUSICPDF_REBAR_SPLIT_COLUMNS", "1") != "0"
@@ -695,12 +757,7 @@ def _loose(events: list[Event], length: Fraction, il: float) -> dict[int, list[l
         if _bar_rest(e, events, length):
             e.base, e.dots = length, 0
             e.x = min((f.x for f in events if f is not e), default=e.x) if REST_FIRST else min(f.x for f in events)
-    cols: list[list[Event]] = []
-    for e in sorted(events, key=lambda e: e.x):
-        if cols and e.x - cols[-1][0].x < il and not _beam_next(e, cols[-1], il):
-            cols[-1].append(e)
-        else:
-            cols.append([e])
+    cols = _columns(events, il)
     t, ends = Fraction(0), []
     for col in cols:
         if ends:
@@ -793,6 +850,7 @@ CROSS_BEAMS = os.environ.get("MUSICPDF_CROSS_BEAMS", "1") != "0"
 
 
 CROSS_CHAINS = os.environ.get("MUSICPDF_CROSS_CHAINS", "1") != "0"
+PASSING_ONLY = os.environ.get("MUSICPDF_CROSS_PASSING_ONLY", "1") != "0"   # (chained: runs one staff at a time only)
 WHOLE_TUPLETS = os.environ.get("MUSICPDF_REBAR_WHOLE_TUPLETS", "1") != "0"
 
 
@@ -819,14 +877,41 @@ def _whole_tuplets(voices: list[list[Event]]) -> bool:
                 bounds.append(end)
         if start is not None:
             runs.append((i, start, end, bounds))
+    starts = {}   # (time -> the voices with a tuplet note starting then)
+    for i, v in enumerate(voices):
+        for e in v:
+            if e.tup != 1:
+                starts.setdefault(e.onset, set()).add(i)
+    ends = [max((e.onset + e.length for e in v), default=0) for v in voices]   # (each voice's last note's end)
+    every = [e for v in voices for e in v]
+
+    def handed(j, a):
+        # (voice j's last note ends at a, its beam, if any, going on no further: the figure
+        # handed over for good, not a note of another staff put in its beam's run)
+        last = max(voices[j], key=lambda e: e.onset)
+        return ends[j] == a and not any(f is not last and f.beams & last.beams and f.x > last.x for f in every)
     for i, a, b, bounds in runs:
         if plain(a) and plain(b):
             continue
-        if sum(1 for t in bounds if plain(t)) < 2:
-            return False
-        if any(not plain(t) and not any(j != i and c <= t <= d for j, c, d, _ in runs) for t in (a, b)):
-            return False
+        if sum(1 for t in bounds if plain(t)) >= 2 and not any(
+                not plain(t) and not any(j != i and c <= t <= d for j, c, d, _ in runs) for t in (a, b)):
+            continue
+        # (or on another voice's tuplets: starting with one of its tuplet notes, a quarter of a
+        # triplet on the head of its second eighth, or where another voice's last note ends,
+        # the figure handed over for good, bass to treble; ending where another's run starts,
+        # passed on, or the voice's last note ending in another's run, which goes on. Not a
+        # voice silent a while after it, then going on: a plain quarter on the beat made a
+        # triplet's; nor one starting in another's gap: a sixteenth after a dotted eighth over
+        # triplet eighths made a triplet's eighth)
+        if GRID_TUPLETS and (plain(a) or starts.get(a, set()) - {i} or any(j != i and d == a and handed(j, a) for j, c, d, _ in runs)) \
+                and (plain(b) or any(j != i and c == b for j, c, d, _ in runs)
+                     or b == ends[i] and any(j != i and c < b < d for j, c, d, _ in runs)):
+            continue
+        return False
     return True
+
+
+GRID_TUPLETS = os.environ.get("MUSICPDF_REBAR_GRID_TUPLETS", "1") != "0"
 
 
 def _chained(groups: list[list[Event]], events: list[Event]) -> list[list[Event]]:
@@ -837,13 +922,17 @@ def _chained(groups: list[list[Event]], events: list[Event]) -> list[list[Event]
     taken, out = set(), []
     for g in sorted(groups, key=lambda g: g[0].onset):
         staves = {e.staff for e in g}
+        if PASSING_ONLY and any(len({e.staff for e in g if e.onset == f.onset}) > 1 for f in g):
+            out.append(list(g))   # (a chord on two staves at a time under one beam: no figure passed between the hands)
+            continue
         before = [r for r in rests if id(r) not in taken and r.staff in staves and r.x < g[0].x
                   and r.onset + r.length == g[0].onset and r.base == g[0].base and r.tup == g[0].tup]
         if before:
             r = max(before, key=lambda r: r.x)
             taken.add(id(r))
             g = [r] + g
-        if out and out[-1][-1].onset + out[-1][-1].length == g[0].onset:
+        if out and out[-1][-1].onset + out[-1][-1].length == g[0].onset and not (PASSING_ONLY and any(
+                len({e.staff for e in out[-1] if e.onset == f.onset}) > 1 for f in out[-1])):
             out[-1] = out[-1] + g
         else:
             out.append(list(g))
@@ -1137,8 +1226,13 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
             # beams seen at its stem (put aside for a hollow head)
             out.append((0.8 if e.hollow_beams else 1.2, not e.hollow_beams, id(e),
                         set_(e, base=Fraction(1, 4) / 2 ** e.hollow_beams), "black head read hollow"))
-        if e.heads and e.up is not None and Fraction(1, 32) <= e.base <= Fraction(1, 4):
-            out.append((1.2 if e.base < Fraction(1, 4) else 1.6, True, id(e),
+        no_mate = BEAM_MATES and e.beams and not any(f is not e and f.beams & e.beams and f.base < e.base for f in events)
+        if e.heads and e.up is not None and Fraction(1, 32) <= e.base <= Fraction(1, 4) and not (no_mate and EXACT_PLACES[0]):
+            # (a beamed note's: only where a note under its beam has more, a beam it shares
+            # not seen at its stem; never one more than every note of its beam has on a
+            # printed page, where no beam is lost, and on a scan, which can lose one along a
+            # whole group, dearer than a dot dropped)
+            out.append(((1.2 if e.base < Fraction(1, 4) else 1.6) + (0.8 if no_mate else 0), True, id(e),
                         set_(e, base=lambda e: e.base / 2), "beam added"))   # a beam or flag not seen
         # (a beam or flag made up, the note longer: right in none of 11 bars on the old prints and
         # simulated scans it read, so not tried)
@@ -1150,6 +1244,13 @@ def _corrections(events: list[Event], il: float, found) -> list[tuple]:
         out.append((1.0, True, "bar3", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
                                                 if e.tup == 1 and not (e.rest is not None and e.staff in alone)],
                     "bar of triplets"))
+        if BEAT_RESTS:
+            # (or its notes and short rests: a rest of a beat or more, a quarter rest before the
+            # triplets start, is a plain one; dearer by more than a close call, so taken only
+            # where the bar of triplets will not do)
+            out.append((1.3, True, "bar3", lambda: [setattr(e, "tup", Fraction(2, 3)) for e in events
+                                                    if e.tup == 1 and not (e.rest is not None and (e.staff in alone or e.base >= Fraction(1, 4)))],
+                        "bar of triplets, beat rests plain"))
         # (the 3 printed over the first groups only, the rest "simile": every note and rest
         # of the value the marked ones have, in the bar)
         # (none marked in the bar: the 3 printed in a bar before; the bar's shortest beamed notes)
@@ -1541,6 +1642,7 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
                 ks: list[int], il: float, guesses: bool | None = True, loose: bool = False):
     staff_no = {k: system.staff_parts[k][1] for k in ks}
     SMALL.clear()
+    EXACT_PLACES[0] = hasattr(found, "exact") or getattr(found, "printed", False)   # (a PDF's own signs: pdfread.found)
     seen, staff_at = _reader_heads(book, system, st)
     allev, empty = [], []
     for k in ks:
@@ -1557,6 +1659,14 @@ def _read_signs(book: Book, system: System, st, pi: int, part: ET.Element, lengt
         allev += events
     if len(empty) == len(ks):
         return _no("every staff empty")
+    if BEAM_WINS and not getattr(found, "printed", False):
+        # (a scan: a hollow head on a stem whose beam joins it to other stems is the beam's
+        # note, as Audiveris reads one: a black head read hollow, or a half sharing the beam's
+        # first head; a beam no other stem has is a slur or hairpin by the stem's end)
+        for e in allev:
+            if e.hollow_beams and e.hollow_ids and any(f is not e and f.beams & e.hollow_ids for f in allev):
+                e.heads = [(*h[:4], BLACK, *h[5:]) for h in e.heads]
+                e.base, e.beams, e.hollow_beams = HEAD_LENGTH[BLACK] / 2 ** e.hollow_beams, e.hollow_ids, 0
     if BEAM_TUPLETS:
         _tuplets_by_beam(allev, glyphs, st, system, ks, il)
     if CROSS_TUPLETS:
@@ -2118,6 +2228,10 @@ def solve(score: ET.Element, book: Book, doubt: set[tuple[int, int]],
                 meter = _meter(part, st.measure)
                 if meter is None:
                     continue
+                if SHORT_BARS and m.get("mp-short"):
+                    # (a bar printed short by a repeat sign or an ending, as fixup found it: its
+                    # own length, the pickup's other part, not the meter's)
+                    meter = Fraction(m.get("mp-short"))
                 if LOG:
                     EXPLAINED.clear()
                 try:
