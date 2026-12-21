@@ -20,7 +20,7 @@ def wrap(name):
         if r is None: why.setdefault('cur', name)
         return r
     setattr(rebar, name, g)
-for n in ('_events', '_timed'): wrap(n)
+for n in ('_events', '_assemble'): wrap(n)
 
 
 parts = score.findall('part')
@@ -58,7 +58,7 @@ if os.environ.get('BAR'):
                 print(f'-- bar {st.measure} staff {k}:', 'None' if ev is None else len(ev))
                 evs += ev or []
             meter = rebar._meter(score.findall('part')[pi], st.measure)
-            t = rebar._timed(evs, meter, il) if evs else None
+            t = rebar._assemble(evs, meter, il, found, False) if evs else None
             print('   timed:', 'FAIL' if t is None else 'ok')
             for e in sorted(evs, key=lambda e: e.x):
                 top, bot = system.staves[e.staff]

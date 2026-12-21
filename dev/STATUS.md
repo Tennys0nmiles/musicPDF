@@ -628,6 +628,20 @@ Wrong bars by kind (`$S/tools/xkinds2.py`), after the morning's commits:
    clefs and time signatures inside a line, parts by the line: 74% -> 83% of bars right,
    above Audiveris alone on the iPhone sets, real photos and old prints, level with what
    ships on real photos. Details in `dev/LEARNED-READER.md` ("At least what Audiveris does").
+23. **A bar's timing as one search; no switches left in the re-reader** (2026-12-21). The
+   timing of a bar was a pile of tries in a fixed order, each behind its own switch. Now
+   `rebar._assemble` is one search over the bar's columns: each column starts when the
+   first note still sounding ends, or beside the one before it at a small cost. Each note is
+   read as printed or misread at a cost. Every finished reading is checked once (`_holds`),
+   and the cheapest wins, as printed before misread. `read_bar` reads a bar once (then with
+   faint heads, then loose), not up to five times. Parts measured as worth nothing were
+   taken out. rebar.py: 2337 -> 2193 lines, 74 environment switches -> 0. Full run, all 15
+   sets (11,108 bars): ours 10283 -> 10287, what ships 9960 -> 9965. Gained on both routes:
+   Chopin 28-17 bar 74 and Rimsky-Korsakov op. 11-2 bars 11, 19, 75, 83 (the scans). Lost on
+   ours: Chopin 28-22 bar 39 (scan, a head two voices share, its second stem unseen). Flags
+   unchanged; speed unchanged (CPU time within 1%). With our reader's short cleanup path
+   (`fixup.fix_own`, 409e982) under it, ours reads 10292, no set below 6e9375e. Details and the measurements of every
+   part in `dev/LEARNED-READER.md` ("A bar's timing as one search").
 
 ## 2026-12-16 (early morning): real answer keys, and what fails on them
 

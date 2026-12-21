@@ -202,7 +202,7 @@ def threes(checks: dict):
                            E8, 0, None if rest else False, beams=frozenset(beams))
     bar = [ev(10, (), True), ev(30, {1}), ev(50, {1}), ev(70, {2}), ev(90, {3}), ev(110, {3})]
     changed = rebar._beamed_threes(bar, 20.0)
-    timed = rebar._timed(bar, Fraction(1, 2), 20.0) if changed else None
+    timed = rebar._assemble(bar, Fraction(1, 2), 20.0, None, False) if changed else None
     checks[f"unmarked triplets: a rest and two eighths, then three, as two beats ({len(changed)} made triplets, "
            f"{'timed' if timed else 'not timed'})"] = len(changed) == 6 and timed is not None
     one_beam = [ev(10 + 20 * i, {1}) for i in range(6)]
@@ -216,8 +216,9 @@ def threes(checks: dict):
 
     class Exact:
         exact, signs, masks = True, (), {}
-    names = {f[4] for f in rebar._corrections([ev(10, ()), ev(30, ()), ev(50, ())], 20.0, Exact())}
-    checks[f"... on an exact page only print conventions are tried ({sorted(names)})"] = names <= set(rebar.EXACT_FIXES)
+    names = {f[1] for f in rebar._triplet_readings([ev(10, ()), ev(30, ()), ev(50, ())], 20.0, Exact())}
+    checks[f"... on an exact page only print conventions are tried ({sorted(names)})"] = (
+        names <= {"runs of triplets", "bar of triplets", "bar of triplets, beat rests plain"})
 
 
 def timing(checks: dict):
@@ -232,8 +233,8 @@ def timing(checks: dict):
     def bar_rest(staff, x):
         return rebar.Event(staff, x, [], (x - 6, 0, x + 6, 5, rebar.WHOLE_REST, .9), W)
 
-    def onsets(events, read=rebar._timed, length=W):
-        return None if read(events, length, 10) is None else [str(e.onset) for e in events]
+    def onsets(events, length=W, fixes=False, found=None):
+        return None if rebar._assemble(events, length, 10, found, fixes) is None else [str(e.onset) for e in events]
 
     # three eighths under one beam, close and a step apart, in the time of two (their 3 not
     # seen): not read by starting two of them together
@@ -248,20 +249,22 @@ def timing(checks: dict):
     got = onsets(low + high)
     checks[f"a line crossing from one hand's staff to the other's ({got})"] = got == ["0", "1/8", "1/4", "3/8", "0", "1/2", "5/8", "3/4", "7/8"]
     # (with no voice filling the bar: read as one line passing from staff to staff, the
-    # staves' voices end to start (MUSICPDF_CROSSING); without that rule, not read)
+    # staves' voices end to start)
     got = onsets(low[:4] + high)
     checks[f"... and with no voice filling the bar, as one line ({got})"] = got == ["0", "1/8", "1/4", "3/8", "1/2", "5/8", "3/4", "7/8"]
-    rebar.CROSSING = False
-    got = onsets(low[:4] + high)
-    rebar.CROSSING = True
-    checks[f"... but not so without the crossing rule ({got})"] = got is None
     # a half note's hole filled with ink: read as a quarter, the bar is a beat short
     short = [ev(0, 0, Q, 40, shape=rebar.BLACK)] + [ev(0, 160 + 60 * k, E, 40, beam={1}) for k in range(4)]
-    got = onsets(short), onsets(short, rebar._fill_a_half)
+    got = onsets(short), onsets(short, fixes=True)
     checks[f"a half note filled with ink read as one ({got})"] = got == (None, ["0", "1/2", "5/8", "3/4", "7/8"])
+
+    class Exact:
+        exact, signs = True, ()
+    short = [ev(0, 0, Q, 40, shape=rebar.BLACK)] + [ev(0, 160 + 60 * k, E, 40, beam={1}) for k in range(4)]
+    got = onsets(short, fixes=True, found=Exact())
+    checks[f"... not on a born-digital page, whose heads are as printed ({got})"] = got is None
     two = [ev(0, 80 * k, Q, 40) for k in range(3)]
-    got = onsets(two, rebar._fill_a_half)
-    checks[f"... but not where any of three quarters might be the half ({got})"] = got is None
+    got = onsets(two, fixes=True)
+    checks[f"... nor where any of three quarters might be the half ({got})"] = got is None
     # a voice's chord pushed aside by the other's half note, both on the second beat of 3/4
     push = [ev(0, 0, Q, 40), ev(0, 100, H, 50, up=False), ev(0, 117, H, 20)]
     got = onsets(push, length=Fraction(3, 4))

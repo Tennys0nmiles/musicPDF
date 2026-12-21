@@ -12,14 +12,14 @@ SETS = Path('/internal/sheets-test/kept/sets')
 s, out = sys.argv[1], Path(sys.argv[2]) / sys.argv[1]
 out.mkdir(parents=True, exist_ok=True)
 seen, rows = set(), []
-read_bar, timed = rebar.read_bar, rebar._timed
+read_bar, timed = rebar.read_bar, rebar._assemble
 FIRST = [None]
 
 
-def timed_(events, length, il):
+def timed_(events, length, il, *a, **k):
     if FIRST[0] is None:
         FIRST[0] = [(e.staff, round(e.x), len(e.heads), e.rest is not None, str(e.length * 4), e.dots, str(e.tup)) for e in events]
-    return timed(events, length, il)
+    return timed(events, length, il, *a, **k)
 
 
 def audiveris(m, div):
@@ -57,7 +57,7 @@ def logged(book, system, st, pi, part, length, *a, **k):
     return r
 
 
-rebar.read_bar, rebar._timed = logged, timed_
+rebar.read_bar, rebar._assemble = logged, timed_
 flags.run(SETS / s / 'keep', out, (SETS / s / 'args.txt').read_text().split())
 with open(out / 'addup.jsonl', 'w') as f:
     for r in rows:

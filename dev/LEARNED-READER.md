@@ -946,6 +946,112 @@ Tried and dropped: weighing dots by where each head's dot would sit (lost 2 bars
 no. 8), and making the right-hand head of a second the higher one for its dot (in two voices
 the upper voice's head sits left: lost 3).
 
+### A bar's timing as one search (2026-12-21)
+
+The owner asked for bigger changes that make the code simpler instead of more rules. The
+timing of a bar was a pile of tries in a fixed order: columns joined in combinations (none,
+then one, two, three), then a born-digital page's staves split apart, then each misreading
+alone, then two at a time, then all of it again with voices let pause, and `read_bar` reading
+the bar up to five times (as printed, faint heads, guesses, faint heads and guesses, loose).
+Each try had its own switch.
+
+Now `rebar._assemble` is one search per bar. The events stand in columns (`_columns`), read
+left to right. A column starts when the first note still sounding ends, or with the column
+before it where it is printed beside it (`_side_by_side`: a second 0.2, a rest beside the
+other voice 0.25, a head pushed aside 0.3), or (born-digital) as its staves' notes apart
+(0.35). Each event is read as printed or misread at a cost (`_misread`, the costs measured
+before). The bar's unmarked triplets are whole-bar readings (`_triplet_readings`). The
+cheapest 48 partial readings are kept at each column. Two are kept for each set of times
+still sounding and voices so far; without the voices in that key, valid paths were lost.
+Every finished reading is checked once (`_holds`: the old voice rules, unchanged). The pick
+goes as printed first, then a misreading the page shows, then a guess, with voices that pause
+last; within each, the cheapest. As before, a misreading with a rival as cheap that times the
+bar otherwise is no reading. `read_bar` reads once: again with faint heads only where nothing
+holds without a guess, then loose.
+
+Lessons:
+- Putting voices inside the search exploded the states.
+- Free time skips let it bend timings to fill voices. The old rule (start at the first end)
+  is kept.
+- Coverage must be the old end-to-start chain, not a union of spans.
+- The as-printed search needs the full width: 8 kept lost Rimsky-Korsakov op. 11-2 bar 93.
+
+Measured offline first, replaying every bar's recorded reading calls (corpus of 15 sets).
+Each part was switched off in turn. The table gives the bars lost, our route / Audiveris's
+(a negative number is a gain; the full run's count where it differed):
+
+| part | ours | ships |
+|---|---|---|
+| second joined to its column | 203 | 48 |
+| rest beside the other voice | 19 | 7 |
+| head pushed aside | 12 | 3 |
+| staves apart (born-digital) | 4 | 0 |
+| voices that pause | 22 | 0 |
+| a line crossing between the hands | 10 | 0 |
+| a hand handing over | 0 | 1 |
+| a bar rest counted from the start | 3 | 8 |
+| a second beside, its head against the other | 6 | 0 |
+| misread: dot dropped | 10 | 1 |
+| misread: half note filled | 2 | 0 |
+| misread: black head read hollow | 5 | 2 |
+| misread: beam added | 18 | 0 |
+| triplets: runs of threes | 25 | 0 |
+| triplets: bar of triplets | 2 | 0 |
+| triplets: simile | 16 | 1 |
+| triplets: a 3 that is no triplet's | 9 | 0 |
+| two misreadings as likely: none taken | -1 | 1 |
+| as printed before misreadings (tiers) | -1 | 0 |
+| misread: dot added (faint dot) | 0 | 0 (full run: 1) |
+| misread: second dot dropped | 0 | 0 |
+| a dot on the shorter note | 0 | 0 |
+| triplets: bar of triplets, beat rests plain | 0 | 0 (full run: 1) |
+| cost: a beam's notes in two voices | 0 | 0 (full run: 1) |
+| costs: third voice, staff the other hand sounds, pausing | 0 each | 0 each |
+| one stage instead of three | 0 | 0 |
+
+With all of it, offline: +5 bars on each route, none lost. The full run (all 15 sets,
+11,108 bars, the final code) gives ours 10283 -> 10287 and what ships 9960 -> 9965.
+Gained on both routes: Chopin 28-17 bar 74, Rimsky-Korsakov op. 11-2 bars 11, 19, 75, 83
+(scans). Lost on ours: Chopin 28-22 bar 39 (below).
+
+Flags are as before. Ours: 25% of wrong bars caught, 52% of flags right, 2% of right bars
+flagged; what ships: 52%, 45%, 7%. Speed is as before. CPU time on the old prints: ours
+283.1 -> 282.8 s, what ships 440.0 -> 434.5 s. The assembly replayed alone is about 3.5
+times faster, too small a share of a page's time to show.
+
+The parts worth nothing offline came out together, and the full run (all 15 sets, both
+routes) took back three of them. The offline replay cannot see two of the pipeline's paths.
+Where a bar does not read, `read_bar` tries again with the faint heads, and fixup reads
+each hand alone. A part that makes a bar readable at all, once taken out, sends that bar
+down those paths, where it can be read wrong. Each of these three lost a bar on Audiveris's
+route, Audiveris's right bar replaced by a wrong reading:
+- the faint dot (old prints pol000 bar 16);
+- the bar of triplets with its beat rests plain (Rimsky-Korsakov op. 11-1 bar 1);
+- a beam's notes in two voices (op. 11-2 bar 83, its right hand read alone).
+
+They stay. Out for good, the full run changing no bar: the second dot dropped, the dot on
+the shorter note (and `Event.shared_dots`), and the costs of a third voice, of a staff the
+other hand sounds, and of pausing voices. Pausing is still a last resort by rank. The 0.1
+for a voice starting late or ending early is needed once those are gone: without it Bach's
+ricercare bar 147 is lost. The tiers and the stages cost nothing either way. They stay: as
+printed first is the rule a reader should follow, and the stages spare most bars the
+misreadings' search. One misreading at most in a bar (not two the page shows) was tried
+too: no bar won or lost by the judge. It drops readings like a last bar's two half notes
+(one each hand) read filled, so it was left.
+
+The proxy judge cannot see durations. One bar it called unchanged was lost in the full run:
+Chopin 28-22 bar 39 (scan). Both readings put every note at its right time. The old dropped
+the left hand's printed dot; the new reads the right hand's quarter chord as an eighth (a
+beam added, 1.6, against a dot dropped and a line crossing between the hands). Both are
+wrong. In the print the chord's lowest head is shared: a second stem runs down from it,
+beamed to the F-sharp, an eighth pair under the held chord. The detector sees one stem (up),
+so the F-sharp's beam has no mate and no reading of the events alone is right. The chord's
+tie then stops short, and the MIDI judge hears the tied E-flat struck again.
+
+Gone: `_timed`, `_try`, `_split_columns`, `_explain`, `_corrections`, `_drop_a_dot`,
+`_fill_a_half`, `_undo_threes`, and every environment switch in rebar.py (74). Each switch is
+now read the way it was on.
+
 ### Done (2026-12-18): steps 1 and 2
 
 The search (`rebar._corrections`, `rebar._explain`, `MUSICPDF_SEARCH`) tries what the page
